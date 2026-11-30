@@ -8,6 +8,7 @@
 import { q } from '../db.js';
 import { gaql } from './sync/googleAds.js';
 import { mutate } from './googleAdsEdit.js';
+import { APP_ID } from './sync/placements.js';
 
 type Ctx = { mcc: string; token: string };
 const digits = (s: string) => s.replace(/\D/g, '');
@@ -16,7 +17,11 @@ export const LIST_NAME = 'Pluto · exclusões';
 export const LIST_CHANNELS = new Set(['DISPLAY', 'VIDEO', 'DEMAND_GEN']);
 
 export type PlacementKind = 'website' | 'app' | 'youtube_channel' | 'youtube_video';
-export interface ParsedPlacement { key: string; label: string; kind: PlacementKind; criterion: Record<string, unknown> }
+export interface ParsedPlacement {
+  key: string; label: string; kind: PlacementKind; criterion: Record<string, unknown>;
+  /** 0.18.23: outras chaves com que o mesmo placement pode estar gravado em placement_metrics (app com/sem "mobileapp::") */
+  aliases?: string[];
+}
 
 /**
  * Normaliza: tira https://, www. e barras; reconhece app (mobileapp::2-com.exemplo.app) e YouTube
@@ -25,8 +30,12 @@ export interface ParsedPlacement { key: string; label: string; kind: PlacementKi
 export function parsePlacement(raw: string): ParsedPlacement | { error: string } {
   const s = raw.trim();
   if (!s) return { error: 'vazio' };
-  const app = /^mobileapp::(\d+-[\w.-]+)$/i.exec(s);
-  if (app) return { key: `mobileapp::${app[1].toLowerCase()}`, label: app[1], kind: 'app', criterion: { mobileApplication: { appId: app[1] } } };
+  // app: "mobileapp::2-com.pacote" ou só o ID ("2-com.pacote", "1-123456789"), que é como o relatório do Google entrega
+  const app = /^mobileapp::(\d+-[\w.-]+)$/i.exec(s)?.[1] ?? (APP_ID.test(s.toLowerCase()) ? s : null);
+  if (app) {
+    const id = app.toLowerCase();
+    return { key: `mobileapp::${id}`, label: app, kind: 'app', criterion: { mobileApplication: { appId: app } }, aliases: [`mobileapp::${id}`, id] };
+  }
   const yt = s.replace(/^[a-z]+:\/\//i, '').replace(/^(www\.|m\.)/i, '');
   if (/^(youtube\.com|youtu\.be)\b/i.test(yt)) {
     const ch = /^youtube\.com\/channel\/(UC[\w-]{22})/i.exec(yt);
