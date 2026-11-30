@@ -103,6 +103,8 @@ export interface User {
   canEditGoogleAds?: boolean;
   /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
   mfaEnabled?: boolean;
+  /** 0.18.19: 2FA obrigatório (Gestor ou Gerente com canEditGoogleAds; Admin e SuperAdmin nunca). */
+  mfaRequired?: boolean;
   /** 0.18.18: precisa ativar o 2FA antes de usar o dash. */
   mfaSetupRequired?: boolean;
   /** 0.18.8: Gestor — comissão progressiva (faixas do painel de Comissões) ou fixa (commissionPct %). */

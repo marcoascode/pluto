@@ -25,7 +25,9 @@ export interface SessionUser {
   canEditGoogleAds: boolean;
   /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
   mfaEnabled: boolean;
-  /** 0.18.18: precisa ativar o 2FA antes de usar o dash (tem can_edit_google_ads e ainda não ativou). */
+  /** 0.18.19: 2FA obrigatório — Gestor ou Gerente com can_edit_google_ads (Admin e SuperAdmin nunca são obrigados). */
+  mfaRequired: boolean;
+  /** 0.18.18: precisa ativar o 2FA antes de usar o dash (obrigado e ainda não ativou). */
   mfaSetupRequired: boolean;
   /** 0.18.8: Gestor — comissão progressiva (faixas do painel) ou fixa (commissionPct %). */
   commissionMode: 'progressive' | 'fixed';
@@ -42,7 +44,8 @@ declare global {
 export const USER_SQL = `
   SELECT u.id::text, u.name, u.email, u.role, u.status, u.must_change_password AS "mustChangePassword", u.is_main_admin AS "isMainAdmin", u.can_create_meta_campaigns AS "canCreateMetaCampaigns", u.can_use_cashflow AS "canUseCashflow",
          u.can_edit_google_ads AS "canEditGoogleAds", (u.totp_enabled_at IS NOT NULL) AS "mfaEnabled",
-         (u.can_edit_google_ads AND u.totp_enabled_at IS NULL) AS "mfaSetupRequired",
+         (u.can_edit_google_ads AND u.role IN ('gestor', 'gerente')) AS "mfaRequired",
+         (u.can_edit_google_ads AND u.role IN ('gestor', 'gerente') AND u.totp_enabled_at IS NULL) AS "mfaSetupRequired",
          u.commission_mode AS "commissionMode", u.commission_pct::float AS "commissionPct",
          u.commission_tiers AS "commissionTiers", u.commission_tier_currency AS "commissionTierCurrency",
          COALESCE((SELECT array_agg(su.squad_id::text ORDER BY su.squad_id) FROM squad_users su WHERE su.user_id = u.id), '{}') AS "squadIds",
@@ -98,16 +101,19 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
 export const requireMfaSetupDone = (req: Request, _res: Response, next: NextFunction) =>
   req.user?.mfaSetupRequired ? next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para continuar.')) : next();
 
-/** 0.18.18: edição de campanhas Google Ads — exige a flag can_edit_google_ads (atribuída só pelo SuperAdmin) e 2FA ativo. */
+/** 0.18.18: edição de campanhas Google Ads — exige a flag can_edit_google_ads (atribuída só pelo SuperAdmin); Gestor e Gerente também precisam de 2FA ativo. */
 export const requireGoogleAdsEdit = (req: Request, _res: Response, next: NextFunction) => {
   if (!req.user?.canEditGoogleAds) return next(new HttpError(403, 'google_ads_edit_disabled', 'A edição de campanhas Google Ads não está liberada para o seu usuário.'));
-  if (!req.user.mfaEnabled) return next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para editar campanhas.'));
+  if (req.user.mfaRequired && !req.user.mfaEnabled) return next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para editar campanhas.'));
   next();
 };
 
-/** 0.18.18: toda rota que ALTERA algo no Google Ads exige o código conferido nesta sessão há menos de 15 min (conferido aqui, não só na tela). */
+/**
+ * 0.18.18: toda rota que ALTERA algo no Google Ads exige, de quem é obrigado a ter 2FA (Gestor/Gerente), o código conferido
+ * nesta sessão há menos de 15 min (conferido aqui, não só na tela). 0.18.19: Admin e SuperAdmin não são obrigados.
+ */
 export const requireFreshMfa = (req: Request, _res: Response, next: NextFunction) =>
-  req.mfaAt && Date.now() - new Date(req.mfaAt).getTime() < MFA_FRESH_MS ? next()
+  !req.user?.mfaRequired || req.mfaAt && Date.now() - new Date(req.mfaAt).getTime() < MFA_FRESH_MS ? next()
     : next(new HttpError(403, 'mfa_required', 'Confirme com o código do Google Authenticator para continuar.'));
 export const MFA_FRESH_MS = 15 * 60_000;
 

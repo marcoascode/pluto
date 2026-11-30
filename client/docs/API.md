@@ -32,7 +32,7 @@ Os tipos exatos de cada resposta estão em `src/types/api.ts` (é a fonte da ver
 | POST | `/auth/2fa/setup` | — | `{ secret, otpauthUrl, qrDataUrl }` — segredo pendente (só aparece aqui). `409` se já ativo |
 | POST | `/auth/2fa/activate` | `{ code }` | `{ recoveryCodes: string[6] }` (mostrados uma vez; no banco só o hash argon2id) |
 | POST | `/auth/2fa/verify` | `{ code \| recoveryCode }` | `MfaInfo` — renova a "sessão de edição" (exigida pelas rotas que alteram o Google Ads: `403 mfa_required` quando o último código tem mais de 15 min) |
-| POST | `/auth/2fa/disable` | `{ code \| recoveryCode }` | 204. Só quem não tem `canEditGoogleAds` (`403 mfa_required_for_role`) |
+| POST | `/auth/2fa/disable` | `{ code \| recoveryCode }` | 204. Só quem não é obrigado (`mfaRequired` = Gestor/Gerente com `canEditGoogleAds`; senão `403 mfa_required_for_role`) |
 | POST | `/auth/2fa/forget-device` | — | 204. Este navegador volta a pedir o código no login |
 | POST | `/auth/logout` | — | 204, apaga o cookie |
 | GET | `/auth/me` | — | `{ user }` ou 401 |
@@ -144,7 +144,7 @@ Implementado em `server/src/routes/admin/*`. Erros de regra de negócio voltam c
 | PATCH | `/admin/users/:id` | `UpdateUserRequest` | `User`. Cada campo de vínculo que vier substitui o anterior; trocar o papel limpa os vínculos que não valem para o novo papel. Não pode mudar a própria permissão nem se desativar; admin principal é sempre SuperAdmin. Admin não altera SuperAdmin (`403 superadmin_only`). `disabled` encerra as sessões |
 | DELETE | `/admin/users/:id` | — | 204. Bloqueado para o admin principal e para si mesmo |
 | POST | `/admin/users/:id/resend-invite` | — | `{ inviteSent }`. Gera nova senha temporária (só para `invited`) |
-| PUT | `/admin/users/:id/google-ads-edit` | `{ enabled }` | `User`. **0.18.18 · só SuperAdmin** (Admin recebe 403). Libera a edição de campanhas Google Ads; quem recebe é obrigado a ativar o 2FA (o servidor responde `403 mfa_setup_required` em todas as rotas fora de `/auth/*` até ativar) |
+| PUT | `/admin/users/:id/google-ads-edit` | `{ enabled }` | `User`. **0.18.18 · só SuperAdmin** (Admin recebe 403). Libera a edição de campanhas Google Ads; Gestor e Gerente que recebem são obrigados a ativar o 2FA (0.18.19: Admin e SuperAdmin nunca) (o servidor responde `403 mfa_setup_required` em todas as rotas fora de `/auth/*` até ativar) |
 | POST | `/admin/users/:id/2fa/reset` | — | `User`. **0.18.18:** apaga o 2FA (segredo, códigos de recuperação, computadores confiáveis) e encerra as sessões. Admin não reseta SuperAdmin. Fica em `security_events` |
 | GET | `/admin/permissions` | — | `PermissionsResponse` |
 | PUT | `/admin/permissions` | `{ gestor?: Capability[], gerente?: Capability[] }` | `PermissionsResponse`. Capacidades `admin.*` são ignoradas para Gestor e Gerente |

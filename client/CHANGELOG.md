@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.19
+- **2FA obrigatório só para Gestor e Gerente**: a verificação em duas etapas passa a ser exigida apenas de **Gestor e Gerente** com a permissão **Editar Google Ads**. **Admin e SuperAdmin nunca são obrigados**: não caem na tela de ativação, editam campanhas sem confirmar o código e podem ativar ou desativar o 2FA por conta própria (menu do avatar → Verificação em duas etapas).
+- A "sessão de edição" de 15 min (`403 mfa_required`) vale só para quem é obrigado. Rebaixar um Admin com a permissão para Gestor/Gerente faz a ativação ser exigida no próximo acesso.
+- Novo campo `mfaRequired` no usuário; a coluna **2FA** de Usuários & Squads mostra "Pendente" só para Gestor/Gerente obrigados.
+
 ## 0.18.18
 - **Edição de campanhas Google Ads (Etapa 1 · permissão e verificação em duas etapas)**: base de segurança para as próximas etapas (CPA/ROAS desejado, orçamento, placements e registro de alterações). Nenhuma campanha é alterada nesta versão.
 - **Permissão por usuário**: nova coluna **Editar Google Ads** em Usuários & Squads, ligada/desligada **só pelo SuperAdmin** (rota `PUT /admin/users/:id/google-ads-edit`; Admin recebe 403). Vale para qualquer papel; o Gestor vai editar só as contas dele (regra da 0.17).

@@ -215,7 +215,7 @@ usersRouter.put('/users/:id/cashflow', requireSuperAdmin, async (req, res) => {
 
 /**
  * 0.18.18: libera/revoga a edição de campanhas Google Ads pelo dash (CPA/ROAS desejado, orçamento, placements).
- * EXCLUSIVO do SuperAdmin (Admin recebe 403). Quem recebe a permissão é obrigado a ativar o 2FA no próximo acesso.
+ * EXCLUSIVO do SuperAdmin (Admin recebe 403). Gestor e Gerente que recebem a permissão são obrigados a ativar o 2FA no próximo acesso.
  */
 usersRouter.put('/users/:id/google-ads-edit', requireSuperAdmin, async (req, res) => {
   const uid = parse(id, req.params.id);

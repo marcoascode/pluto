@@ -91,7 +91,7 @@ authRouter.post('/login/2fa', loginLimiter, async (req, res) => {
 
 const mfaInfo = async (req: Request) => ({
   enabled: req.user!.mfaEnabled,
-  required: req.user!.canEditGoogleAds,
+  required: req.user!.mfaRequired,
   recoveryLeft: req.user!.mfaEnabled ? await recoveryLeft(req.user!.id) : 0,
   /** Até quando vale a "sessão de edição" (código conferido nesta sessão). null = pedir o código antes de editar. */
   freshUntil: req.mfaAt && Date.now() - new Date(req.mfaAt).getTime() < MFA_FRESH_MS ? new Date(new Date(req.mfaAt).getTime() + MFA_FRESH_MS).toISOString() : null,
@@ -126,9 +126,9 @@ authRouter.post('/2fa/verify', requireAuth, async (req, res) => {
   res.json(await mfaInfo(req));
 });
 
-/** Desativar (só quem NÃO é obrigado: sem a permissão de editar Google Ads). Pede o código atual. */
+/** Desativar (só quem NÃO é obrigado: Admin, SuperAdmin, ou Gestor/Gerente sem a permissão de editar Google Ads). Pede o código atual. */
 authRouter.post('/2fa/disable', requireAuth, async (req, res) => {
-  if (req.user!.canEditGoogleAds) throw new HttpError(403, 'mfa_required_for_role', 'Quem pode editar campanhas Google Ads não pode desativar a verificação em duas etapas.');
+  if (req.user!.mfaRequired) throw new HttpError(403, 'mfa_required_for_role', 'Gestor ou Gerente que pode editar campanhas Google Ads não pode desativar a verificação em duas etapas.');
   const b = parse(factor, req.body);
   await checkSecondFactor(req, req.user!.id, b);
   await tx(async (c) => { await clearMfa(c, req.user!.id); await logSecurity(req.user!.id, 'mfa_disabled', { ip: req.ip }, c); });
