@@ -183,9 +183,11 @@ googleAdsEditRouter.post('/placements/exclude', async (req, res) => {
       const p = period(req);
       const where = await q<{ cid: string; pl: string }>(`SELECT DISTINCT campaign_id::text AS cid, placement AS pl FROM placement_metrics
         WHERE source = 'google-ads' AND date BETWEEN $1 AND $2 AND campaign_id = ANY($3::bigint[]) AND placement = ANY($4::text[]) AND traffic_impressions > 0`,
-        [p.from, p.to, t.camps.map((x) => x.dbId), parsed.map((x) => x.key)]);
+        [p.from, p.to, t.camps.map((x) => x.dbId), parsed.flatMap((x) => x.aliases ?? [x.key])]);
+      // 0.18.23: app gravado com ou sem "mobileapp::" (histórico antigo) conta como o mesmo placement
+      const canon = new Map(parsed.flatMap((x) => (x.aliases ?? [x.key]).map((a) => [a, x.key] as [string, string])));
       const by = new Map<string, Set<string>>();
-      for (const w of where) { const s = by.get(w.pl) ?? new Set(); s.add(w.cid); by.set(w.pl, s); }
+      for (const w of where) { const k = canon.get(w.pl) ?? w.pl; const s = by.get(k) ?? new Set(); s.add(w.cid); by.set(k, s); }
       for (const acc of t.accounts) {
         const ops: Op[] = [];
         for (const pl of parsed) for (const cp of t.camps.filter((x) => x.accountId === acc.id && by.get(pl.key)?.has(x.dbId)))

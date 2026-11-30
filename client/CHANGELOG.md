@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.23
+- **Correção · excluir placement de app**: o relatório de placements do Google Ads entrega o app só pelo ID (ex.: `2-com.pacote.app` no Android, `1-123456789` no iOS). Como o ID parece um domínio, o dash tratava o app como **site**: ele aparecia agrupado num domínio falso (ex.: `robuckcalc.clotheskin`) e a exclusão ia ao Google como URL, recusada com "Placement URL has wrong format".
+- Agora todo app é gravado como `mobileapp::<id>` (o mesmo formato do `{placement}` que o site recebe no Ad Manager), aparece com a etiqueta **App** e a exclusão vai como app (`mobile_application.app_id`). O dash também reconhece o ID sem o prefixo ao colar em "Adicionar placements".
+- Migration `032` corrige o histórico de `placement_metrics` e copia os nomes dos apps em `placement_labels`.
+
 ## 0.18.22
 - **Edição de campanhas Google Ads (Etapa 4 · Registro de alterações)**: nova tela **Administração → Segurança → Registro de alterações** (`/admin/registro`, Admin e SuperAdmin). Mostra tudo o que foi mudado no Google Ads pelo dash: **quando, usuário (com IP), o quê, onde, antes → depois e resultado** (Aplicado, Parcial, Recusado com o motivo do Google, ou Validado no modo de teste).
 - CPA/ROAS desejado e orçamento mostram o valor anterior, o que ficou no Google (relido) e a % de mudança (em destaque acima de 150%), além de quantos grupos receberam a meta. Uma ação em lote de placements aparece numa linha só ("Excluiu placement · 5 placements", "3 campanhas · Conta A"); a seta abre cada placement × campanha com o resultado de cada um. Desfazer/remover mostra qual placement saiu.

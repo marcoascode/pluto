@@ -31,25 +31,33 @@ export type PlacementType = 'website' | 'app' | 'youtube' | 'google' | 'other';
 /** Sufixos de 2 partes: o domínio principal de lp.site.com.br é site.com.br. */
 const PSL2 = new Set(['com.br', 'net.br', 'org.br', 'gov.br', 'edu.br', 'blog.br', 'art.br', 'eco.br', 'co.uk', 'org.uk', 'ac.uk', 'com.mx', 'com.ar', 'com.co', 'com.pe', 'com.es', 'com.au', 'co.jp', 'com.cl', 'com.pt', 'co.za', 'co.in', 'com.tr']);
 
+/**
+ * 0.18.23: ID de app sem o prefixo, como o Google Ads entrega no detail_placement_view (Android "2-com.pacote.app",
+ * iOS "1-123456789"). Antes ele era gravado assim e, por parecer um domínio, virava "site": a exclusão ia como URL
+ * ("Placement URL has wrong format") e o app era agrupado num domínio falso. Agora todo app vira "mobileapp::<id>".
+ */
+export const APP_ID = /^(1-\d{6,}|2-[a-z][a-z0-9_]*(\.[a-z0-9_]+)+)$/;
+
 /** Mesma chave para o valor do Google Ads (detail_placement_view.placement) e para o key-value do Ad Manager. */
 export function normPlacement(raw: string | null | undefined, gType?: string): { key: string; type: PlacementType } | null {
   let s = String(raw ?? '').trim().toLowerCase();
   if (!s || EMPTY.test(s) || /[{}]/.test(s)) return null;
   s = s.replace(/\|/g, '');
-  if (s.startsWith('mobileapp::') || s.startsWith('mobileappcategory::') || gType === 'MOBILE_APPLICATION' || gType === 'MOBILE_APP_CATEGORY') return { key: s.slice(0, 200), type: 'app' };
+  if (s.startsWith('mobileapp::') || s.startsWith('mobileappcategory::') || gType === 'MOBILE_APP_CATEGORY') return { key: s.slice(0, 200), type: 'app' };
+  if (gType === 'MOBILE_APPLICATION' || APP_ID.test(s)) return { key: `mobileapp::${s}`.slice(0, 200), type: 'app' };
   if (gType === 'YOUTUBE_VIDEO' || gType === 'YOUTUBE_CHANNEL' || /^(https?:\/\/)?((www|m)\.)?youtube\.com/.test(s) || s.startsWith('youtube.com::')) return { key: 'youtube.com', type: 'youtube' };
   s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0].replace(/:\d+$/, '').replace(/^www\./, '').replace(/\.$/, '');
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s)) return { key: s.slice(0, 200), type: 'other' };
   return { key: s, type: gType === 'GOOGLE_PRODUCTS' || /(^|\.)google\.com$/.test(s) ? 'google' : 'website' };
 }
 export function placementRoot(key: string): string {
-  if (key.includes('::') || !key.includes('.')) return key;
+  if (key.includes('::') || !key.includes('.') || APP_ID.test(key)) return key;
   const l = key.split('.');
   if (l.length <= 2) return key;
   return l.slice(PSL2.has(l.slice(-2).join('.')) ? -3 : -2).join('.');
 }
 export function placementType(key: string): PlacementType {
-  if (key.includes('::')) return 'app';
+  if (key.includes('::') || APP_ID.test(key)) return 'app';
   if (key === 'youtube.com') return 'youtube';
   if (/(^|\.)google\.com$/.test(key)) return 'google';
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(key) ? 'website' : 'other';
