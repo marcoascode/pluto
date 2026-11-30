@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.22
+- **Edição de campanhas Google Ads (Etapa 4 · Registro de alterações)**: nova tela **Administração → Segurança → Registro de alterações** (`/admin/registro`, Admin e SuperAdmin). Mostra tudo o que foi mudado no Google Ads pelo dash: **quando, usuário (com IP), o quê, onde, antes → depois e resultado** (Aplicado, Parcial, Recusado com o motivo do Google, ou Validado no modo de teste).
+- CPA/ROAS desejado e orçamento mostram o valor anterior, o que ficou no Google (relido) e a % de mudança (em destaque acima de 150%), além de quantos grupos receberam a meta. Uma ação em lote de placements aparece numa linha só ("Excluiu placement · 5 placements", "3 campanhas · Conta A"); a seta abre cada placement × campanha com o resultado de cada um. Desfazer/remover mostra qual placement saiu.
+- Filtros **Usuário**, **Tipo** (CPA/ROAS, Orçamento, Placements) e **Conta**; 50 ações por página com "Mostrar mais".
+- Aba **Segurança (2FA e permissões)**: 2FA ativado/desativado/resetado (e por quem), bloqueios por códigos errados, códigos de recuperação usados, logins e confirmações com código, e permissão de editar Google Ads dada ou removida.
+- Quadro **Quem pode o quê** com as regras que o servidor aplica (Gestor só nas contas/campanhas dele; lista de exclusão da conta só Gerente, Admin e SuperAdmin; 2FA obrigatório só para Gestor e Gerente).
+- O Admin vê só o que foi feito nas contas das Empresas em que é sócio e por usuários que ele enxerga; o SuperAdmin vê tudo. O registro é somente leitura (o banco recusa editar ou apagar).
+- Rotas `GET /admin/gads-log`, `GET /admin/gads-log/filters` e `GET /admin/security-log`. Sem migration nova.
+
 ## 0.18.21
 - **Edição de campanhas Google Ads (Etapa 3 · placements)**: na tela **Placements**, quem tem a permissão **Editar Google Ads** ganha três abas — **Resultados**, **Excluídos** e **Segmentados (adicionados)** — e os botões **Excluir selecionados** e **Adicionar placements**.
 - **Excluir pelo resultado**: caixas de seleção em cada domínio (marca todos os subdomínios) e em cada subdomínio. Só sites e apps: YouTube e produtos do Google vêm agrupados no relatório, sem o canal. Novo filtro **Sem receita** (gastou e não teve receita), ao lado de Todos / Dão ROI / Prejuízo.

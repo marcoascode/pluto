@@ -363,6 +363,22 @@ export interface PlacementEditResult {
   failed: { placement: string; campaign: string | null; error: string }[];
   skipped: { raw: string; error: string }[];
 }
+/** 0.18.22 · Registro de alterações (Admin/SuperAdmin) */
+export interface GadsLogRow {
+  kind: string; status: 'ok' | 'partial' | 'error' | 'validated'; error: string | null;
+  campaignId: string | null; campaignName: string | null; accountName: string;
+  placement: string | null; before: number | null; typed: number | null; after: number | null; groups: number | null; pct: number | null;
+}
+/** Uma ação na tela (um lote de placements vira um item com várias linhas). */
+export interface GadsLogItem {
+  id: string; at: string; userId: string | null; userName: string; ip: string | null;
+  kind: string; group: 'target' | 'budget' | 'placement'; status: GadsLogRow['status'];
+  accounts: string[]; currency: string | null; rows: GadsLogRow[];
+}
+export interface GadsLogResponse { items: GadsLogItem[]; next: string | null }
+export interface GadsLogFilters { users: { id: string; name: string }[]; accounts: { id: string; name: string }[]; kinds: { id: string; label: string }[] }
+export interface SecurityLogItem { id: string; at: string; event: string; userName: string | null; actorName: string | null; ip: string | null; detail: unknown }
+export interface SecurityLogResponse { items: SecurityLogItem[]; next: string | null }
 export interface PlacementsResponse {
   domain: string;
   selection: { accounts: number; accountsTotal: number; campaigns: number; campaignsTotal: number }; // accounts 0 = todas

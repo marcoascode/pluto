@@ -29,6 +29,7 @@ const IntegrationGoogle = lazy(() => import('@/pages/admin/IntegrationGoogle'));
 const IntegrationMeta = lazy(() => import('@/pages/admin/IntegrationMeta'));
 const IntegrationGam = lazy(() => import('@/pages/admin/IntegrationGam'));
 const AdminReports = lazy(() => import('@/pages/admin/AdminReports'));
+const ChangeLog = lazy(() => import('@/pages/admin/ChangeLog'));   // 0.18.22
 const MetaProfiles = lazy(() => import('@/pages/meta/MetaProfiles'));
 const MetaCampaignWizard = lazy(() => import('@/pages/meta/MetaCampaignWizard'));
 const CashFlow = lazy(() => import('@/pages/cashflow/CashFlow'));
@@ -119,6 +120,7 @@ export default function App() {
           <Route path="relatorios/meta-ads" element={A(<AdminReports key="meta" platform="meta" />)} />
           <Route path="relatorios/google-ads" element={A(<AdminReports key="google-ads" platform="google-ads" />)} />
           <Route path="relatorios/ad-manager" element={A(<AdminReports key="gam" platform="gam" />)} />
+          <Route path="registro" element={A(<ChangeLog />)} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

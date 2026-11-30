@@ -148,6 +148,10 @@ export const adminApi = {
   setGoogleAdsEdit: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/google-ads-edit`, { enabled: a.enabled }),
   /** 0.18.18: "Resetar 2FA" de quem perdeu o celular (Admin/SuperAdmin). */
   resetMfa: (id: string) => api.post<T.User>(`/admin/users/${id}/2fa/reset`),
+  /** 0.18.22 · Registro de alterações (Google Ads) e eventos de segurança */
+  gadsLog: (q: { user?: string; kind?: string; account?: string; before?: string }) => api.get<T.GadsLogResponse>('/admin/gads-log', q),
+  gadsLogFilters: () => api.get<T.GadsLogFilters>('/admin/gads-log/filters'),
+  securityLog: (q: { user?: string; before?: string }) => api.get<T.SecurityLogResponse>('/admin/security-log', q),
   updateUser: (id: string, b: T.UpdateUserRequest) => api.patch<T.User>(`/admin/users/${id}`, b),
   deleteUser: (id: string) => api.del<void>(`/admin/users/${id}`),
   resendInvite: (id: string) => api.post<{ inviteSent: boolean }>(`/admin/users/${id}/resend-invite`),

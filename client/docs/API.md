@@ -158,6 +158,13 @@ Até 100 placements por ação; envio com `partialFailure` (o que o Google recus
 
 Implementado em `server/src/routes/admin/*`. Erros de regra de negócio voltam como `409` (conflito) ou `422` (dado inválido) com `{ error: { code, message } }`.
 
+### Registro de alterações (0.18.22)
+| Método | Rota | Query | Resposta |
+|---|---|---|---|
+| GET | `/admin/gads-log` | `user?`, `kind?` (`target` \| `budget` \| `placement`), `account?`, `before?` | `{ items: GadsLogItem[], next }`. Uma ação em lote = um item com `rows`. Paginação por `before` (início do lote), 50 por página. Admin: só contas das Empresas dele e usuários que ele vê |
+| GET | `/admin/gads-log/filters` | — | `{ users, accounts, kinds }` |
+| GET | `/admin/security-log` | `user?`, `before?` | `{ items: SecurityLogItem[], next }` (eventos de `security_events`) |
+
 ### Usuários e permissões
 | Método | Rota | Corpo | Resposta / regra |
 |---|---|---|---|
