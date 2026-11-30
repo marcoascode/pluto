@@ -149,7 +149,7 @@ function QueryCard({ draft, setDraft, dirty, onSearch }: { draft: Draft; setDraf
         </Box>
         <Box>
           <Step n={3} on={!!draft.domain}>Campanhas <Typography component="span" variant="caption">(opcional)</Typography></Step>
-          <MultiPick ariaLabel="Campanhas" width={{ xs: '100%', md: 360 }} items={camps.map((c) => ({ id: c.id, label: c.name, sub: `${accName(c.accountId)} · ${c.id}${c.status === 'PAUSED' ? ' · pausada' : ''}` }))}
+          <MultiPick ariaLabel="Campanhas" width={{ xs: '100%', md: 360 }} items={camps.map((c) => ({ id: c.id, label: c.name, sub: `${money(c.spend, 'BRL')} de despesa · ${accName(c.accountId)} · ${c.id}${c.status === 'PAUSED' ? ' · pausada' : ''}` }))}
             value={draft.campaigns} none={draft.campNone} allLabel="Todas as campanhas" disabled={!draft.domain || !flt.data || draft.accNone}
             disabledText={!draft.domain ? 'Escolha o domínio primeiro' : draft.accNone ? 'Escolha ao menos uma conta' : 'Carregando…'}
             onChange={(v, none) => setDraft({ ...draft, campaigns: v, campNone: none })} />

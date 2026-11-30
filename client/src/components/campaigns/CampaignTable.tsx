@@ -16,7 +16,7 @@ import { useAuth } from '@/context/AuthContext';
 import { gadsApi } from '@/lib/api/endpoints';
 import { useMfaStepUp } from '@/components/security/MfaStepUp';
 import type { Currency, GadsEditResponse } from '@/types/api';
-import { GADS_HEADERS, GadsCell, type GadsSave } from './GadsCells';
+import { CampaignStatusMenu, GADS_HEADERS, GadsCell, type GadsSave, type StatusSave } from './GadsCells';
 
 /** 0.18.20: o que a tela mostra depois de salvar (valor relido no Google Ads). */
 function savedMessage(c: CampaignRow, field: 'target' | 'budget', r: GadsEditResponse) {
@@ -57,6 +57,14 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
     setSaved(savedMessage(c, field, r));
     await Promise.all([qc.invalidateQueries({ queryKey: ['campaigns'] }), qc.invalidateQueries({ queryKey: ['children'] })]);
   };
+  // 0.18.24: pausar / ativar / excluir (menu à esquerda do nome)
+  const runStatus: StatusSave = async (c, action, confirmName) => {
+    const r = await guard(() => (action === 'REMOVE' ? gadsApi.removeCampaign(c.id, confirmName ?? '') : gadsApi.setStatus(c.id, action)));
+    const verb = action === 'REMOVE' ? 'excluída' : action === 'PAUSED' ? 'pausada' : 'ativada';
+    setSaved(r.status === 'validated' ? 'Modo de teste: o Google Ads validou, mas nada mudou na conta.' : `Campanha ${verb} no Google Ads${r.readError ? ' (confira no próximo sync)' : ''}: ${c.name}`);
+    await qc.invalidateQueries({ queryKey: ['campaigns'] });
+  };
+  const statusMenu = (c: CampaignRow) => (gadsOn && canEditGoogleAds && c.platform === 'google' ? <CampaignStatusMenu c={c} onRun={runStatus} /> : null);
   const gadsCells = (c: CampaignRow) => gadsOn ? GADS_HEADERS.map(([f]) => <TableCell key={f} align="right" sx={{ whiteSpace: 'nowrap' }}><GadsCell c={c} field={f} canEdit={canEditGoogleAds} onSave={saveGads} /></TableCell>) : null;
   const extra = gadsOn ? GADS_HEADERS.length : 0;
   const toggle = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -81,6 +89,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
     parts.push(c.accountName);
     if (showPlatform) parts.push(c.platform === 'google' ? 'Google Ads' : 'Meta Ads');
     if (c.status === 'PAUSED') parts.push('Pausada');
+    if (c.status === 'REMOVED') parts.push('Excluída');
     return <Typography variant="caption" component="div" sx={c.noDomain ? { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.5, mt: 0.5 } : undefined}>{parts.map((x, i) => <Fragment key={i}>{i > 0 && ' · '}{x}</Fragment>)}</Typography>;
   };
   const globe = (c: CampaignRow) => <Tooltip title="Países da campanha"><IconButton size="small" onClick={() => setCountries(c)} aria-label="Países da campanha"><PublicRoundedIcon fontSize="small" /></IconButton></Tooltip>;
@@ -96,7 +105,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
         {rows.map((c) => (
           <Fragment key={c.id}>
             <Box sx={{ p: 1.75, borderBottom: 1, borderColor: 'divider', boxShadow: neg(c.metrics) ? `inset 3px 0 0 ${p.neg}` : 'none' }}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} ><Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label="Abrir" /><Box sx={{ flex: 1, minWidth: 0 }}><Typography sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>{c.name}</Typography>{sub(c)}</Box><RoiChip v={c.metrics.roi} />{globe(c)}</Stack>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{statusMenu(c)}<Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label="Abrir" /><Box sx={{ flex: 1, minWidth: 0 }}><Typography sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>{c.name}</Typography>{sub(c)}</Box><RoiChip v={c.metrics.roi} />{globe(c)}</Stack>
               {grid(c.metrics, c.roiDays)}
               {gadsOn && c.gads && (
                 <Grid container spacing={1} sx={{ mt: 1 }}>{GADS_HEADERS.map(([f, label]) => <Grid key={f} size={4}><Typography variant="caption" sx={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.05em' }}>{label}</Typography><Typography component="div" sx={{ fontWeight: 600, fontSize: 13.5 }}><GadsCell c={c} field={f} canEdit={canEditGoogleAds} onSave={saveGads} /></Typography></Grid>)}</Grid>
@@ -123,7 +132,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
               <Fragment key={c.id}>
                 <TableRow>
                   <TableCell sx={stickyCell(p.panel, neg(c.metrics) ? { boxShadow: `inset 3px 0 0 ${p.neg}` } : {})}>
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} ><Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label={c.platform === 'google' ? 'Ver grupos' : 'Ver conjuntos'} /><Box sx={{ flex: 1, minWidth: 0 }}>{c.name}{sub(c)}</Box>{globe(c)}</Stack>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{statusMenu(c)}<Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label={c.platform === 'google' ? 'Ver grupos' : 'Ver conjuntos'} /><Box sx={{ flex: 1, minWidth: 0 }}>{c.name}{sub(c)}</Box>{globe(c)}</Stack>
                   </TableCell>
                   {gadsCells(c)}
                   {ms.map((k) => <TableCell key={k} align="right"><MetricValue k={k} v={metricValue(c.metrics, c.roiDays, k)} /></TableCell>)}

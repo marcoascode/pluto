@@ -229,7 +229,8 @@ export interface CampaignRow {
   domainManual?: boolean;
   accountId: string;
   accountName: string;
-  status: 'ENABLED' | 'PAUSED';
+  /** 0.18.24: REMOVED = excluída (só aparece se teve gasto/receita no período) */
+  status: 'ENABLED' | 'PAUSED' | 'REMOVED';
   metrics: Metrics;
   roiDays: RoiDays;
   /** 0.18.20 · só Google Ads: Custo/Conv, CPA/ROAS desejado e orçamento (moeda da conta). null = ainda não lido. */
@@ -316,7 +317,8 @@ export type PlacementType = 'website' | 'app' | 'youtube' | 'google' | 'other';
 export interface PlacementFiltersResponse {
   domain: string;
   accounts: { id: string; name: string; externalId: string; campaigns: number }[];
-  campaigns: { id: string; name: string; accountId: string; status: 'ENABLED' | 'PAUSED' }[]; // só Google Ads do domínio
+  /** só Google Ads do domínio, da maior para a menor despesa no período (0.18.24; spend em R$) */
+  campaigns: { id: string; name: string; accountId: string; status: 'ENABLED' | 'PAUSED'; spend: number }[];
 }
 export interface PlacementQuery extends PeriodQuery {
   domain: string; // obrigatório
@@ -368,11 +370,13 @@ export interface GadsLogRow {
   kind: string; status: 'ok' | 'partial' | 'error' | 'validated'; error: string | null;
   campaignId: string | null; campaignName: string | null; accountName: string;
   placement: string | null; before: number | null; typed: number | null; after: number | null; groups: number | null; pct: number | null;
+  /** 0.18.24: pausar/ativar/excluir campanha */
+  statusBefore: string | null; statusAfter: string | null;
 }
 /** Uma ação na tela (um lote de placements vira um item com várias linhas). */
 export interface GadsLogItem {
   id: string; at: string; userId: string | null; userName: string; ip: string | null;
-  kind: string; group: 'target' | 'budget' | 'placement'; status: GadsLogRow['status'];
+  kind: string; group: 'target' | 'budget' | 'placement' | 'status'; status: GadsLogRow['status'];
   accounts: string[]; currency: string | null; rows: GadsLogRow[];
 }
 export interface GadsLogResponse { items: GadsLogItem[]; next: string | null }

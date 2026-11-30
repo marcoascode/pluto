@@ -14,7 +14,7 @@ import { HttpError, notFound, parse } from '../lib/http.js';
 import { config } from '../config.js';
 import { allowedDomains, canSeeCampaign } from '../auth/scope.js';
 import * as fx from '../services/fx.js';
-import { ctx } from '../services/sync/googleAds.js';
+import { ctx, gaql } from '../services/sync/googleAds.js';
 import { SyncError } from '../services/sync/http.js';
 import { budgetInfo, gadsColumns, loadSettings, mutate, partialErrors, readSettings, resultResource, setBudget, setTarget, targetInfo, type CampaignSettings, type EditResult, type MutateResponse } from '../services/googleAdsEdit.js';
 import { createList, findList, LIST_CHANNELS, LIST_NAME, listCampaigns, parsePlacement, type Account, type Camp, type ParsedPlacement } from '../services/gadsPlacements.js';
@@ -287,4 +287,52 @@ googleAdsEditRouter.post('/placements/remove', async (req, res) => {
   const batch = randomUUID();
   for (const [accId, ops] of per) await runBatch(req, c, batch, t.accounts.find((a) => a.id === accId)!, ops, out);
   res.json({ ...finish(out), skipped: [] });
+});
+
+/* =====================================================================
+   0.18.24 · Pausar / ativar / excluir campanha (menu ao lado do nome, tela Google Ads)
+   Mesmas travas das outras edições. Excluir no Google Ads é DEFINITIVO (campanha removida não volta a ativar):
+   o corpo precisa repetir o nome da campanha (a tela pede para digitar) e o servidor confere.
+   ===================================================================== */
+async function changeStatus(req: Request, s: CampaignSettings, kind: 'campaign_pause' | 'campaign_enable' | 'campaign_remove', op: unknown) {
+  const c = await googleCtx();
+  const before = { status: s.status };
+  let r: MutateResponse;
+  try { r = await mutate(c, s.customer_id, [op]); }
+  catch (e) {
+    const msg = (e as Error).message;
+    await log(req, s, { kind, before, after: { status: null }, pct: null, status: 'error', error: msg.slice(0, 1000), response: e instanceof SyncError ? e.body?.slice(0, 1500) : undefined });
+    throw new HttpError(502, 'google_ads_error', `O Google Ads recusou a alteração: ${msg}`.slice(0, 600));
+  }
+  if (config.googleAdsEditValidateOnly) {
+    await log(req, s, { kind, before, after: { status: null }, pct: null, status: 'validated', response: r });
+    return { status: 'validated' as const, campaignStatus: s.status };
+  }
+  // relê o status no Google e grava no banco (a lista da tela usa campaigns.status)
+  let now: string | null = null, readError: string | null = null;
+  try {
+    const rows = await gaql<{ campaign: { status: string } }>(c, s.customer_id, `SELECT campaign.status FROM campaign WHERE campaign.id = ${digits(s.ext)}`);
+    now = rows[0]?.campaign.status ?? (kind === 'campaign_remove' ? 'REMOVED' : null);
+    if (now && ['ENABLED', 'PAUSED', 'REMOVED'].includes(now)) await q(`UPDATE campaigns SET status = $2, updated_at = now() WHERE id = $1`, [s.db_id, now]);
+  } catch (e) { readError = (e as Error).message; }
+  await log(req, s, { kind, before, after: { status: now }, pct: null, status: 'ok', response: r, error: readError && `releitura: ${readError}` });
+  return { status: 'ok' as const, campaignStatus: now, readError };
+}
+
+googleAdsEditRouter.put('/campaigns/:id/status', async (req, res) => {
+  await rateLimit(req.user!.id);
+  const s = await editableCampaign(req);
+  const b = parse(z.object({ status: z.enum(['ENABLED', 'PAUSED']) }), req.body);
+  if (s.status === b.status) throw new HttpError(409, 'gads_same_status', b.status === 'PAUSED' ? 'A campanha já está pausada.' : 'A campanha já está ativa.');
+  const op = { campaignOperation: { update: { resourceName: `customers/${digits(s.customer_id)}/campaigns/${s.ext}`, status: b.status }, updateMask: 'status' } };
+  res.json(await changeStatus(req, s, b.status === 'PAUSED' ? 'campaign_pause' : 'campaign_enable', op));
+});
+
+googleAdsEditRouter.delete('/campaigns/:id', async (req, res) => {
+  await rateLimit(req.user!.id);
+  const s = await editableCampaign(req);
+  const b = parse(z.object({ confirmName: z.string().max(300) }), req.body ?? {});
+  if (b.confirmName.trim() !== s.name.trim()) throw new HttpError(422, 'gads_confirm_name', 'Digite o nome da campanha exatamente como aparece para confirmar a exclusão.');
+  const op = { campaignOperation: { remove: `customers/${digits(s.customer_id)}/campaigns/${s.ext}` } };
+  res.json(await changeStatus(req, s, 'campaign_remove', op));
 });

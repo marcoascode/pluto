@@ -97,7 +97,7 @@ async function campaignRows(camps: CampRow[], base: { domainIds: string[]; filte
     aggregate({ ...base, from, to, groupBy: 'm.campaign_id', where: 'm.campaign_id = ANY($5::bigint[])', params: [ids] }),
     roiDays({ ...base, key: 'm.campaign_id', today: t, d3: d3(t), where: 'm.campaign_id = ANY($5::bigint[])', params: [ids] }),
   ]);
-  return camps.map((c) => ({ id: c.id, platform: c.platform, name: c.name, domain: c.domain, noDomain: c.no_domain, domainManual: c.domain_manual, accountId: c.account_id, accountName: c.account_name, status: c.status === 'PAUSED' ? 'PAUSED' : 'ENABLED', metrics: by.get(c.db_id) ?? toMetrics(), roiDays: rd(c.db_id) }));
+  return camps.map((c) => ({ id: c.id, platform: c.platform, name: c.name, domain: c.domain, noDomain: c.no_domain, domainManual: c.domain_manual, accountId: c.account_id, accountName: c.account_name, status: c.status, metrics: by.get(c.db_id) ?? toMetrics(), roiDays: rd(c.db_id) }));
 }
 
 metricsRouter.get('/domains/:hostname', async (req, res) => {

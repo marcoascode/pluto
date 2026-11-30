@@ -4,7 +4,12 @@
  * mesmo: Enter ou ✓ salva, Esc ou ✕ cancela. Sem trava de valor: só um aviso quando a mudança passa de 150% do atual.
  * Depois de salvar, a tela mostra o valor relido no Google Ads (não o digitado).
  */
-import { Box, IconButton, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, Menu, MenuItem, Stack, TextField, Tooltip, Typography } from '@mui/material';
+import PauseCircleOutlineRoundedIcon from '@mui/icons-material/PauseCircleOutlineRounded';
+import PlayCircleOutlineRoundedIcon from '@mui/icons-material/PlayCircleOutlineRounded';
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
@@ -100,5 +105,61 @@ export function GadsCell({ c, field, canEdit, onSave, groupValue }: { c: Campaig
       {field === 'target' && <Typography variant="caption">Vai para a campanha e todos os grupos ativos.</Typography>}
       {err && <Typography variant="caption" sx={{ color: 'error.main' }}>{err}</Typography>}
     </Stack>
+  );
+}
+
+/* ---------------- 0.18.24 · Pausar / ativar / excluir campanha ---------------- */
+export type StatusAction = 'PAUSED' | 'ENABLED' | 'REMOVE';
+export type StatusSave = (c: CampaignRow, action: StatusAction, confirmName?: string) => Promise<void>;
+
+/** Botão com menu, à esquerda do nome da campanha (só Google Ads, só quem pode editar). Toda ação pede confirmação. */
+export function CampaignStatusMenu({ c, onRun }: { c: CampaignRow; onRun: StatusSave }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [ask, setAsk] = useState<StatusAction | null>(null);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  if (c.status === 'REMOVED') return <Box sx={{ width: 28, flexShrink: 0 }} />;
+  const open = (a: StatusAction) => { setAnchor(null); setAsk(a); setName(''); setErr(''); };
+  const run = async () => {
+    if (!ask) return;
+    if (ask === 'REMOVE' && name.trim() !== c.name.trim()) { setErr('Digite o nome da campanha exatamente como aparece.'); return; }
+    setBusy(true); setErr('');
+    try { await onRun(c, ask, ask === 'REMOVE' ? name : undefined); setAsk(null); }
+    catch (e) { if (!(e instanceof ApiError && e.code === 'mfa_cancelled')) setErr(e instanceof ApiError ? e.message : 'Não foi possível alterar.'); }
+    finally { setBusy(false); }
+  };
+  const title = ask === 'PAUSED' ? 'Pausar campanha?' : ask === 'ENABLED' ? 'Ativar campanha?' : 'Excluir campanha?';
+  return (
+    <>
+      <Tooltip title="Pausar, ativar ou excluir a campanha">
+        <IconButton size="small" aria-label={`Ações da campanha ${c.name}`} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} sx={{ width: 28, height: 28, flexShrink: 0, mt: -0.25 }}>
+          {c.status === 'PAUSED' ? <PauseCircleOutlineRoundedIcon fontSize="small" sx={{ color: 'warning.main' }} /> : <PlayCircleOutlineRoundedIcon fontSize="small" sx={{ color: 'success.main' }} />}
+        </IconButton>
+      </Tooltip>
+      <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+        {c.status === 'PAUSED'
+          ? <MenuItem onClick={() => open('ENABLED')}><ListItemIcon><PlayArrowRoundedIcon fontSize="small" /></ListItemIcon>ATIVAR</MenuItem>
+          : <MenuItem onClick={() => open('PAUSED')}><ListItemIcon><PauseRoundedIcon fontSize="small" /></ListItemIcon>PAUSAR</MenuItem>}
+        <MenuItem onClick={() => open('REMOVE')} sx={{ color: 'error.main' }}><ListItemIcon><DeleteOutlineRoundedIcon fontSize="small" sx={{ color: 'error.main' }} /></ListItemIcon>EXCLUIR</MenuItem>
+      </Menu>
+      <Dialog open={!!ask} onClose={() => !busy && setAsk(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{title}<Typography variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>{c.name} · {c.accountName}</Typography></DialogTitle>
+        <DialogContent>
+          {ask === 'PAUSED' && <Typography variant="body2">A campanha para de veicular no Google Ads agora. Dá para ativar de novo depois, por aqui ou no Google Ads.</Typography>}
+          {ask === 'ENABLED' && <Typography variant="body2">A campanha volta a veicular e a gastar no Google Ads agora, com o orçamento atual.</Typography>}
+          {ask === 'REMOVE' && (<>
+            <Alert severity="error" variant="outlined" sx={{ mb: 1.5 }}>Excluir no Google Ads é <b>definitivo</b>: a campanha não pode ser ativada de novo (nem pelo Google Ads). Se a ideia é só parar de gastar, use <b>Pausar</b>. Os números já registrados continuam no dash.</Alert>
+            <TextField fullWidth size="small" autoFocus label="Digite o nome da campanha para confirmar" value={name} onChange={(e) => setName(e.target.value)} />
+          </>)}
+          {err && <Alert severity="error" variant="outlined" sx={{ mt: 1.5 }}>{err}</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button variant="outlined" onClick={() => setAsk(null)} disabled={busy}>Cancelar</Button>
+          <Button variant="contained" color={ask === 'REMOVE' ? 'error' : ask === 'PAUSED' ? 'warning' : 'success'} onClick={run} disabled={busy || (ask === 'REMOVE' && name.trim() !== c.name.trim())}>
+            {busy ? 'Enviando…' : ask === 'PAUSED' ? 'Pausar no Google Ads' : ask === 'ENABLED' ? 'Ativar no Google Ads' : 'Excluir no Google Ads'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </>
   );
 }
