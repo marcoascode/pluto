@@ -336,6 +336,33 @@ export interface PlacementRow {
 export interface PlacementGroup extends PlacementRow {
   children: PlacementRow[]; // subdomínios agrupados no domínio principal (inclui o próprio domínio)
 }
+/** 0.18.21 · exclusões e segmentações vigentes no Google Ads (lidas ao vivo) */
+export interface PlacementCriterion {
+  resource: string; key: string; label: string;
+  /** campaign: exclusão na campanha · list: lista "Pluto · exclusões" da conta · adgroup: segmentação no grupo (Display) */
+  level: 'campaign' | 'list' | 'adgroup';
+  accountId: string; accountName: string; campaignId: string | null; campaignName: string | null; adGroupName: string | null;
+  /** quem fez pelo dash (null = feito fora do dash) */
+  by: string | null; at: string | null; viaDash: boolean;
+}
+export interface PlacementCriteriaResponse {
+  excluded: PlacementCriterion[];
+  targeted: PlacementCriterion[];
+  lists: { accountId: string; accountName: string; exists: boolean; criteria: number; campaigns: number; eligible: number }[];
+  errors: string[];
+  campaigns: { id: string; name: string; accountId: string; channel: string | null; canTarget: boolean; canList: boolean }[];
+  canEdit: boolean;
+  /** lista de exclusão da conta: Gerente, Admin e SuperAdmin */
+  canList: boolean;
+}
+export interface PlacementEditResult {
+  status: 'ok' | 'partial' | 'error' | 'validated';
+  ok: number;
+  /** já estava excluído/adicionado */
+  already: number;
+  failed: { placement: string; campaign: string | null; error: string }[];
+  skipped: { raw: string; error: string }[];
+}
 export interface PlacementsResponse {
   domain: string;
   selection: { accounts: number; accountsTotal: number; campaigns: number; campaignsTotal: number }; // accounts 0 = todas

@@ -67,6 +67,10 @@ export const campaignsApi = {
 export const gadsApi = {
   /** CPA desejado (moeda da conta) ou ROAS desejado (razão) — vai para a campanha e todos os grupos ativos */
   setTarget: (campaignId: string, value: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/target`, { value }, { timeoutMs: 90_000 }),
+  /** 0.18.21 · placements (escopo = a pesquisa da tela de Placements) */
+  excludePlacements: (q: T.PlacementQuery, b: { placements: string[]; target: 'campaigns' | 'list'; campaignIds?: string[] }) => api.post<T.PlacementEditResult>('/google-ads/placements/exclude', b, { query: { ...q }, timeoutMs: 120_000 }),
+  targetPlacements: (q: T.PlacementQuery, b: { placements: string[]; campaignId: string }) => api.post<T.PlacementEditResult>('/google-ads/placements/target', b, { query: { ...q }, timeoutMs: 120_000 }),
+  removePlacements: (q: T.PlacementQuery, resources: string[]) => api.post<T.PlacementEditResult>('/google-ads/placements/remove', { resources }, { query: { ...q }, timeoutMs: 120_000 }),
   setBudget: (campaignId: string, amount: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/budget`, { amount }, { timeoutMs: 90_000 }),
 };
 
@@ -76,6 +80,8 @@ export const placementsApi = {
   list: (q: T.PlacementQuery) => api.get<T.PlacementsResponse>('/placements', { ...q }),
   /** Campanhas que gastaram no placement (level=root agrupa os subdomínios). */
   campaigns: (q: T.PlacementQuery & { placement: string; level: 'root' | 'host' }) => api.get<T.PlacementCampaignsResponse>('/placements/campaigns', { ...q }),
+  /** 0.18.21: abas Excluídos / Segmentados (lidas ao vivo no Google Ads) */
+  criteria: (q: T.PlacementQuery) => api.get<T.PlacementCriteriaResponse>('/placements/criteria', { ...q }),
 };
 
 export const urlsApi = {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.21
+- **Edição de campanhas Google Ads (Etapa 3 · placements)**: na tela **Placements**, quem tem a permissão **Editar Google Ads** ganha três abas — **Resultados**, **Excluídos** e **Segmentados (adicionados)** — e os botões **Excluir selecionados** e **Adicionar placements**.
+- **Excluir pelo resultado**: caixas de seleção em cada domínio (marca todos os subdomínios) e em cada subdomínio. Só sites e apps: YouTube e produtos do Google vêm agrupados no relatório, sem o canal. Novo filtro **Sem receita** (gastou e não teve receita), ao lado de Todos / Dão ROI / Prejuízo.
+- **Onde excluir**: nas **campanhas onde o placement apareceu** no período (das escolhidas na pesquisa) ou em **todas as campanhas da conta**, pela lista de exclusão compartilhada **"Pluto · exclusões"** (criada na primeira vez, ligada às campanhas de Display, Vídeo e Geração de demanda da conta que ainda não a têm — inclusive as novas, a cada exclusão). A lista é só para **Gerente, Admin e SuperAdmin**; o Gestor exclui nas campanhas dele.
+- **Adicionar placements**: cole vários, um por linha. O dash tira https://, www. e barras; reconhece app (`mobileapp::2-com.exemplo.app`), canal do YouTube (`youtube.com/channel/UC…`) e vídeo (`youtube.com/watch?v=…`, `youtu.be/…`). O @nome do canal não é aceito pelo Google Ads (a tela explica como pegar o ID). Escolha **Excluir** (numa campanha ou na lista da conta) ou **Segmentar (aparecer só neles)**, que só existe em campanhas de **Display**, vai para todos os grupos ativos e mostra o aviso de que restringe o anúncio a esses sites.
+- **Abas Excluídos e Segmentados** lidas **ao vivo no Google Ads**, inclusive o que foi feito fora do dash ("fora do dash"); o que passou pelo dash mostra quem e quando. **Desfazer** remove a exclusão; **Remover** tira a segmentação.
+- Envio em lote com falha parcial: se o Google recusar uma campanha (ex.: tipo que não aceita), as outras seguem e a tela lista o que foi recusado e por quê. O que já estava excluído/adicionado aparece como "já estavam assim", não como erro.
+- Mesmas regras da Etapa 2: permissão, 2FA recente para Gestor/Gerente, alcance do usuário e **30 ações por hora** (uma ação em lote conta como uma). Tudo vai para o registro `gads_changes`, uma linha por placement × campanha, com o critério criado/removido no Google.
+- Rotas `GET /placements/criteria`, `POST /google-ads/placements/exclude`, `/target` e `/remove`. Migration `031` adiciona `placement`, `resource` e `batch_id` em `gads_changes`.
+
 ## 0.18.20
 - **Edição de campanhas Google Ads (Etapa 2 · CPA/ROAS desejado e orçamento)**: na tela **Google Ads**, logo depois do nome da campanha, três colunas novas: **Custo/Conv**, **CPA / ROAS desejado** e **Orçamento**. Valores na moeda da conta (em cima) e em dólar (embaixo, menor), sem conversão no que vai para o Google.
 - Quem tem a permissão **Editar Google Ads** clica no valor e ele vira um campo ali mesmo na linha: Enter ou ✓ salva, Esc ou ✕ cancela. Funciona também na linha de um grupo (seta ›).

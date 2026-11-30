@@ -141,6 +141,17 @@ Caixa estimado = último saldo conferido + (receita − anúncios) dos dias segu
 
 Regras no servidor: campanha fora do alcance do usuário → `404`; mais de `GOOGLE_ADS_EDIT_PER_HOUR` (30) alterações na última hora → `429 gads_rate_limit`; recusa do Google → `502 google_ads_error` com a mensagem; sem developer token/MCC → `503`. Depois de salvar, o servidor relê a campanha no Google e devolve o valor que ficou (`value`). Tudo (inclusive recusas) vai para `gads_changes` (somente inclusão). `GOOGLE_ADS_EDIT_VALIDATE_ONLY=true`: o Google só valida (`status: validated`).
 
+**Placements (0.18.21)** — escopo na query, igual à tela de Placements (`domain`, `accounts`, `campaigns`, `from`, `to`):
+
+| Método | Rota | Corpo | Resposta / regra |
+|---|---|---|---|
+| GET | `/placements/criteria` | — | `PlacementCriteriaResponse`: exclusões (campanha e lista "Pluto · exclusões") e segmentações vigentes, lidas ao vivo no Google Ads, com quem/quando quando vieram do dash |
+| POST | `/google-ads/placements/exclude` | `{ placements[], target: 'campaigns' \| 'list', campaignIds? }` | `PlacementEditResult`. Sem `campaignIds`: campanhas onde apareceu no período. `list`: só Gerente/Admin/SuperAdmin (`403 gads_list_forbidden`); cria a lista e liga às campanhas de Display/Vídeo/Geração de demanda que ainda não a têm |
+| POST | `/google-ads/placements/target` | `{ placements[], campaignId }` | `PlacementEditResult`. Só Display (`409 gads_target_display_only`); todos os grupos ativos |
+| POST | `/google-ads/placements/remove` | `{ resources[] }` | `PlacementEditResult`. resourceName vindo de `/placements/criteria` |
+
+Até 100 placements por ação; envio com `partialFailure` (o que o Google recusa volta em `failed`; duplicado conta em `already`).
+
 `GET /campaigns?platform=google` devolve em cada campanha `gads: GadsColumns` (Custo/Conv do período, meta, orçamento, `sharedWith` do orçamento compartilhado, `usdRate`) e `GET /campaigns/google/:id/children` devolve `gadsTarget` em cada grupo.
 
 ## Administração (Admin e SuperAdmin — o servidor responde 403 para Gestor e Gerente)

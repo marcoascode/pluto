@@ -66,14 +66,30 @@ export async function readSettings(c: Ctx, accountId: string, customerId: string
 }
 
 /** googleAds:mutate atômico (partialFailure = false: se o Google recusar uma operação, nenhuma é aplicada). */
-async function mutate(c: Ctx, customerId: string, operations: unknown[]) {
+export async function mutate(c: Ctx, customerId: string, operations: unknown[], partialFailure = false) {
   const url = `${config.api.googleAds}/${config.oauth.googleAdsApiVersion}/customers/${digits(customerId)}/googleAds:mutate`;
-  return requestJson<{ mutateOperationResponses?: unknown[] }>(url, {
-    method: 'POST', retries: 1, timeoutMs: 60_000,
+  return requestJson<MutateResponse>(url, {
+    method: 'POST', retries: 1, timeoutMs: 90_000,
     headers: { Authorization: `Bearer ${c.token}`, 'developer-token': config.oauth.googleAdsDeveloperToken!, 'login-customer-id': c.mcc },
-    body: { mutateOperations: operations, partialFailure: false, validateOnly: config.googleAdsEditValidateOnly },
+    body: { mutateOperations: operations, partialFailure, validateOnly: config.googleAdsEditValidateOnly },
   });
 }
+export interface MutateResponse {
+  mutateOperationResponses?: Record<string, { resourceName?: string } | undefined>[];
+  partialFailureError?: { message?: string; details?: { errors?: { message?: string; location?: { fieldPathElements?: { fieldName?: string; index?: number }[] } }[] }[] };
+}
+/** partialFailure: índice da operação → mensagem de erro do Google. */
+export function partialErrors(r: MutateResponse): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const d of r.partialFailureError?.details ?? []) for (const e of d.errors ?? []) {
+    const i = e.location?.fieldPathElements?.find((f) => f.fieldName === 'mutate_operations')?.index;
+    if (typeof i === 'number' && !out.has(i)) out.set(i, e.message ?? 'recusado pelo Google');
+  }
+  if (!out.size && r.partialFailureError?.message) out.set(-1, r.partialFailureError.message);
+  return out;
+}
+/** resourceName criado/alterado na resposta (campaignCriterionResult, sharedCriterionResult…). */
+export const resultResource = (x: Record<string, { resourceName?: string } | undefined> | undefined) => (x ? Object.values(x).find((v) => v?.resourceName)?.resourceName ?? null : null);
 
 /* ---------------- o que pode ser editado ---------------- */
 export interface CampaignSettings {
