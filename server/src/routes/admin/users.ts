@@ -8,8 +8,10 @@ import { adminScope, adminVisibleUserIds, assertAdminUser, type AdminScope } fro
 import { one, q, tx } from '../../db.js';
 import { conflict, HttpError, notFound, parse } from '../../lib/http.js';
 import { tempPassword } from '../../lib/crypto.js';
+import { clearMfa, logSecurity } from '../../services/mfa.js';
 import { inviteEmail, sendMail } from '../../lib/mailer.js';
 import { killSessions, loadUser, requireSuperAdmin, USER_SQL, type SessionUser } from '../../auth/session.js';
+import { isAdminRole } from '../../auth/permissions.js';
 import { CAPABILITIES, clearPermCache, GESTOR_ALLOWED, rolesMatrix, type Capability } from '../../auth/permissions.js';
 
 export const usersRouter = Router();
@@ -208,6 +210,45 @@ usersRouter.put('/users/:id/cashflow', requireSuperAdmin, async (req, res) => {
   if (b.enabled && t.status === 'disabled') throw conflict('disabled', 'Usuário desativado não pode receber essa permissão.');
   await q(`UPDATE users SET can_use_cashflow = $2, cashflow_granted_by = $3, cashflow_granted_at = now(), updated_at = now() WHERE id = $1`,
     [uid, b.enabled, req.user!.id]);
+  res.json(await loadUser(uid));
+});
+
+/**
+ * 0.18.18: libera/revoga a edição de campanhas Google Ads pelo dash (CPA/ROAS desejado, orçamento, placements).
+ * EXCLUSIVO do SuperAdmin (Admin recebe 403). Quem recebe a permissão é obrigado a ativar o 2FA no próximo acesso.
+ */
+usersRouter.put('/users/:id/google-ads-edit', requireSuperAdmin, async (req, res) => {
+  const uid = parse(id, req.params.id);
+  const b = parse(z.object({ enabled: z.boolean() }), req.body);
+  await assertAdminUser(req, uid);
+  const t = await loadUser(uid);
+  if (!t) throw notFound('Usuário não encontrado.');
+  if (b.enabled && t.status === 'disabled') throw conflict('disabled', 'Usuário desativado não pode receber essa permissão.');
+  await tx(async (c) => {
+    await c.query(`UPDATE users SET can_edit_google_ads = $2, google_ads_edit_granted_by = $3, google_ads_edit_granted_at = now(), updated_at = now() WHERE id = $1`,
+      [uid, b.enabled, req.user!.id]);
+    if (b.enabled !== t.canEditGoogleAds) await logSecurity(uid, b.enabled ? 'google_ads_edit_granted' : 'google_ads_edit_revoked', { actorId: req.user!.id, ip: req.ip }, c);
+  });
+  res.json(await loadUser(uid));
+});
+
+/**
+ * 0.18.18: "Resetar 2FA" de quem perdeu o celular (Admin e SuperAdmin; Admin só nos usuários que ele vê e nunca num SuperAdmin).
+ * Apaga o segredo e os códigos de recuperação e encerra as sessões; no próximo login a pessoa ativa de novo. Fica no registro.
+ */
+usersRouter.post('/users/:id/2fa/reset', async (req, res) => {
+  const uid = parse(id, req.params.id);
+  await assertAdminUser(req, uid);
+  const t = await loadUser(uid);
+  if (!t) throw notFound('Usuário não encontrado.');
+  if (t.role === 'superadmin' && req.user!.role !== 'superadmin') throw new HttpError(403, 'superadmin_only', 'Só um SuperAdmin pode resetar o 2FA de um SuperAdmin.');
+  if (!isAdminRole(req.user!.role)) throw new HttpError(403, 'forbidden', 'Área exclusiva de Admin.');
+  if (!t.mfaEnabled) throw conflict('mfa_not_enabled', 'Este usuário não tem a verificação em duas etapas ativa.');
+  await tx(async (c) => {
+    await clearMfa(c, uid);
+    await logSecurity(uid, 'mfa_reset', { actorId: req.user!.id, ip: req.ip }, c);
+  });
+  await killSessions(uid);
   res.json(await loadUser(uid));
 });
 

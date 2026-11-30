@@ -7,6 +7,7 @@ import type { Capability } from '@/types/api';
 
 // Cada tela vira um arquivo JS separado (carrega só quando abre).
 const Login = lazy(() => import('@/pages/Login'));
+const Security2fa = lazy(() => import('@/pages/Security2fa'));   // 0.18.18
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const Reports = lazy(() => import('@/pages/Reports'));
 const Domains = lazy(() => import('@/pages/Domains'));
@@ -77,6 +78,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={S(<Login />)} />
+      {/* 0.18.18: ativação/gerência do 2FA — fora do AppShell (o servidor bloqueia o resto do dash até ativar) */}
+      <Route path="/seguranca/2fa" element={S(<Security2fa />)} />
       <Route element={<AppShell />}>
         <Route index element={S(<Dashboard />)} />
         <Route path="relatorios" element={C('reports.view', <Reports />)} />

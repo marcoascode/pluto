@@ -15,6 +15,14 @@ export const authApi = {
   forgot: (email: string) => api.post<void>('/auth/forgot-password', { email }),
   resetPassword: (token: string, newPassword: string) => api.post<void>('/auth/reset-password', { token, newPassword }),
   changePassword: (currentPassword: string | null, newPassword: string) => api.post<void>('/auth/change-password', { currentPassword, newPassword }),
+  /* 0.18.18 · verificação em duas etapas (TOTP) */
+  login2fa: (b: T.Login2faRequest) => api.post<{ user: T.User; recoveryLeft: number }>('/auth/login/2fa', b),
+  mfa: () => api.get<T.MfaInfo>('/auth/2fa'),
+  mfaSetup: () => api.post<T.MfaSetup>('/auth/2fa/setup'),
+  mfaActivate: (code: string) => api.post<{ recoveryCodes: string[] }>('/auth/2fa/activate', { code }),
+  mfaVerify: (b: { code?: string; recoveryCode?: string }) => api.post<T.MfaInfo>('/auth/2fa/verify', b),
+  mfaDisable: (b: { code?: string; recoveryCode?: string }) => api.post<void>('/auth/2fa/disable', b),
+  mfaForgetDevice: () => api.post<void>('/auth/2fa/forget-device'),
 };
 
 export const meApi = {
@@ -123,6 +131,10 @@ export const adminApi = {
   /** 0.18: só SuperAdmin (Admin recebe 403). */
   setMetaCampaigns: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/meta-campaigns`, { enabled: a.enabled }),
   setCashflow: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/cashflow`, { enabled: a.enabled }),
+  /** 0.18.18: edição de campanhas Google Ads — só SuperAdmin (Admin recebe 403). */
+  setGoogleAdsEdit: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/google-ads-edit`, { enabled: a.enabled }),
+  /** 0.18.18: "Resetar 2FA" de quem perdeu o celular (Admin/SuperAdmin). */
+  resetMfa: (id: string) => api.post<T.User>(`/admin/users/${id}/2fa/reset`),
   updateUser: (id: string, b: T.UpdateUserRequest) => api.patch<T.User>(`/admin/users/${id}`, b),
   deleteUser: (id: string) => api.del<void>(`/admin/users/${id}`),
   resendInvite: (id: string) => api.post<{ inviteSent: boolean }>(`/admin/users/${id}/resend-invite`),

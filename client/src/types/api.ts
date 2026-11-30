@@ -99,6 +99,12 @@ export interface User {
   canCreateMetaCampaigns?: boolean;
   /** 0.18.14: Fluxo de caixa (faturas de cartão). Só o SuperAdmin atribui. */
   canUseCashflow?: boolean;
+  /** 0.18.18: edição de campanhas Google Ads pelo dash. Só o SuperAdmin atribui; exige 2FA ativo. */
+  canEditGoogleAds?: boolean;
+  /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
+  mfaEnabled?: boolean;
+  /** 0.18.18: precisa ativar o 2FA antes de usar o dash. */
+  mfaSetupRequired?: boolean;
   /** 0.18.8: Gestor — comissão progressiva (faixas do painel de Comissões) ou fixa (commissionPct %). */
   commissionMode?: CommissionMode;
   commissionPct?: number | null;
@@ -156,9 +162,21 @@ export interface LoginRequest {
   email: string;
   password: string;
 }
+/** 0.18.18: com 2FA ativo, a senha certa devolve { mfaRequired: true } e a sessão sai em POST /auth/login/2fa. */
 export interface LoginResponse {
-  user: User;
+  user?: User;
+  mfaRequired?: boolean;
 }
+export interface Login2faRequest { code?: string; recoveryCode?: string; trustDevice?: boolean }
+export interface MfaInfo {
+  enabled: boolean;
+  /** obrigado a ter 2FA (pode editar campanhas Google Ads) */
+  required: boolean;
+  recoveryLeft: number;
+  /** até quando vale a "sessão de edição" (código conferido nesta sessão); null = pedir o código antes de editar */
+  freshUntil: string | null;
+}
+export interface MfaSetup { secret: string; otpauthUrl: string; qrDataUrl: string }
 
 export interface Preferences {
   metrics?: Record<string, string[]>; // seletor de métricas por tela

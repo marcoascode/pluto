@@ -4,6 +4,7 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import ForwardToInboxOutlinedIcon from '@mui/icons-material/ForwardToInboxOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import PhonelinkLockOutlinedIcon from '@mui/icons-material/PhonelinkLockOutlined';
 import ApartmentRoundedIcon from '@mui/icons-material/ApartmentRounded';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -59,6 +60,7 @@ function UsersTab() {
   const [created, setCreated] = useState<{ user: User; inviteSent: boolean } | null>(null);
   const [del, setDel] = useState<User | null>(null);
   const [toast, setToast] = useState('');
+  const [resetMfa, setResetMfa] = useState<User | null>(null);
   const { user: me, isSuperAdmin } = useAuth();
   const remove = useAdminMutation(adminApi.deleteUser, INV);
   const resend = useAdminMutation(adminApi.resendInvite, [qk.users]);
@@ -68,6 +70,10 @@ function UsersTab() {
   // 0.18.14: flag do Fluxo de caixa — mesma regra (só o SuperAdmin vê e altera)
   const cashFlag = useAdminMutation(adminApi.setCashflow, [qk.users]);
   const toggleCash = (u: User, enabled: boolean) => cashFlag.mutate({ id: u.id, enabled }, { onSuccess: () => setToast(`${enabled ? 'Fluxo de caixa liberado para' : 'Fluxo de caixa removido de'} ${u.name}`), onError: (e) => setToast(e instanceof ApiError ? e.message : 'Não foi possível alterar a permissão.') });
+  // 0.18.18: edição de campanhas Google Ads — só o SuperAdmin vê e altera; quem recebe precisa ativar o 2FA no próximo acesso
+  const gadsFlag = useAdminMutation(adminApi.setGoogleAdsEdit, [qk.users]);
+  const toggleGads = (u: User, enabled: boolean) => gadsFlag.mutate({ id: u.id, enabled }, { onSuccess: () => setToast(`${enabled ? `Edição de Google Ads liberada para ${u.name}${u.mfaEnabled ? '' : ' (vai ativar o 2FA no próximo acesso)'}` : `Edição de Google Ads removida de ${u.name}`}`), onError: (e) => setToast(e instanceof ApiError ? e.message : 'Não foi possível alterar a permissão.') });
+  const mfaReset = useAdminMutation(adminApi.resetMfa, [qk.users]);
   if (error) return <ErrorBox error={error} retry={() => refetch()} />;
   if (!data) return <PageSkeleton />;
   const access = (u: User) => {
@@ -85,7 +91,7 @@ function UsersTab() {
         <Typography variant="caption">O convite com a senha temporária é enviado pelo servidor.</Typography>
       </Stack>
       <TableContainer component={Card}><Table>
-        <TableHead><TableRow>{[...['Nome', 'E-mail', 'Permissão', 'Acesso', 'Sócio de', 'Status'], ...(isSuperAdmin ? ['Criação Automatizada de Campanhas Meta', 'Fluxo de caixa'] : []), ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{[...['Nome', 'E-mail', 'Permissão', 'Acesso', 'Sócio de', 'Status'], ...(isSuperAdmin ? ['Criação Automatizada de Campanhas Meta', 'Fluxo de caixa', 'Editar Google Ads'] : []), '2FA', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
         <TableBody>{data.users.map((u) => (
           <TableRow key={u.id}>
             <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Avatar sx={avatarSx}>{initials(u.name)}</Avatar><span>{u.name}</span></Stack></TableCell>
@@ -110,8 +116,18 @@ function UsersTab() {
                 </Tooltip>
               </TableCell>
             )}
+            {isSuperAdmin && (
+              <TableCell>
+                <Tooltip title={u.status === 'disabled' && !u.canEditGoogleAds ? 'Usuário desativado não pode receber essa permissão' : 'Libera a edição de campanhas Google Ads pelo dash (CPA/ROAS desejado, orçamento, placements) nas contas do usuário. Exige verificação em duas etapas.'}>
+                  <span><Switch size="small" checked={!!u.canEditGoogleAds} disabled={gadsFlag.isPending || (u.status === 'disabled' && !u.canEditGoogleAds)}
+                    onChange={(_, v) => toggleGads(u, v)} slotProps={{ input: { 'aria-label': `Editar Google Ads para ${u.name}` } }} /></span>
+                </Tooltip>
+              </TableCell>
+            )}
+            <TableCell>{u.mfaEnabled ? <Tag tone="pos">Ativo</Tag> : u.canEditGoogleAds ? <Tooltip title="Vai ativar no próximo acesso (obrigatório para quem edita Google Ads)"><span><Tag tone="warn">Pendente</Tag></span></Tooltip> : <Typography variant="caption">—</Typography>}</TableCell>
             <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
               {u.status === 'invited' && <Tooltip title="Reenviar convite"><IconButton size="small" aria-label={`Reenviar convite para ${u.name}`} onClick={() => resend.mutate(u.id, { onSuccess: () => setToast(`Convite reenviado para ${u.email}`), onError: (e) => setToast(e instanceof ApiError ? e.message : 'Falhou') })}><ForwardToInboxOutlinedIcon fontSize="small" /></IconButton></Tooltip>}{' '}
+              {u.mfaEnabled && <><Tooltip title="Resetar 2FA (perdeu o celular)"><span><IconButton size="small" aria-label={`Resetar 2FA de ${u.name}`} disabled={u.role === 'superadmin' && !isSuperAdmin} onClick={() => setResetMfa(u)}><PhonelinkLockOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>{' '}</>}
               <Tooltip title="Editar"><span><IconButton size="small" aria-label={`Editar ${u.name}`} disabled={(!!u.isMainAdmin && u.id !== me?.id) || (u.role === 'superadmin' && !isSuperAdmin)} onClick={() => setForm(u)}><EditOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>{' '}
               <Tooltip title={u.isMainAdmin ? 'O admin principal não pode ser excluído' : u.id === me?.id ? 'Você não pode excluir a si mesmo' : 'Excluir'}><span><IconButton size="small" aria-label={`Excluir ${u.name}`} disabled={!!u.isMainAdmin || u.id === me?.id || (u.role === 'superadmin' && !isSuperAdmin)} onClick={() => setDel(u)}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton></span></Tooltip>
             </TableCell>
@@ -140,6 +156,12 @@ function UsersTab() {
       <ConfirmDialog open={!!del} title="Excluir usuário?" busy={remove.isPending} onClose={() => { setDel(null); remove.reset(); }} onConfirm={() => del && remove.mutate(del.id, { onSuccess: () => setDel(null) })}>
         <b>{del?.name}</b> ({del?.email}) perde o acesso na hora e todas as sessões dele são encerradas. Para só bloquear, edite e escolha <b>Desativado</b>.
         {remove.error && <Alert severity="error" variant="outlined" sx={{ mt: 1.5 }}>{remove.error instanceof ApiError ? remove.error.message : 'Não foi possível excluir.'}</Alert>}
+      </ConfirmDialog>
+      {/* 0.18.18: quem perdeu o celular — apaga o 2FA e encerra as sessões; no próximo login a pessoa ativa de novo (fica no registro) */}
+      <ConfirmDialog open={!!resetMfa} title="Resetar 2FA?" confirmLabel="Resetar 2FA" busy={mfaReset.isPending} onClose={() => { setResetMfa(null); mfaReset.reset(); }}
+        onConfirm={() => resetMfa && mfaReset.mutate(resetMfa.id, { onSuccess: () => { setToast(`2FA de ${resetMfa.name} resetado`); setResetMfa(null); } })}>
+        <b>{resetMfa?.name}</b> sai de todas as sessões, perde os códigos de recuperação e os computadores confiáveis. {resetMfa?.canEditGoogleAds ? 'No próximo login, vai ativar o 2FA de novo antes de usar o dash.' : 'O login volta a pedir só a senha.'} Faça isso só depois de confirmar a identidade da pessoa.
+        {mfaReset.error && <Alert severity="error" variant="outlined" sx={{ mt: 1.5 }}>{mfaReset.error instanceof ApiError ? mfaReset.error.message : 'Não foi possível resetar.'}</Alert>}
       </ConfirmDialog>
       <Snackbar open={!!toast} autoHideDuration={3000} onClose={() => setToast('')} message={toast} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />
     </>

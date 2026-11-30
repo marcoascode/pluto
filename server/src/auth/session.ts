@@ -21,6 +21,12 @@ export interface SessionUser {
   canCreateMetaCampaigns: boolean;
   /** 0.18.14: libera o Fluxo de caixa (faturas de cartão). Só o SuperAdmin atribui. */
   canUseCashflow: boolean;
+  /** 0.18.18: libera a edição de campanhas Google Ads pelo dash. Só o SuperAdmin atribui. Exige 2FA ativo. */
+  canEditGoogleAds: boolean;
+  /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
+  mfaEnabled: boolean;
+  /** 0.18.18: precisa ativar o 2FA antes de usar o dash (tem can_edit_google_ads e ainda não ativou). */
+  mfaSetupRequired: boolean;
   /** 0.18.8: Gestor — comissão progressiva (faixas do painel) ou fixa (commissionPct %). */
   commissionMode: 'progressive' | 'fixed';
   commissionPct: number | null;
@@ -30,11 +36,13 @@ export interface SessionUser {
   permissions: Capability[];
 }
 declare global {
-  namespace Express { interface Request { user?: SessionUser; sessionHash?: string } }
+  namespace Express { interface Request { user?: SessionUser; sessionHash?: string; /** 0.18.18: quando o 2FA foi conferido nesta sessão */ mfaAt?: Date | null } }
 }
 
 export const USER_SQL = `
   SELECT u.id::text, u.name, u.email, u.role, u.status, u.must_change_password AS "mustChangePassword", u.is_main_admin AS "isMainAdmin", u.can_create_meta_campaigns AS "canCreateMetaCampaigns", u.can_use_cashflow AS "canUseCashflow",
+         u.can_edit_google_ads AS "canEditGoogleAds", (u.totp_enabled_at IS NOT NULL) AS "mfaEnabled",
+         (u.can_edit_google_ads AND u.totp_enabled_at IS NULL) AS "mfaSetupRequired",
          u.commission_mode AS "commissionMode", u.commission_pct::float AS "commissionPct",
          u.commission_tiers AS "commissionTiers", u.commission_tier_currency AS "commissionTierCurrency",
          COALESCE((SELECT array_agg(su.squad_id::text ORDER BY su.squad_id) FROM squad_users su WHERE su.user_id = u.id), '{}') AS "squadIds",
@@ -53,10 +61,11 @@ export async function loadUser(id: string): Promise<SessionUser | null> {
 
 const cookieOpts = () => ({ httpOnly: true, secure: config.session.secure, sameSite: 'lax' as const, path: '/', maxAge: config.session.days * 864e5 });
 
-export async function startSession(req: Request, res: Response, userId: string) {
+/** `mfa`: o 2º fator foi conferido agora (login com código) — já abre a "sessão de edição" de 15 min. */
+export async function startSession(req: Request, res: Response, userId: string, o: { mfa?: boolean } = {}) {
   const token = randomToken(32);
-  await q(`INSERT INTO sessions (token_hash, user_id, expires_at, ip, user_agent) VALUES ($1, $2, now() + make_interval(days => $3), $4, $5)`,
-    [sha256(token), userId, config.session.days, req.ip ?? null, String(req.headers['user-agent'] ?? '').slice(0, 300)]);
+  await q(`INSERT INTO sessions (token_hash, user_id, expires_at, ip, user_agent, mfa_at) VALUES ($1, $2, now() + make_interval(days => $3), $4, $5, CASE WHEN $6 THEN now() END)`,
+    [sha256(token), userId, config.session.days, req.ip ?? null, String(req.headers['user-agent'] ?? '').slice(0, 300), !!o.mfa]);
   await q('UPDATE users SET last_login_at = now() WHERE id = $1', [userId]);
   res.cookie(config.session.cookie, token, cookieOpts());
 }
@@ -67,6 +76,7 @@ export async function endSession(req: Request, res: Response) {
 /** Encerra todas as sessões do usuário (troca de senha, desativação, exclusão). */
 export async function killSessions(userId: string, exceptHash?: string) {
   await q('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> COALESCE($2, \'\')', [userId, exceptHash ?? null]);
+  await q('DELETE FROM trusted_devices WHERE user_id = $1', [userId]);   // 0.18.18: senha nova → todo computador volta a pedir o código
 }
 
 /** Lê o cookie, valida a sessão e carrega req.user. 401 se não houver. */
@@ -74,14 +84,32 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   const token = req.cookies?.[config.session.cookie];
   if (!token || typeof token !== 'string') return next(new HttpError(401, 'unauthenticated', 'Sessão expirada. Entre de novo.'));
   const hash = sha256(token);
-  const s = await one<{ user_id: string }>('SELECT user_id::text FROM sessions WHERE token_hash = $1 AND expires_at > now()', [hash]);
+  const s = await one<{ user_id: string; mfa_at: Date | null }>('SELECT user_id::text, mfa_at FROM sessions WHERE token_hash = $1 AND expires_at > now()', [hash]);
   if (!s) return next(new HttpError(401, 'unauthenticated', 'Sessão expirada. Entre de novo.'));
   const u = await loadUser(s.user_id);
   if (!u || u.status === 'disabled') return next(new HttpError(401, 'unauthenticated', 'Usuário sem acesso.'));
   req.user = u;
   req.sessionHash = hash;
+  req.mfaAt = s.mfa_at;
   next();
 }
+
+/** 0.18.18: quem é obrigado a ter 2FA (can_edit_google_ads) e ainda não ativou não usa o dash (só /auth/*, montado antes). */
+export const requireMfaSetupDone = (req: Request, _res: Response, next: NextFunction) =>
+  req.user?.mfaSetupRequired ? next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para continuar.')) : next();
+
+/** 0.18.18: edição de campanhas Google Ads — exige a flag can_edit_google_ads (atribuída só pelo SuperAdmin) e 2FA ativo. */
+export const requireGoogleAdsEdit = (req: Request, _res: Response, next: NextFunction) => {
+  if (!req.user?.canEditGoogleAds) return next(new HttpError(403, 'google_ads_edit_disabled', 'A edição de campanhas Google Ads não está liberada para o seu usuário.'));
+  if (!req.user.mfaEnabled) return next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para editar campanhas.'));
+  next();
+};
+
+/** 0.18.18: toda rota que ALTERA algo no Google Ads exige o código conferido nesta sessão há menos de 15 min (conferido aqui, não só na tela). */
+export const requireFreshMfa = (req: Request, _res: Response, next: NextFunction) =>
+  req.mfaAt && Date.now() - new Date(req.mfaAt).getTime() < MFA_FRESH_MS ? next()
+    : next(new HttpError(403, 'mfa_required', 'Confirme com o código do Google Authenticator para continuar.'));
+export const MFA_FRESH_MS = 15 * 60_000;
 
 /** Bloqueia o módulo se o papel do usuário não tiver a permissão. */
 export const requireCap = (cap: Capability) => (req: Request, _res: Response, next: NextFunction) =>

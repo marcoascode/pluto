@@ -10,7 +10,7 @@ import { config } from './config.js';
 import { one, pool, q } from './db.js';
 import { migrate } from './migrate.js';
 import { errorHandler, HttpError, notFoundHandler } from './lib/http.js';
-import { requireAuth, requireCashflow, requireMetaCampaigns } from './auth/session.js';
+import { requireAuth, requireCashflow, requireMetaCampaigns, requireMfaSetupDone } from './auth/session.js';
 import { authRouter } from './routes/auth.js';
 import { meRouter } from './routes/me.js';
 import { metricsRouter } from './routes/metrics.js';
@@ -55,6 +55,7 @@ export function createApp() {
 
   app.use('/auth', authRouter);
   app.use(requireAuth); // daqui para baixo, só com sessão válida
+  app.use(requireMfaSetupDone); // 0.18.18: quem edita Google Ads precisa ativar o 2FA antes (as rotas /auth/2fa ficam acima)
   app.use('/me', meRouter);
   app.use('/admin', adminRouter);
   app.use(companiesReadRouter);
