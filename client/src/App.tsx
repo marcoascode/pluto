@@ -7,6 +7,7 @@ import type { Capability } from '@/types/api';
 
 // Cada tela vira um arquivo JS separado (carrega só quando abre).
 const Login = lazy(() => import('@/pages/Login'));
+const Security2fa = lazy(() => import('@/pages/Security2fa'));   // 0.18.18
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const Reports = lazy(() => import('@/pages/Reports'));
 const Domains = lazy(() => import('@/pages/Domains'));
@@ -28,6 +29,7 @@ const IntegrationGoogle = lazy(() => import('@/pages/admin/IntegrationGoogle'));
 const IntegrationMeta = lazy(() => import('@/pages/admin/IntegrationMeta'));
 const IntegrationGam = lazy(() => import('@/pages/admin/IntegrationGam'));
 const AdminReports = lazy(() => import('@/pages/admin/AdminReports'));
+const ChangeLog = lazy(() => import('@/pages/admin/ChangeLog'));   // 0.18.22
 const MetaProfiles = lazy(() => import('@/pages/meta/MetaProfiles'));
 const MetaCampaignWizard = lazy(() => import('@/pages/meta/MetaCampaignWizard'));
 const CashFlow = lazy(() => import('@/pages/cashflow/CashFlow'));
@@ -77,6 +79,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={S(<Login />)} />
+      {/* 0.18.18: ativação/gerência do 2FA — fora do AppShell (o servidor bloqueia o resto do dash até ativar) */}
+      <Route path="/seguranca/2fa" element={S(<Security2fa />)} />
       <Route element={<AppShell />}>
         <Route index element={S(<Dashboard />)} />
         <Route path="relatorios" element={C('reports.view', <Reports />)} />
@@ -116,6 +120,7 @@ export default function App() {
           <Route path="relatorios/meta-ads" element={A(<AdminReports key="meta" platform="meta" />)} />
           <Route path="relatorios/google-ads" element={A(<AdminReports key="google-ads" platform="google-ads" />)} />
           <Route path="relatorios/ad-manager" element={A(<AdminReports key="gam" platform="gam" />)} />
+          <Route path="registro" element={A(<ChangeLog />)} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

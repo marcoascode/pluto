@@ -17,6 +17,17 @@ import { toMetrics, type Metrics } from '../services/metrics.js';
 import { aggregatePlacements, placementRoiDays } from '../services/placements.js';
 import { placementType } from '../services/sync/placements.js';
 import { d3, period, previous } from './metrics.js';
+import { ctx } from '../services/sync/googleAds.js';
+import { listCriteria, LIST_CHANNELS, type Account, type Camp } from '../services/gadsPlacements.js';
+
+/** 0.18.21: campanhas escolhidas com o tipo (Display, Geração de demanda…) e as contas delas. */
+export async function editTargets(req: Request) {
+  const s = await selection(req);
+  const ch = new Map((await q<{ id: string; ch: string | null }>(`SELECT id::text, gads_channel AS ch FROM campaigns WHERE id = ANY($1::bigint[])`, [s.use.map((c) => c.db_id)])).map((r) => [r.id, r.ch]));
+  const camps: Camp[] = s.use.map((c) => ({ dbId: c.db_id, ext: c.id, name: c.name, accountId: c.account_id, channel: ch.get(c.db_id) ?? null }));
+  const accounts: Account[] = [...new Map(s.use.map((c) => [c.account_id, { id: c.account_id, name: c.account_name, customerId: c.account_ext }])).values()];
+  return { ...s, camps, accounts };
+}
 
 export const placementsRouter = Router();
 placementsRouter.use(requireCap('campaigns.google.view'));
@@ -38,7 +49,7 @@ async function domainCampaigns(req: Request) {
 const csv = (v: unknown) => (typeof v === 'string' && v ? v.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 500) : []);
 
 /** Contas e campanhas escolhidas. Lista vazia = todas do domínio. */
-async function selection(req: Request) {
+export async function selection(req: Request) {
   const d = await domainCampaigns(req);
   const accs = csv(req.query.accounts);
   const ids = csv(req.query.campaigns);
@@ -131,5 +142,22 @@ placementsRouter.get('/campaigns', async (req, res) => {
     placement, level, totals,
     hosts: level === 'root' ? spreadRootRevenue(placement, [...byHost].map(([key, metrics]) => ({ key, metrics }))) : [...byHost].map(([key, metrics]) => ({ key, metrics })),
     campaigns: s.use.filter((c) => byCamp.has(c.db_id)).map((c) => ({ id: c.id, name: c.name, accountName: c.account_name, status: c.status === 'PAUSED' ? 'PAUSED' : 'ENABLED', metrics: byCamp.get(c.db_id)! })),
+  });
+});
+
+/**
+ * 0.18.21 · Abas "Excluídos" e "Segmentados (adicionados)": lidas ao vivo no Google Ads para as campanhas escolhidas.
+ * Mostra também o que foi feito fora do dash. canEdit/canList dizem o que a tela oferece (o servidor confere de novo).
+ */
+placementsRouter.get('/criteria', async (req, res) => {
+  const t = await editTargets(req);
+  let c: { mcc: string; token: string };
+  try { c = await ctx(); } catch (e) { throw new HttpError(503, 'google_ads_unavailable', (e as Error).message); }
+  const r = await listCriteria(c, t.accounts, t.camps);
+  const u = req.user!;
+  res.json({
+    ...r,
+    campaigns: t.camps.map((x) => ({ id: x.ext, name: x.name, accountId: x.accountId, channel: x.channel, canTarget: x.channel === 'DISPLAY', canList: LIST_CHANNELS.has(x.channel ?? '') })),
+    canEdit: u.canEditGoogleAds, canList: u.canEditGoogleAds && u.role !== 'gestor',
   });
 });

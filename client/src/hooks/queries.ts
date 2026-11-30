@@ -40,6 +40,12 @@ export function usePlacements(sel: PlacementSel | null) {
   const q = usePlacementQuery(sel);
   return useQuery({ queryKey: qk.placements(q!), queryFn: () => placementsApi.list(q!), enabled: !!q, ...opts });
 }
+/** 0.18.21: exclusões/segmentações ao vivo no Google Ads (só para quem pode editar). */
+export function usePlacementCriteria(sel: PlacementSel | null, enabled: boolean) {
+  const q = usePlacementQuery(sel);
+  return useQuery({ queryKey: ['placementCriteria', q], queryFn: () => placementsApi.criteria(q!), enabled: !!q && enabled, staleTime: 60_000, retry: false });
+}
+export { usePlacementQuery };
 export function usePlacementCampaigns(sel: PlacementSel | null, placement: string | null, level: 'root' | 'host') {
   const q = usePlacementQuery(sel);
   return useQuery({ queryKey: qk.placementCampaigns(q!, placement ?? '', level), queryFn: () => placementsApi.campaigns({ ...q!, placement: placement!, level }), enabled: !!q && !!placement });

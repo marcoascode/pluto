@@ -99,6 +99,14 @@ export interface User {
   canCreateMetaCampaigns?: boolean;
   /** 0.18.14: Fluxo de caixa (faturas de cartão). Só o SuperAdmin atribui. */
   canUseCashflow?: boolean;
+  /** 0.18.18: edição de campanhas Google Ads pelo dash. Só o SuperAdmin atribui; exige 2FA ativo. */
+  canEditGoogleAds?: boolean;
+  /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
+  mfaEnabled?: boolean;
+  /** 0.18.19: 2FA obrigatório (Gestor ou Gerente com canEditGoogleAds; Admin e SuperAdmin nunca). */
+  mfaRequired?: boolean;
+  /** 0.18.18: precisa ativar o 2FA antes de usar o dash. */
+  mfaSetupRequired?: boolean;
   /** 0.18.8: Gestor — comissão progressiva (faixas do painel de Comissões) ou fixa (commissionPct %). */
   commissionMode?: CommissionMode;
   commissionPct?: number | null;
@@ -156,9 +164,21 @@ export interface LoginRequest {
   email: string;
   password: string;
 }
+/** 0.18.18: com 2FA ativo, a senha certa devolve { mfaRequired: true } e a sessão sai em POST /auth/login/2fa. */
 export interface LoginResponse {
-  user: User;
+  user?: User;
+  mfaRequired?: boolean;
 }
+export interface Login2faRequest { code?: string; recoveryCode?: string; trustDevice?: boolean }
+export interface MfaInfo {
+  enabled: boolean;
+  /** obrigado a ter 2FA (pode editar campanhas Google Ads) */
+  required: boolean;
+  recoveryLeft: number;
+  /** até quando vale a "sessão de edição" (código conferido nesta sessão); null = pedir o código antes de editar */
+  freshUntil: string | null;
+}
+export interface MfaSetup { secret: string; otpauthUrl: string; qrDataUrl: string }
 
 export interface Preferences {
   metrics?: Record<string, string[]>; // seletor de métricas por tela
@@ -212,6 +232,31 @@ export interface CampaignRow {
   status: 'ENABLED' | 'PAUSED';
   metrics: Metrics;
   roiDays: RoiDays;
+  /** 0.18.20 · só Google Ads: Custo/Conv, CPA/ROAS desejado e orçamento (moeda da conta). null = ainda não lido. */
+  gads?: GadsColumns | null;
+}
+/** 0.18.20 · colunas de edição da tela Google Ads. Valores na moeda da conta (sem conversão). */
+export interface GadsColumns {
+  currency: string;
+  /** unidades da moeda da conta por 1 USD (2ª linha em dólar); null sem cotação */
+  usdRate: number | null;
+  conversions: number;
+  costPerConv: number | null;
+  /** kind cpa: value na moeda da conta · kind roas: value é razão (3.5 = 350%) */
+  target: { kind: 'cpa' | 'roas' | null; value: number | null; editable: boolean; reason: string | null };
+  budget: { value: number | null; editable: boolean; reason: string | null; shared: boolean; sharedWith: string[] };
+  syncedAt: string | null;
+}
+export interface GadsEditResponse {
+  /** ok · partial (Geração de demanda: só na campanha) · validated (modo teste: o Google só validou) */
+  status: 'ok' | 'partial' | 'validated';
+  note: string | null;
+  /** valor relido no Google Ads depois de salvar */
+  value: number | null;
+  typed: number;
+  groups: number;
+  readError: string | null;
+  gads: GadsColumns | null;
 }
 /** GET /admin/campaigns/unmapped: campanhas sem domínio (custo em "Sem domínio" nos últimos N dias, ou ativas sem domínio). */
 export interface UnmappedCampaign {
@@ -248,6 +293,8 @@ export interface ChildRow {
   name: string;
   metrics: Metrics;
   roiDays: RoiDays;
+  /** 0.18.20 · Google: meta do grupo (CPA na moeda da conta; ROAS em razão) */
+  gadsTarget?: { cpa: number | null; roas: number | null };
 }
 export interface CampaignChildrenResponse {
   groups: (ChildRow & { ads: ChildRow[] })[]; // Google: Ad Group → Ad | Meta: Ad Set → Ad
@@ -289,6 +336,49 @@ export interface PlacementRow {
 export interface PlacementGroup extends PlacementRow {
   children: PlacementRow[]; // subdomínios agrupados no domínio principal (inclui o próprio domínio)
 }
+/** 0.18.21 · exclusões e segmentações vigentes no Google Ads (lidas ao vivo) */
+export interface PlacementCriterion {
+  resource: string; key: string; label: string;
+  /** campaign: exclusão na campanha · list: lista "Pluto · exclusões" da conta · adgroup: segmentação no grupo (Display) */
+  level: 'campaign' | 'list' | 'adgroup';
+  accountId: string; accountName: string; campaignId: string | null; campaignName: string | null; adGroupName: string | null;
+  /** quem fez pelo dash (null = feito fora do dash) */
+  by: string | null; at: string | null; viaDash: boolean;
+}
+export interface PlacementCriteriaResponse {
+  excluded: PlacementCriterion[];
+  targeted: PlacementCriterion[];
+  lists: { accountId: string; accountName: string; exists: boolean; criteria: number; campaigns: number; eligible: number }[];
+  errors: string[];
+  campaigns: { id: string; name: string; accountId: string; channel: string | null; canTarget: boolean; canList: boolean }[];
+  canEdit: boolean;
+  /** lista de exclusão da conta: Gerente, Admin e SuperAdmin */
+  canList: boolean;
+}
+export interface PlacementEditResult {
+  status: 'ok' | 'partial' | 'error' | 'validated';
+  ok: number;
+  /** já estava excluído/adicionado */
+  already: number;
+  failed: { placement: string; campaign: string | null; error: string }[];
+  skipped: { raw: string; error: string }[];
+}
+/** 0.18.22 · Registro de alterações (Admin/SuperAdmin) */
+export interface GadsLogRow {
+  kind: string; status: 'ok' | 'partial' | 'error' | 'validated'; error: string | null;
+  campaignId: string | null; campaignName: string | null; accountName: string;
+  placement: string | null; before: number | null; typed: number | null; after: number | null; groups: number | null; pct: number | null;
+}
+/** Uma ação na tela (um lote de placements vira um item com várias linhas). */
+export interface GadsLogItem {
+  id: string; at: string; userId: string | null; userName: string; ip: string | null;
+  kind: string; group: 'target' | 'budget' | 'placement'; status: GadsLogRow['status'];
+  accounts: string[]; currency: string | null; rows: GadsLogRow[];
+}
+export interface GadsLogResponse { items: GadsLogItem[]; next: string | null }
+export interface GadsLogFilters { users: { id: string; name: string }[]; accounts: { id: string; name: string }[]; kinds: { id: string; label: string }[] }
+export interface SecurityLogItem { id: string; at: string; event: string; userName: string | null; actorName: string | null; ip: string | null; detail: unknown }
+export interface SecurityLogResponse { items: SecurityLogItem[]; next: string | null }
 export interface PlacementsResponse {
   domain: string;
   selection: { accounts: number; accountsTotal: number; campaigns: number; campaignsTotal: number }; // accounts 0 = todas

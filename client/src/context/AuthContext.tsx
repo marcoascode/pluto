@@ -17,9 +17,14 @@ interface AuthCtx {
   canMetaCampaigns: boolean;
   /** 0.18.14: tem a flag can_use_cashflow (atribuída só pelo SuperAdmin). O servidor também confere (403). */
   canCashflow: boolean;
+  /** 0.18.18: tem a flag can_edit_google_ads (atribuída só pelo SuperAdmin). O servidor também confere (403) e exige 2FA. */
+  canEditGoogleAds: boolean;
   /** Pode usar o módulo? Vem de user.permissions (o servidor também confere e responde 403). */
   can: (cap: Capability) => boolean;
-  login: (email: string, password: string) => Promise<User>;
+  /** null = senha certa, falta o código do 2FA (chamar login2fa). */
+  login: (email: string, password: string) => Promise<User | null>;
+  /** 0.18.18: 2º passo do login (código do app ou de recuperação). */
+  login2fa: (b: { code?: string; recoveryCode?: string; trustDevice?: boolean }) => Promise<User>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -41,14 +46,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [qc, navigate]);
   useEffect(() => { refresh().catch(() => setLoading(false)); }, [refresh]);
 
-  const login = async (email: string, password: string) => { const { user } = await authApi.login({ email, password }); setUser(user); return user; };
+  const login = async (email: string, password: string) => { const r = await authApi.login({ email, password }); if (r.mfaRequired || !r.user) return null; setUser(r.user); return r.user; };
+  const login2fa = async (b: { code?: string; recoveryCode?: string; trustDevice?: boolean }) => { const { user } = await authApi.login2fa(b); setUser(user); return user; };
   const logout = async () => { await authApi.logout().catch(() => {}); setUser(null); qc.clear(); navigate('/login', { replace: true }); };
 
   const can = (cap: Capability) => !!user && (user.role === 'superadmin' || !!user.permissions?.includes(cap));
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin';
   // Finance: Admin/SuperAdmin e sócios de alguma Empresa (o servidor confere de novo)
   const canFinance = user?.role === 'superadmin' || !!user?.companyIds?.length;   // 0.18.11: Admin só nas Empresas em que é sócio
-  return <Ctx.Provider value={{ user, loading, isAdmin, isSuperAdmin: user?.role === 'superadmin', canMetaCampaigns: !!user?.canCreateMetaCampaigns, canCashflow: !!user?.canUseCashflow, canFinance, can, login, logout, refresh }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, loading, isAdmin, isSuperAdmin: user?.role === 'superadmin', canMetaCampaigns: !!user?.canCreateMetaCampaigns, canCashflow: !!user?.canUseCashflow, canEditGoogleAds: !!user?.canEditGoogleAds, canFinance, can, login, login2fa, logout, refresh }}>{children}</Ctx.Provider>;
 }
 export function useAuth() {
   const c = useContext(Ctx);
