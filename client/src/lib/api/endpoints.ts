@@ -71,12 +71,15 @@ export const gadsApi = {
   excludePlacements: (q: T.PlacementQuery, b: { placements: string[]; target: 'campaigns' | 'list'; campaignIds?: string[] }) => api.post<T.PlacementEditResult>('/google-ads/placements/exclude', b, { query: { ...q }, timeoutMs: 120_000 }),
   targetPlacements: (q: T.PlacementQuery, b: { placements: string[]; campaignId: string }) => api.post<T.PlacementEditResult>('/google-ads/placements/target', b, { query: { ...q }, timeoutMs: 120_000 }),
   removePlacements: (q: T.PlacementQuery, resources: string[]) => api.post<T.PlacementEditResult>('/google-ads/placements/remove', { resources }, { query: { ...q }, timeoutMs: 120_000 }),
+  /** 0.18.24 · pausar/ativar e excluir campanha (excluir é definitivo; o servidor confere o nome digitado) */
+  setStatus: (campaignId: string, status: 'ENABLED' | 'PAUSED') => api.put<{ status: 'ok' | 'validated'; campaignStatus: string | null; readError?: string | null }>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/status`, { status }, { timeoutMs: 90_000 }),
+  removeCampaign: (campaignId: string, confirmName: string) => api.del<{ status: 'ok' | 'validated'; campaignStatus: string | null; readError?: string | null }>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}`, { confirmName }),
   setBudget: (campaignId: string, amount: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/budget`, { amount }, { timeoutMs: 90_000 }),
 };
 
 export const placementsApi = {
   /** Contas e campanhas Google Ads do domínio (seletores da tela). */
-  filters: (domain: string) => api.get<T.PlacementFiltersResponse>('/placements/filters', { domain }),
+  filters: (domain: string, p?: { from: string; to: string }) => api.get<T.PlacementFiltersResponse>('/placements/filters', { domain, ...p }),
   list: (q: T.PlacementQuery) => api.get<T.PlacementsResponse>('/placements', { ...q }),
   /** Campanhas que gastaram no placement (level=root agrupa os subdomínios). */
   campaigns: (q: T.PlacementQuery & { placement: string; level: 'root' | 'host' }) => api.get<T.PlacementCampaignsResponse>('/placements/campaigns', { ...q }),

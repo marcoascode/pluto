@@ -16,8 +16,9 @@ import { adminScope, adminVisibleUserIds } from '../../auth/scope.js';
 export const gadsLogRouter = Router();
 
 /** Tipo técnico → grupo do filtro "Tipo". */
-export const KIND_GROUP: Record<string, 'target' | 'budget' | 'placement'> = {
+export const KIND_GROUP: Record<string, 'target' | 'budget' | 'placement' | 'status'> = {
   target_cpa: 'target', target_roas: 'target', budget: 'budget',
+  campaign_pause: 'status', campaign_enable: 'status', campaign_remove: 'status',
   placement_exclude: 'placement', placement_exclude_list: 'placement', placement_list_attach: 'placement', placement_list_create: 'placement',
   placement_target: 'placement', placement_unexclude: 'placement', placement_unexclude_list: 'placement', placement_untarget: 'placement',
 };
@@ -44,19 +45,19 @@ gadsLogRouter.get('/gads-log/filters', async (req, res) => {
   res.json({
     users: u.filter((x) => !users || users.has(x.id)).sort((x, y) => x.name.localeCompare(y.name)),
     accounts: a.filter((x) => !accs || accs.includes(x.id)),
-    kinds: [{ id: 'target', label: 'CPA / ROAS desejado' }, { id: 'budget', label: 'Orçamento' }, { id: 'placement', label: 'Placements' }],
+    kinds: [{ id: 'target', label: 'CPA / ROAS desejado' }, { id: 'budget', label: 'Orçamento' }, { id: 'placement', label: 'Placements' }, { id: 'status', label: 'Pausar / ativar / excluir campanha' }],
   });
 });
 
 interface Row {
   id: string; batch: string; created_at: string; user_id: string | null; user_name: string; account_id: string | null; account_name: string | null; customer_id: string;
-  campaign_ext: string | null; campaign_name: string | null; kind: string; before_value: { value?: number | null } | null; after_value: { typed?: number; value?: number | null; groups?: number; placement?: string } | null;
+  campaign_ext: string | null; campaign_name: string | null; kind: string; before_value: { value?: number | null; status?: string } | null; after_value: { typed?: number; value?: number | null; groups?: number; placement?: string; status?: string | null } | null;
   change_pct: number | null; status: string; error: string | null; ip: string | null; placement: string | null; currency: string | null;
 }
 
 gadsLogRouter.get('/gads-log', async (req, res) => {
   const f = parse(z.object({
-    user: id.optional(), account: id.optional(), kind: z.enum(['target', 'budget', 'placement']).optional(),
+    user: id.optional(), account: id.optional(), kind: z.enum(['target', 'budget', 'placement', 'status']).optional(),
     before: z.string().datetime({ offset: true }).optional(),
   }), req.query);
   const accs = await visibleAccounts(req);
@@ -101,6 +102,7 @@ gadsLogRouter.get('/gads-log', async (req, res) => {
         kind: r.kind, status: r.status, error: r.error, campaignId: r.campaign_ext, campaignName: r.campaign_name, accountName: r.account_name ?? r.customer_id,
         placement: r.placement || null, before: r.before_value?.value ?? null, typed: r.after_value?.typed ?? null, after: r.after_value?.value ?? null,
         groups: r.after_value?.groups ?? null, pct: r.change_pct,
+        statusBefore: r.before_value?.status ?? null, statusAfter: r.after_value?.status ?? null,
       })),
     };
   });

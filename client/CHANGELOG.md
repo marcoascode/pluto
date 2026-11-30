@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.24
+- **Google Ads · pausar / ativar / excluir campanha**: à esquerda do nome de cada campanha, um botão (verde = ativa, amarelo = pausada) abre o menu **PAUSAR** (ou **ATIVAR**, se pausada) e **EXCLUIR**. Só para quem tem a permissão **Editar Google Ads**, com as mesmas travas das outras edições (2FA recente para Gestor/Gerente, só campanhas das contas do usuário, 30 ações por hora) e registro em `gads_changes`.
+- Toda ação pede confirmação. **Excluir é definitivo no Google Ads** (a campanha não pode ser ativada de novo): a tela avisa, sugere Pausar e só libera o botão depois de digitar o nome da campanha (o servidor confere o nome de novo).
+- Depois da ação, o dash relê o status no Google Ads e atualiza a lista. Campanha excluída que teve gasto no período continua na lista como **Excluída**, sem o menu.
+- **Registro de alterações**: novo tipo "Pausar / ativar / excluir campanha", com o status antes → depois.
+- **Placements**: no 3º campo da pesquisa (Campanhas), a lista vem da **maior para a menor despesa** no período do topo, com a despesa ao lado de cada campanha.
+- Rotas `PUT /google-ads/campaigns/:id/status` (`{ status: ENABLED | PAUSED }`) e `DELETE /google-ads/campaigns/:id` (`{ confirmName }`); `GET /placements/filters` aceita `from`/`to` e devolve `spend`.
+
 ## 0.18.23
 - **Correção · excluir placement de app**: o relatório de placements do Google Ads entrega o app só pelo ID (ex.: `2-com.pacote.app` no Android, `1-123456789` no iOS). Como o ID parece um domínio, o dash tratava o app como **site**: ele aparecia agrupado num domínio falso (ex.: `robuckcalc.clotheskin`) e a exclusão ia ao Google como URL, recusada com "Placement URL has wrong format".
 - Agora todo app é gravado como `mobileapp::<id>` (o mesmo formato do `{placement}` que o site recebe no Ad Manager), aparece com a etiqueta **App** e a exclusão vai como app (`mobile_application.app_id`). O dash também reconhece o ID sem o prefixo ao colar em "Adicionar placements".

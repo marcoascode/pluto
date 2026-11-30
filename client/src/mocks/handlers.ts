@@ -260,7 +260,7 @@ export async function mockRequest<R>(method: string, path: string, query: Record
     if (path === '/placements/filters') {
       const accs = [...new Set(camps.map((c) => c.acc))];
       return out<T.PlacementFiltersResponse>({ domain: dom, accounts: accs.map((id) => ({ id, name: accName(id), externalId: GACC.find((g) => g.id === id)?.externalId ?? id, campaigns: camps.filter((c) => c.acc === id).length })),
-        campaigns: camps.map((c) => ({ id: c.id, name: c.name, accountId: c.acc, status: c.status })) });
+        campaigns: camps.map((c) => ({ id: c.id, name: c.name, accountId: c.acc, status: c.status, spend: [...c.id].reduce((x, ch) => (x * 31 + ch.charCodeAt(0)) % 997, 7) * 3.1 })).sort((a, b) => b.spend - a.spend) });
     }
     const accs = String(q.accounts || '').split(',').filter(Boolean); const ids = String(q.campaigns || '').split(',').filter(Boolean);
     const inAcc = camps.filter((c) => !accs.length || accs.includes(c.acc)); const use = inAcc.filter((c) => !ids.length || ids.includes(c.id));

@@ -35,7 +35,11 @@ function usePlacementQuery(sel: PlacementSel | null): PlacementQuery | null {
   const { from, to, company } = useFilters();
   return sel ? { from, to, company: company || undefined, domain: sel.domain, accounts: sel.accounts.join(',') || undefined, campaigns: sel.campaigns.join(',') || undefined } : null;
 }
-export function usePlacementFilters(domain: string) { return useQuery({ queryKey: qk.placementFilters(domain), queryFn: () => placementsApi.filters(domain), enabled: !!domain, staleTime: 5 * 60_000 }); }
+/** 0.18.24: com o período do topo — as campanhas vêm da maior para a menor despesa nele. */
+export function usePlacementFilters(domain: string) {
+  const { from, to } = useFilters();
+  return useQuery({ queryKey: [...qk.placementFilters(domain), from, to], queryFn: () => placementsApi.filters(domain, { from, to }), enabled: !!domain, staleTime: 5 * 60_000 });
+}
 export function usePlacements(sel: PlacementSel | null) {
   const q = usePlacementQuery(sel);
   return useQuery({ queryKey: qk.placements(q!), queryFn: () => placementsApi.list(q!), enabled: !!q, ...opts });

@@ -13,7 +13,7 @@ import { q } from '../db.js';
 import { HttpError, parse } from '../lib/http.js';
 import { requireCap } from '../auth/session.js';
 import { canSeeCampaign, scope } from '../auth/scope.js';
-import { toMetrics, type Metrics } from '../services/metrics.js';
+import { aggregate, toMetrics, type Metrics } from '../services/metrics.js';
 import { aggregatePlacements, placementRoiDays } from '../services/placements.js';
 import { placementType } from '../services/sync/placements.js';
 import { d3, period, previous } from './metrics.js';
@@ -60,8 +60,13 @@ export async function selection(req: Request) {
 
 placementsRouter.get('/filters', async (req, res) => {
   const d = await domainCampaigns(req);
+  // 0.18.24: despesa de cada campanha no período do topo (o seletor de campanhas ordena da maior para a menor)
+  const p = period(req);
+  const ids = d.camps.map((c) => c.db_id);
+  const spend = ids.length ? await aggregate({ domainIds: [d.domainId], filter: null, from: p.from, to: p.to, groupBy: 'm.campaign_id', where: 'm.campaign_id = ANY($5::bigint[])', params: [ids] }) : new Map();
   const accounts = [...new Map(d.camps.map((c) => [c.account_id, { id: c.account_id, name: c.account_name, externalId: c.account_ext, campaigns: d.camps.filter((x) => x.account_id === c.account_id).length }])).values()];
-  res.json({ domain: d.host, accounts, campaigns: d.camps.map((c) => ({ id: c.id, name: c.name, accountId: c.account_id, status: c.status === 'PAUSED' ? 'PAUSED' : 'ENABLED' })) });
+  res.json({ domain: d.host, accounts, campaigns: d.camps.map((c) => ({ id: c.id, name: c.name, accountId: c.account_id, status: c.status === 'PAUSED' ? 'PAUSED' : 'ENABLED', spend: spend.get(c.db_id)?.spend ?? 0 }))
+    .sort((a, b) => b.spend - a.spend || a.name.localeCompare(b.name)) });
 });
 
 /**

@@ -14,6 +14,7 @@ import type { Currency, GadsLogItem, GadsLogRow } from '@/types/api';
 
 const KIND: Record<string, string> = {
   target_cpa: 'CPA desejado', target_roas: 'ROAS desejado', budget: 'Orçamento',
+  campaign_pause: 'Pausou a campanha', campaign_enable: 'Ativou a campanha', campaign_remove: 'Excluiu a campanha',
   placement_exclude: 'Excluiu placement', placement_exclude_list: 'Excluiu placement (lista da conta)', placement_list_create: 'Criou a lista “Pluto · exclusões”',
   placement_list_attach: 'Ligou a lista à campanha', placement_target: 'Segmentou placement', placement_unexclude: 'Desfez exclusão',
   placement_unexclude_list: 'Tirou da lista da conta', placement_untarget: 'Removeu segmentação',
@@ -36,7 +37,9 @@ function Status({ s, error }: { s: GadsLogRow['status']; error?: string | null }
   return <Tooltip title={error ?? ''}><span><Tag tone={tone}>{l}</Tag></span></Tooltip>;
 }
 /** "Antes → depois" de uma linha. Depois = valor relido no Google; sem releitura, o digitado. */
+const ST: Record<string, string> = { ENABLED: 'Ativa', PAUSED: 'Pausada', REMOVED: 'Excluída' };
 function BeforeAfter({ r, c }: { r: GadsLogRow; c: string | null }) {
+  if (r.kind.startsWith('campaign_')) return <span>{ST[r.statusBefore ?? ''] ?? '—'} → <b>{ST[r.statusAfter ?? ''] ?? '—'}</b></span>;
   if (r.kind.startsWith('placement')) return <Box component="span" sx={{ fontFamily: 'IBM Plex Mono', fontSize: 12.5 }}>{r.placement ?? '—'}</Box>;
   const after = r.after ?? r.typed;
   return (
