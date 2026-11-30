@@ -232,6 +232,31 @@ export interface CampaignRow {
   status: 'ENABLED' | 'PAUSED';
   metrics: Metrics;
   roiDays: RoiDays;
+  /** 0.18.20 · só Google Ads: Custo/Conv, CPA/ROAS desejado e orçamento (moeda da conta). null = ainda não lido. */
+  gads?: GadsColumns | null;
+}
+/** 0.18.20 · colunas de edição da tela Google Ads. Valores na moeda da conta (sem conversão). */
+export interface GadsColumns {
+  currency: string;
+  /** unidades da moeda da conta por 1 USD (2ª linha em dólar); null sem cotação */
+  usdRate: number | null;
+  conversions: number;
+  costPerConv: number | null;
+  /** kind cpa: value na moeda da conta · kind roas: value é razão (3.5 = 350%) */
+  target: { kind: 'cpa' | 'roas' | null; value: number | null; editable: boolean; reason: string | null };
+  budget: { value: number | null; editable: boolean; reason: string | null; shared: boolean; sharedWith: string[] };
+  syncedAt: string | null;
+}
+export interface GadsEditResponse {
+  /** ok · partial (Geração de demanda: só na campanha) · validated (modo teste: o Google só validou) */
+  status: 'ok' | 'partial' | 'validated';
+  note: string | null;
+  /** valor relido no Google Ads depois de salvar */
+  value: number | null;
+  typed: number;
+  groups: number;
+  readError: string | null;
+  gads: GadsColumns | null;
 }
 /** GET /admin/campaigns/unmapped: campanhas sem domínio (custo em "Sem domínio" nos últimos N dias, ou ativas sem domínio). */
 export interface UnmappedCampaign {
@@ -268,6 +293,8 @@ export interface ChildRow {
   name: string;
   metrics: Metrics;
   roiDays: RoiDays;
+  /** 0.18.20 · Google: meta do grupo (CPA na moeda da conta; ROAS em razão) */
+  gadsTarget?: { cpa: number | null; roas: number | null };
 }
 export interface CampaignChildrenResponse {
   groups: (ChildRow & { ads: ChildRow[] })[]; // Google: Ad Group → Ad | Meta: Ad Set → Ad

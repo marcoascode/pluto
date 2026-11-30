@@ -10,7 +10,8 @@ import { config } from './config.js';
 import { one, pool, q } from './db.js';
 import { migrate } from './migrate.js';
 import { errorHandler, HttpError, notFoundHandler } from './lib/http.js';
-import { requireAuth, requireCashflow, requireMetaCampaigns, requireMfaSetupDone } from './auth/session.js';
+import { requireAuth, requireCashflow, requireFreshMfa, requireGoogleAdsEdit, requireMetaCampaigns, requireMfaSetupDone } from './auth/session.js';
+import { googleAdsEditRouter } from './routes/googleAdsEdit.js';
 import { authRouter } from './routes/auth.js';
 import { meRouter } from './routes/me.js';
 import { metricsRouter } from './routes/metrics.js';
@@ -65,6 +66,7 @@ export function createApp() {
   app.use('/links', linksRouter);   // 0.17: Contas × Sites (gestor, gerente, admin)
   app.use('/meta', requireMetaCampaigns, metaRouter);   // 0.18: só com can_create_meta_campaigns
   app.use('/cashflow', requireCashflow, cashflowRouter);   // 0.18.14: só com can_use_cashflow
+  app.use('/google-ads', requireGoogleAdsEdit, requireFreshMfa, googleAdsEditRouter);   // 0.18.20: edição Google Ads (flag + 2FA recente p/ Gestor/Gerente)
   app.use('/meta/oauth/callback', oauthCallbackErrors);   // callback do Facebook Login: erro (até 401/403) volta para a tela de Perfis
   app.use(metricsRouter);
 

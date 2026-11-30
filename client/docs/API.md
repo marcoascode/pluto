@@ -132,6 +132,17 @@ Caixa estimado = último saldo conferido + (receita − anúncios) dos dias segu
 - `PATCH /admin/domains/:hostname` com `{ revShare: 20, revShareFrom?: "YYYY-MM-DD" }`. O primeiro valor vale para todo o histórico; os seguintes valem a partir de `revShareFrom` (padrão: hoje), sem mudar os dias anteriores.
 - `grossRevenue` continua na API (uso interno), mas não é exibido.
 
+## Edição Google Ads (0.18.20) — flag `canEditGoogleAds`; Gestor/Gerente precisam de 2FA conferido há menos de 15 min (`403 mfa_required`)
+
+| Método | Rota | Corpo | Resposta / regra |
+|---|---|---|---|
+| PUT | `/google-ads/campaigns/:id/target` | `{ value }` | `GadsEditResponse`. CPA desejado (moeda da conta) ou ROAS desejado (razão: 3.5 = 350%), conforme a estratégia. Vai numa única `googleAds:mutate` atômica para a campanha **e** todos os grupos ativos (Geração de demanda: se o Google recusar nos grupos, grava só na campanha → `status: partial`). `409 gads_target_not_editable` quando a estratégia não usa meta, é de carteira ou está sem meta definida |
+| PUT | `/google-ads/campaigns/:id/budget` | `{ amount }` | `GadsEditResponse`. Orçamento diário (moeda da conta). `409 gads_budget_not_editable` para orçamento por período |
+
+Regras no servidor: campanha fora do alcance do usuário → `404`; mais de `GOOGLE_ADS_EDIT_PER_HOUR` (30) alterações na última hora → `429 gads_rate_limit`; recusa do Google → `502 google_ads_error` com a mensagem; sem developer token/MCC → `503`. Depois de salvar, o servidor relê a campanha no Google e devolve o valor que ficou (`value`). Tudo (inclusive recusas) vai para `gads_changes` (somente inclusão). `GOOGLE_ADS_EDIT_VALIDATE_ONLY=true`: o Google só valida (`status: validated`).
+
+`GET /campaigns?platform=google` devolve em cada campanha `gads: GadsColumns` (Custo/Conv do período, meta, orçamento, `sharedWith` do orçamento compartilhado, `usdRate`) e `GET /campaigns/google/:id/children` devolve `gadsTarget` em cada grupo.
+
 ## Administração (Admin e SuperAdmin — o servidor responde 403 para Gestor e Gerente)
 
 Implementado em `server/src/routes/admin/*`. Erros de regra de negócio voltam como `409` (conflito) ou `422` (dado inválido) com `{ error: { code, message } }`.

@@ -63,6 +63,13 @@ export const campaignsApi = {
   countries: (platform: T.Platform, id: string, q: P) => api.get<T.CampaignCountriesResponse>(`/campaigns/${platform}/${id}/countries`, { ...q }),
 };
 
+/** 0.18.20 · edição Google Ads (flag can_edit_google_ads; Gestor/Gerente: 2FA há menos de 15 min, senão 403 mfa_required) */
+export const gadsApi = {
+  /** CPA desejado (moeda da conta) ou ROAS desejado (razão) — vai para a campanha e todos os grupos ativos */
+  setTarget: (campaignId: string, value: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/target`, { value }, { timeoutMs: 90_000 }),
+  setBudget: (campaignId: string, amount: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/budget`, { amount }, { timeoutMs: 90_000 }),
+};
+
 export const placementsApi = {
   /** Contas e campanhas Google Ads do domínio (seletores da tela). */
   filters: (domain: string) => api.get<T.PlacementFiltersResponse>('/placements/filters', { domain }),

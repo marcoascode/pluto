@@ -99,5 +99,12 @@ export const config = {
     model: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
     timeoutMs: Number(process.env.ANTHROPIC_TIMEOUT_MS ?? 90_000),
   },
+  /**
+   * 0.18.20 · Edição de campanhas Google Ads pelo dash. true = o Google só VALIDA as alterações (validateOnly) e nada muda
+   * na conta — útil no primeiro teste. O registro marca essas tentativas como 'validated'.
+   */
+  googleAdsEditValidateOnly: bool(process.env.GOOGLE_ADS_EDIT_VALIDATE_ONLY, false),
+  /** 0.18.20 · Máximo de alterações no Google Ads por usuário por hora (conta também as recusadas). */
+  googleAdsEditPerHour: Math.max(1, Number(process.env.GOOGLE_ADS_EDIT_PER_HOUR ?? 30)),
   schedulerEnabled: bool(process.env.SCHEDULER_ENABLED, true),
 } as const;

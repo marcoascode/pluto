@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.18.20
+- **Edição de campanhas Google Ads (Etapa 2 · CPA/ROAS desejado e orçamento)**: na tela **Google Ads**, logo depois do nome da campanha, três colunas novas: **Custo/Conv**, **CPA / ROAS desejado** e **Orçamento**. Valores na moeda da conta (em cima) e em dólar (embaixo, menor), sem conversão no que vai para o Google.
+- Quem tem a permissão **Editar Google Ads** clica no valor e ele vira um campo ali mesmo na linha: Enter ou ✓ salva, Esc ou ✕ cancela. Funciona também na linha de um grupo (seta ›).
+- **Campanha e grupos sempre iguais**: mudar o CPA/ROAS desejado envia, numa única chamada atômica ao Google Ads, o novo valor para a campanha **e** todos os grupos ativos dela; se o Google recusar um, nada muda. Em campanhas de Geração de demanda que não aceitem meta no grupo, grava só na campanha e a tela avisa.
+- Não editáveis (aparecem com o motivo ao passar o mouse): estratégias sem CPA/ROAS (ex.: Maximizar cliques), lance de carteira, Maximizar conversões/valor ainda sem meta definida e orçamento por período.
+- **Sem trava de valor**: só um aviso (sem bloquear) quando o novo valor passa de 150% acima do atual. Orçamento compartilhado mostra quais campanhas também usam; e o lembrete de que o Google pode gastar até 2× o orçamento diário num dia.
+- Depois de salvar, o servidor **relê a campanha no Google Ads** e a tela mostra o valor que ficou lá, não o digitado.
+- **Segurança no servidor**: exige a permissão, 2FA conferido há menos de 15 min para Gestor/Gerente (o dash abre "Confirme com o Google Authenticator" e salva em seguida), campanha no alcance do usuário (Gestor só nas contas dele) e no máximo 30 alterações por usuário por hora (`GOOGLE_ADS_EDIT_PER_HOUR`).
+- **Registro**: toda alteração, inclusive as recusadas pelo Google, vai para a tabela `gads_changes` (quem, quando, conta, campanha, antes, depois, % de mudança, resposta do Google, IP). O banco recusa editar ou apagar linhas do registro. A tela do registro chega na Etapa 4.
+- **Modo de teste**: `GOOGLE_ADS_EDIT_VALIDATE_ONLY=true` faz o Google só validar as alterações (nada muda na conta). Recomendado no primeiro teste.
+- Sync: o job de **estrutura** passa a ler estratégia de lance, CPA/ROAS desejado (campanha e grupos), tipo de campanha e orçamento; o de **métricas** grava custo e conversões por campanha/dia na moeda da conta (base do Custo/Conv). Os valores aparecem depois do primeiro sync de estrutura e de métricas após o deploy.
+- Rotas `PUT /google-ads/campaigns/:id/target` e `PUT /google-ads/campaigns/:id/budget`. Migration `030` adiciona as colunas `gads_*` em `campaigns`/`ad_groups` e cria `gads_campaign_daily` e `gads_changes`.
+
 ## 0.18.19
 - **2FA obrigatório só para Gestor e Gerente**: a verificação em duas etapas passa a ser exigida apenas de **Gestor e Gerente** com a permissão **Editar Google Ads**. **Admin e SuperAdmin nunca são obrigados**: não caem na tela de ativação, editam campanhas sem confirmar o código e podem ativar ou desativar o 2FA por conta própria (menu do avatar → Verificação em duas etapas).
 - A "sessão de edição" de 15 min (`403 mfa_required`) vale só para quem é obrigado. Rebaixar um Admin com a permissão para Gestor/Gerente faz a ativação ser exigida no próximo acesso.

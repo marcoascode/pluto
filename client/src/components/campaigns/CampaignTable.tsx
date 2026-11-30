@@ -10,7 +10,25 @@ import { METRIC_DEFS, metricValue, type MetricKey, type PICKERS } from '@/lib/me
 import type { CampaignRow, ChildRow, Metrics, RoiDays } from '@/types/api';
 import { CountryDrawer } from './CountryDrawer';
 import { CampaignDomainSelect } from './CampaignDomainSelect';
-import { domainLabel } from '@/lib/format';
+import { domainLabel, money, pct0 } from '@/lib/format';
+import { useQueryClient } from '@tanstack/react-query';
+import { useAuth } from '@/context/AuthContext';
+import { gadsApi } from '@/lib/api/endpoints';
+import { useMfaStepUp } from '@/components/security/MfaStepUp';
+import type { Currency, GadsEditResponse } from '@/types/api';
+import { GADS_HEADERS, GadsCell, type GadsSave } from './GadsCells';
+
+/** 0.18.20: o que a tela mostra depois de salvar (valor relido no Google Ads). */
+function savedMessage(c: CampaignRow, field: 'target' | 'budget', r: GadsEditResponse) {
+  if (r.status === 'validated') return 'Modo de teste: o Google Ads validou a alteração, mas nada mudou na conta.';
+  const g = r.gads ?? c.gads; const cur = (['USD', 'BRL', 'EUR'].includes(g?.currency ?? '') ? g!.currency : 'USD') as Currency;
+  const roas = field === 'target' && g?.target.kind === 'roas';
+  const label = field === 'budget' ? 'Orçamento' : roas ? 'ROAS desejado' : 'CPA desejado';
+  const val = r.value === null ? null : roas ? pct0(r.value * 100) : money(r.value, cur);
+  if (r.readError) return `${label} enviado ao Google Ads, mas não deu para reler agora. Confira no próximo sync.`;
+  const groups = field === 'target' && r.groups ? ` (campanha e ${r.groups} grupo${r.groups > 1 ? 's' : ''})` : '';
+  return `${r.status === 'partial' && r.note ? r.note + ' ' : ''}${label} salvo no Google Ads${groups}. Valor que ficou lá: ${val ?? '—'}.`;
+}
 
 interface Props { screen: keyof typeof PICKERS; campaigns: CampaignRow[]; totals: Metrics; totalsRoiDays: RoiDays; showDomain?: boolean; showPlatform?: boolean }
 type Sort = { k: MetricKey | 'name'; d: 'asc' | 'desc' };
@@ -29,6 +47,18 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [countries, setCountries] = useState<CampaignRow | null>(null);
   const [saved, setSaved] = useState('');
+  // 0.18.20: edição na linha (Google Ads) — quem tem a permissão; Gestor/Gerente confirmam o código se passou de 15 min
+  const { canEditGoogleAds } = useAuth();
+  const qc = useQueryClient();
+  const { guard, dialog: mfaDialog } = useMfaStepUp();
+  const gadsOn = campaigns.some((c) => c.platform === 'google' && c.gads !== undefined);
+  const saveGads: GadsSave = async (c, field, value) => {
+    const r = await guard(() => (field === 'budget' ? gadsApi.setBudget(c.id, value) : gadsApi.setTarget(c.id, value)));
+    setSaved(savedMessage(c, field, r));
+    await Promise.all([qc.invalidateQueries({ queryKey: ['campaigns'] }), qc.invalidateQueries({ queryKey: ['children'] })]);
+  };
+  const gadsCells = (c: CampaignRow) => gadsOn ? GADS_HEADERS.map(([f]) => <TableCell key={f} align="right" sx={{ whiteSpace: 'nowrap' }}><GadsCell c={c} field={f} canEdit={canEditGoogleAds} onSave={saveGads} /></TableCell>) : null;
+  const extra = gadsOn ? GADS_HEADERS.length : 0;
   const toggle = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const rows = useMemo(() => campaigns.slice().sort((a, b) => {
     const dir = sort.d === 'asc' ? 1 : -1;
@@ -68,13 +98,17 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
             <Box sx={{ p: 1.75, borderBottom: 1, borderColor: 'divider', boxShadow: neg(c.metrics) ? `inset 3px 0 0 ${p.neg}` : 'none' }}>
               <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} ><Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label="Abrir" /><Box sx={{ flex: 1, minWidth: 0 }}><Typography sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>{c.name}</Typography>{sub(c)}</Box><RoiChip v={c.metrics.roi} />{globe(c)}</Stack>
               {grid(c.metrics, c.roiDays)}
+              {gadsOn && c.gads && (
+                <Grid container spacing={1} sx={{ mt: 1 }}>{GADS_HEADERS.map(([f, label]) => <Grid key={f} size={4}><Typography variant="caption" sx={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.05em' }}>{label}</Typography><Typography component="div" sx={{ fontWeight: 600, fontSize: 13.5 }}><GadsCell c={c} field={f} canEdit={canEditGoogleAds} onSave={saveGads} /></Typography></Grid>)}</Grid>
+              )}
             </Box>
             {open.has(c.id) && <Children c={c} ms={ms} grid={grid} />}
           </Fragment>
         ))}
         {!rows.length && <Typography variant="caption" sx={{ p: 4, display: 'block', textAlign: 'center' }}>Nenhuma campanha para os filtros atuais.</Typography>}
         {countries && <CountryDrawer c={countries} onClose={() => setCountries(null)} />}
-        <Snackbar open={!!saved} autoHideDuration={4500} onClose={() => setSaved('')} message={saved} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />
+        {mfaDialog}
+        <Snackbar open={!!saved} autoHideDuration={6000} onClose={() => setSaved('')} message={saved} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />
       </Box>
     );
   }
@@ -82,39 +116,45 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
     <>
       <TableContainer>
         <Table size="medium">
-          <TableHead><TableRow>{head('name', 'Campanha', false)}{ms.map((k) => head(k, METRIC_DEFS[k].label))}</TableRow></TableHead>
+          <TableHead><TableRow>{head('name', 'Campanha', false)}{gadsOn && GADS_HEADERS.map(([f, label]) => <TableCell key={f} align="right" sx={{ whiteSpace: 'nowrap' }}>{label}</TableCell>)}{ms.map((k) => head(k, METRIC_DEFS[k].label))}</TableRow></TableHead>
           <TableBody>
-            <TableRow sx={{ '& td': { bgcolor: p.panel2, fontWeight: 600 } }}><TableCell sx={stickyCell(p.panel2)}>Total · {rows.length} campanhas</TableCell>{ms.map((k) => <TableCell key={k} align="right"><MetricValue k={k} v={metricValue(totals, totalsRoiDays, k)} /></TableCell>)}</TableRow>
+            <TableRow sx={{ '& td': { bgcolor: p.panel2, fontWeight: 600 } }}><TableCell sx={stickyCell(p.panel2)}>Total · {rows.length} campanhas</TableCell>{gadsOn && GADS_HEADERS.map(([f]) => <TableCell key={f} />)}{ms.map((k) => <TableCell key={k} align="right"><MetricValue k={k} v={metricValue(totals, totalsRoiDays, k)} /></TableCell>)}</TableRow>
             {rows.map((c) => (
               <Fragment key={c.id}>
                 <TableRow>
                   <TableCell sx={stickyCell(p.panel, neg(c.metrics) ? { boxShadow: `inset 3px 0 0 ${p.neg}` } : {})}>
                     <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} ><Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label={c.platform === 'google' ? 'Ver grupos' : 'Ver conjuntos'} /><Box sx={{ flex: 1, minWidth: 0 }}>{c.name}{sub(c)}</Box>{globe(c)}</Stack>
                   </TableCell>
+                  {gadsCells(c)}
                   {ms.map((k) => <TableCell key={k} align="right"><MetricValue k={k} v={metricValue(c.metrics, c.roiDays, k)} /></TableCell>)}
                 </TableRow>
-                {open.has(c.id) && <Children c={c} ms={ms} />}
+                {open.has(c.id) && <Children c={c} ms={ms} gads={gadsOn ? { canEdit: canEditGoogleAds, onSave: saveGads } : undefined} />}
               </Fragment>
             ))}
-            {!rows.length && <TableRow><TableCell colSpan={ms.length + 1} align="center" sx={{ py: 4, color: 'text.disabled' }}>Nenhuma campanha para os filtros atuais.</TableCell></TableRow>}
+            {!rows.length && <TableRow><TableCell colSpan={ms.length + 1 + extra} align="center" sx={{ py: 4, color: 'text.disabled' }}>Nenhuma campanha para os filtros atuais.</TableCell></TableRow>}
           </TableBody>
         </Table>
       </TableContainer>
       {countries && <CountryDrawer c={countries} onClose={() => setCountries(null)} />}
-      <Snackbar open={!!saved} autoHideDuration={4500} onClose={() => setSaved('')} message={saved} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />
+      {mfaDialog}
+      <Snackbar open={!!saved} autoHideDuration={6000} onClose={() => setSaved('')} message={saved} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />
     </>
   );
 }
 
 /** Busca grupos/conjuntos e criativos só quando a campanha é aberta. */
-function Children({ c, ms, grid }: { c: CampaignRow; ms: MetricKey[]; grid?: (m: Metrics, r: RoiDays) => ReactNode }) {
+function Children({ c, ms, grid, gads }: { c: CampaignRow; ms: MetricKey[]; grid?: (m: Metrics, r: RoiDays) => ReactNode; gads?: { canEdit: boolean; onSave: GadsSave } }) {
   const { pluto: p } = useTheme();
   const { data, isLoading } = useCampaignChildren(c.platform, c.id, true);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const [l1, l2] = c.platform === 'google' ? ['Ad Group', 'Creative'] : ['Ad Set', 'Ad'];
   if (isLoading || !data) return grid ? <Typography variant="caption" sx={{ p: 1.5, pl: 4, display: 'block', bgcolor: p.rowL1 }}>Carregando…</Typography>
-    : <TableRow><TableCell colSpan={ms.length + 1} sx={{ bgcolor: p.rowL1, pl: 4, color: 'text.disabled' }}>Carregando…</TableCell></TableRow>;
+    : <TableRow><TableCell colSpan={ms.length + 1 + (gads ? GADS_HEADERS.length : 0)} sx={{ bgcolor: p.rowL1, pl: 4, color: 'text.disabled' }}>Carregando…</TableCell></TableRow>;
+  // 0.18.20: na linha do grupo, a meta do grupo (editar manda o valor para a campanha e todos os grupos, igual)
+  const groupCells = (r: ChildRow) => gads ? GADS_HEADERS.map(([f]) => <TableCell key={f} align="right" sx={{ whiteSpace: 'nowrap' }}>
+    {f === 'target' ? <GadsCell c={c} field="target" canEdit={gads.canEdit} onSave={gads.onSave} groupValue={c.gads?.target.kind === 'roas' ? r.gadsTarget?.roas ?? null : r.gadsTarget?.cpa ?? null} /> : null}</TableCell>) : null;
+  const blankCells = () => gads ? GADS_HEADERS.map(([f]) => <TableCell key={f} />) : null;
   const cells = (r: ChildRow) => ms.map((k) => <TableCell key={k} align="right"><MetricValue k={k} v={metricValue(r.metrics, r.roiDays, k)} /></TableCell>);
   const name = (bg: string, pl: number) => ({ position: 'sticky' as const, left: 0, zIndex: 1, bgcolor: bg, borderRight: `1px solid ${p.line}`, whiteSpace: 'normal', pl });
   return (
@@ -124,11 +164,11 @@ function Children({ c, ms, grid }: { c: CampaignRow; ms: MetricKey[]; grid?: (m:
           {grid ? (
             <Box sx={{ p: 1.5, pl: 3, bgcolor: p.rowL1, borderBottom: 1, borderColor: 'divider' }}><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }} ><Toggle open={open.has(g.id)} onClick={() => toggle(g.id)} label="Ver criativos" /><Typography sx={{ flex: 1 }}>{g.name}</Typography><RoiChip v={g.metrics.roi} /></Stack>{grid(g.metrics, g.roiDays)}</Box>
           ) : (
-            <TableRow sx={{ '& td': { bgcolor: p.rowL1 } }}><TableCell sx={name(p.rowL1, 3.5)}><Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} ><Toggle open={open.has(g.id)} onClick={() => toggle(g.id)} label="Ver criativos" /><Box>{g.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l1} {g.id}</Typography></Box></Stack></TableCell>{cells(g)}</TableRow>
+            <TableRow sx={{ '& td': { bgcolor: p.rowL1 } }}><TableCell sx={name(p.rowL1, 3.5)}><Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} ><Toggle open={open.has(g.id)} onClick={() => toggle(g.id)} label="Ver criativos" /><Box>{g.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l1} {g.id}</Typography></Box></Stack></TableCell>{groupCells(g)}{cells(g)}</TableRow>
           )}
           {open.has(g.id) && g.ads.map((a) => grid
             ? <Box key={a.id} sx={{ p: 1.5, pl: 5, bgcolor: p.rowL2, borderBottom: 1, borderColor: 'divider' }}><Stack direction="row" sx={{ justifyContent: 'space-between' }} ><Typography>{a.name}</Typography><RoiChip v={a.metrics.roi} /></Stack>{grid(a.metrics, a.roiDays)}</Box>
-            : <TableRow key={a.id} sx={{ '& td': { bgcolor: p.rowL2, fontSize: 12.5 } }}><TableCell sx={name(p.rowL2, 7)}>{a.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l2} {a.id}</Typography></TableCell>{cells(a)}</TableRow>)}
+            : <TableRow key={a.id} sx={{ '& td': { bgcolor: p.rowL2, fontSize: 12.5 } }}><TableCell sx={name(p.rowL2, 7)}>{a.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l2} {a.id}</Typography></TableCell>{blankCells()}{cells(a)}</TableRow>)}
         </Fragment>
       ))}
     </>
