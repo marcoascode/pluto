@@ -146,7 +146,7 @@ function SiteEditor({ site }: { site: ArbSite }) {
               <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID do System User" value={f.metaSystemUserId} onChange={(e) => set('metaSystemUserId', e.target.value)} helperText="Preenchido no teste, se vazio" /></Grid>
               <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="Nome do System User" value={f.metaSystemUserName} onChange={(e) => set('metaSystemUserName', e.target.value)} /></Grid>
               <Grid size={12}><TextField {...tf} type="password" autoComplete="new-password" label="Token do System User" value={f.metaToken} onChange={(e) => set('metaToken', e.target.value)}
-                helperText={`${secretHelp(site.hasMetaToken)} Permissões: ads_management, ads_read, business_management, pages_read_engagement, pages_manage_ads.`} /></Grid>
+                helperText={`${secretHelp(site.hasMetaToken)} Permissões: ads_management, ads_read, business_management, pages_read_engagement e pages_show_list. Sem pages_manage_posts.`} /></Grid>
               <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="Conta de anúncio" value={f.metaAdAccountId} onChange={(e) => set('metaAdAccountId', e.target.value)} helperText="Com ou sem act_" /></Grid>
               <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID da Página" value={f.metaPageId} onChange={(e) => set('metaPageId', e.target.value)} /></Grid>
               <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID do pixel / conjunto de dados" value={f.metaPixelId} onChange={(e) => set('metaPixelId', e.target.value)} /></Grid>

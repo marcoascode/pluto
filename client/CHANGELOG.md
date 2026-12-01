@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.29
+- Agência Autônoma: o teste da seção **Meta — System User do BM** deixa de exigir a permissão `pages_manage_ads`, que nem sempre aparece na geração do token e não é necessária para anunciar pela Página (basta `ads_management` e a Página atribuída ao System User com permissão de criar anúncios). Permissões exigidas: `ads_management`, `ads_read`, `business_management` e `pages_read_engagement`; recomendada também `pages_show_list`. A orientação no cadastro passa a dizer para **não** marcar `pages_manage_posts` (a Agência não publica no feed da Página).
+
 ## 0.18.28
 - **Rastreador do Pluto v1.3 (Agência Autônoma · Fase 1)**: novo código em Diagnóstico da atribuição → "Código do rastreador", no mesmo lugar de antes (logo após `<head>`, acima da tag do GTM da Publeno). Substitui a v1.2; não deixe as duas juntas. Além de tudo o que a v1.2 já contava, a v1.3 mede:
   - **Visitas (sessões)**: a 1ª página de cada visita — chegou de um anúncio, mudou de anúncio ou ficou 30 min parada. Base da receita e do custo por visita.
