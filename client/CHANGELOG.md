@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.28
+- **Rastreador do Pluto v1.3 (Agência Autônoma · Fase 1)**: novo código em Diagnóstico da atribuição → "Código do rastreador", no mesmo lugar de antes (logo após `<head>`, acima da tag do GTM da Publeno). Substitui a v1.2; não deixe as duas juntas. Além de tudo o que a v1.2 já contava, a v1.3 mede:
+  - **Visitas (sessões)**: a 1ª página de cada visita — chegou de um anúncio, mudou de anúncio ou ficou 30 min parada. Base da receita e do custo por visita.
+  - **Formato de cada impressão**: rewarded (pelos eventos próprios do GPT), out-of-page (interstitial, âncora: bloco sem espaço na página) e display. A separação entre display e out-of-page é por regra prática e deve ser conferida no site piloto.
+  - **Funil do rewarded**: oferecido → exibido → recompensa → fechado. Recusa/abandono = oferecido − exibido.
+  - **Tipo de página**: pela meta `pluto:page-type` (que o mu-plugin do Pluto vai marcar) ou pelas classes do WordPress (home, post, page, archive) — separa a landing page das páginas de vagas.
+  - **Robôs fora**: navegação automatizada e robôs conhecidos (Googlebot, testes de velocidade, prévia de links) não são contados.
+  - **Link interno aberto em outra aba** leva as UTMs da visita (e uma marca, removida da URL na chegada, para não contar como visita nova).
+  - Página pré-carregada pelo navegador só conta quando o visitante abre de fato. O código **não define key-values** (continuam com a Publeno).
+- Servidor: `POST /api/collect` aceita a v1.3 (`"v":3`) e continua aceitando a v1.1 e a v1.2, então dá para trocar site a site sem perder dados. A atribuição da receita do Ad Manager por participação continua igual. Novos dados: agregado **por hora (UTC)** × site × UTMs × tipo de página × país × dispositivo (`tracker_hourly`, guardado por 180 dias), **sessões** no agregado diário e o formato observado de cada bloco (`tracker_unit_formats`). Migration `035`.
+- Agência Autônoma: o item do checklist passa a ser **"Rastreador do Pluto v1.3 recebendo dados"** — site ainda com a v1.2 aparece com erro e a instrução de troca.
+
 ## 0.18.27
 - **Agência Autônoma visível só para quem o SuperAdmin autorizou**: sem a permissão "Agência Autônoma" (Usuários & Squads), o módulo não aparece em lugar nenhum. O menu já ficava oculto; agora abrir `/agencia` leva ao Dashboard sem mensagem, e a API responde `/agency/*` como rota inexistente (404) em vez de 403 com o nome do módulo. Vale também para SuperAdmin: o papel sozinho não dá acesso, ele precisa ligar a própria permissão.
 - O campo `canUseAgency` deixa de sair nas respostas para quem não é SuperAdmin (lista e edição de usuários vistas por um Admin, login e `/auth/me` de quem não tem a permissão). Assim um Admin, Gerente ou Gestor não descobre o módulo nem quem o usa. Só o SuperAdmin liga e desliga a permissão (`PUT /admin/users/:id/agency`, Admin recebe 403).
