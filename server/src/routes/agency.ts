@@ -1,0 +1,259 @@
+/**
+ * 0.18.18 · Agência Autônoma de Arbitragem — Fase 0.
+ * Montado em /agency atrás de requireAgency (flag can_use_arbitrage_agency, atribuída só pelo SuperAdmin).
+ * Ler: quem tem a flag. Cadastrar/alterar sites, credenciais e Skills: a flag E o papel SuperAdmin.
+ *
+ *  GET    /agency/options                       domínios, redes GAM e provedores de imagem para o cadastro
+ *  GET    /agency/sites                         sites da Agência com o checklist da Fase 0
+ *  POST   /agency/sites                         cadastra um site
+ *  GET    /agency/sites/:id                     cadastro + checklist (segredos só como "salvo/não salvo")
+ *  PUT    /agency/sites/:id                     altera o cadastro (segredo: string grava, null apaga, ausente mantém)
+ *  PUT    /agency/sites/:id/status              setup | active | paused ("active" só com o checklist completo)
+ *  POST   /agency/sites/:id/check               testa as conexões (WordPress, Meta, Google Ads, provedor de imagem)
+ *  DELETE /agency/sites/:id                     remove o cadastro (não mexe no domínio)
+ *  GET    /agency/skills                        Skills dos agentes com a versão atual
+ *  GET    /agency/skills/:key/versions          histórico de versões de uma Skill
+ *  POST   /agency/skills/:key/versions          salva uma versão nova
+ *  POST   /agency/skills/:key/restore           restaura uma versão antiga (vira a versão mais nova)
+ */
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { one, q, tx } from '../db.js';
+import { encrypt } from '../lib/crypto.js';
+import { conflict, HttpError, notFound, parse } from '../lib/http.js';
+import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
+import { ensureSkills } from '../services/agencySkills.js';
+
+export const agencyRouter = Router();
+
+const superAdminOnly = (req: Request, _res: Response, next: NextFunction) =>
+  req.user?.role === 'superadmin' ? next() : next(new HttpError(403, 'superadmin_only', 'Só o SuperAdmin pode alterar o cadastro da Agência e as Skills.'));
+
+const id = z.string().regex(/^\d+$/, 'id inválido');
+const digits = (min: number, max: number, label: string) =>
+  z.string().transform((s) => s.trim().replace(/^act_/i, '').replace(/[\s-]/g, '')).pipe(z.string().regex(new RegExp(`^\\d{${min},${max}}$`), `${label} inválido`));
+const nullable = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => (v === '' ? null : v), t.nullable());
+const secret = z.string().trim().min(4, 'valor muito curto').max(4000).nullable().optional();   // ausente = mantém; null = apaga
+
+const siteInput = z.object({
+  gamAccountId: nullable(id).optional(),
+  niche: z.enum(['jobs', 'courses', 'games', 'other']).optional(),
+  languages: z.array(z.enum(['en', 'es', 'pt'])).min(1, 'escolha ao menos um idioma').max(3).optional(),
+  targetGeos: z.array(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'país: use o código de 2 letras')).min(1, 'informe ao menos um país').max(40).optional(),
+  publenoConfirmed: z.boolean().optional(),
+  wpUrl: nullable(z.string().trim().url('URL do WordPress inválida').max(300)).optional(),
+  wpUsername: z.string().trim().min(1).max(60).optional(),
+  wpAppPassword: secret,
+  metaBusinessId: nullable(digits(5, 25, 'ID do BM')).optional(),
+  metaSystemUserId: nullable(digits(5, 25, 'ID do System User')).optional(),
+  metaSystemUserName: nullable(z.string().trim().max(120)).optional(),
+  metaToken: secret,
+  metaAdAccountId: nullable(digits(5, 25, 'ID da conta de anúncio')).optional(),
+  metaPageId: nullable(digits(5, 25, 'ID da Página')).optional(),
+  metaPixelId: nullable(digits(5, 25, 'ID do pixel')).optional(),
+  metaDomainVerified: z.boolean().optional(),
+  googleAdsCustomerId: nullable(digits(10, 10, 'Customer ID (10 dígitos)')).optional(),
+  imageProvider: nullable(z.enum(['google', 'openai', 'flux', 'ideogram'])).optional(),
+  imageApiKey: secret,
+  aiMonthlyCapUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+  operationStartDate: nullable(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data inválida')).optional(),
+  campaignStartTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'horário inválido (HH:MM)').optional(),
+  minRoiPct: z.number().min(-100).max(1000).optional(),
+  testBudgetBrl: z.number().positive().max(1_000_000).optional(),
+  notes: nullable(z.string().max(4000)).optional(),
+});
+type SiteInput = z.infer<typeof siteInput>;
+
+/** campo da API → coluna; secret = grava cifrado; check = teste que deixa de valer quando o campo muda */
+const COLS: Record<keyof SiteInput, { col: string; secret?: boolean; check?: CheckKey }> = {
+  gamAccountId: { col: 'gam_account_id' }, niche: { col: 'niche' }, languages: { col: 'languages', check: 'googleAds' }, targetGeos: { col: 'target_geos', check: 'googleAds' },
+  publenoConfirmed: { col: 'publeno_confirmed' },
+  wpUrl: { col: 'wp_url', check: 'wp' }, wpUsername: { col: 'wp_username', check: 'wp' }, wpAppPassword: { col: 'wp_app_password_enc', secret: true, check: 'wp' },
+  metaBusinessId: { col: 'meta_business_id', check: 'meta' }, metaSystemUserId: { col: 'meta_system_user_id' }, metaSystemUserName: { col: 'meta_system_user_name' },
+  metaToken: { col: 'meta_token_enc', secret: true, check: 'meta' }, metaAdAccountId: { col: 'meta_ad_account_id', check: 'meta' }, metaPageId: { col: 'meta_page_id', check: 'meta' },
+  metaPixelId: { col: 'meta_pixel_id', check: 'meta' }, metaDomainVerified: { col: 'meta_domain_verified', check: 'meta' },
+  googleAdsCustomerId: { col: 'google_ads_customer_id', check: 'googleAds' },
+  imageProvider: { col: 'image_provider', check: 'image' }, imageApiKey: { col: 'image_api_key_enc', secret: true, check: 'image' },
+  aiMonthlyCapUsd: { col: 'ai_monthly_cap_usd' }, operationStartDate: { col: 'operation_start_date' }, campaignStartTime: { col: 'campaign_start_time' },
+  minRoiPct: { col: 'min_roi_pct' }, testBudgetBrl: { col: 'test_budget_brl' }, notes: { col: 'notes' },
+};
+
+const SITE_SQL = `
+  SELECT s.id::text, s.domain_id::text, d.hostname, s.gam_account_id::text, ga.name AS gam_account_name, s.niche, s.languages, s.target_geos,
+         s.publeno_confirmed, s.wp_url, s.wp_username, s.wp_app_password_enc, s.meta_business_id, s.meta_system_user_id, s.meta_system_user_name,
+         s.meta_token_enc, s.meta_ad_account_id, s.meta_page_id, s.meta_pixel_id, s.meta_domain_verified, s.google_ads_customer_id,
+         s.image_provider, s.image_api_key_enc, s.ai_monthly_cap_usd, s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time,
+         s.min_roi_pct, s.test_budget_brl, s.status, s.notes, s.checks, s.created_at, s.updated_at,
+         (SELECT x.rev_share FROM domain_rev_shares x WHERE x.domain_id = s.domain_id AND x.valid_from <= current_date ORDER BY x.valid_from DESC LIMIT 1) AS rev_share
+    FROM arb_sites s JOIN domains d ON d.id = s.domain_id LEFT JOIN integration_accounts ga ON ga.id = s.gam_account_id`;
+type Row = SiteRow & { gam_account_name: string | null; campaign_start_time: string; min_roi_pct: number; test_budget_brl: number; status: string; notes: string | null; created_at: Date; updated_at: Date; rev_share: number | null };
+
+async function loadSite(siteId: string): Promise<Row> {
+  const r = await one<Row>(`${SITE_SQL} WHERE s.id = $1`, [siteId]);
+  if (!r) throw notFound('Site da Agência não encontrado.');
+  return r;
+}
+
+async function toApi(r: Row) {
+  const items = await checklist(r);
+  return {
+    id: r.id, domainId: r.domain_id, hostname: r.hostname, gamAccountId: r.gam_account_id, gamAccountName: r.gam_account_name,
+    revSharePct: r.rev_share == null ? null : Math.round(r.rev_share * 10000) / 100,
+    niche: r.niche, languages: r.languages, targetGeos: r.target_geos, publenoConfirmed: r.publeno_confirmed,
+    wpUrl: r.wp_url, wpUsername: r.wp_username, hasWpAppPassword: !!r.wp_app_password_enc,
+    metaBusinessId: r.meta_business_id, metaSystemUserId: r.meta_system_user_id, metaSystemUserName: r.meta_system_user_name, hasMetaToken: !!r.meta_token_enc,
+    metaAdAccountId: r.meta_ad_account_id, metaPageId: r.meta_page_id, metaPixelId: r.meta_pixel_id, metaDomainVerified: r.meta_domain_verified,
+    googleAdsCustomerId: r.google_ads_customer_id, imageProvider: r.image_provider, hasImageApiKey: !!r.image_api_key_enc,
+    aiMonthlyCapUsd: r.ai_monthly_cap_usd, operationStartDate: r.operation_start_date, campaignStartTime: r.campaign_start_time,
+    minRoiPct: r.min_roi_pct, testBudgetBrl: r.test_budget_brl, status: r.status, notes: r.notes,
+    checks: r.checks ?? {}, checklist: items, ready: items.every((i) => i.status === 'ok'),
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+/** UPDATE só com os campos enviados; segredos cifrados; testes afetados pelo campo deixam de valer. */
+async function saveSite(siteId: string, b: SiteInput) {
+  const sets: string[] = [];
+  const params: unknown[] = [siteId];
+  const stale = new Set<CheckKey>();
+  for (const [k, v] of Object.entries(b) as [keyof SiteInput, unknown][]) {
+    if (v === undefined) continue;
+    const m = COLS[k];
+    params.push(m.secret && typeof v === 'string' ? encrypt(v) : v);
+    sets.push(`${m.col} = $${params.length}`);
+    if (m.check) stale.add(m.check);
+  }
+  if (b.gamAccountId) {
+    const g = await one(`SELECT 1 FROM integration_accounts WHERE id = $1 AND provider = 'gam'`, [b.gamAccountId]);
+    if (!g) throw new HttpError(422, 'invalid_input', 'Rede GAM não encontrada.');
+  }
+  if (!sets.length) return;
+  if (stale.size) { params.push([...stale]); sets.push(`checks = checks - $${params.length}::text[]`); }
+  await q(`UPDATE arb_sites SET ${[...sets, 'updated_at = now()'].join(', ')} WHERE id = $1`, params);
+}
+
+/* ---------------- opções do cadastro ---------------- */
+agencyRouter.get('/options', async (_req, res) => {
+  const domains = await q(`
+    SELECT d.id::text, d.hostname, d.gam_account_id::text AS "gamAccountId", (s.id IS NOT NULL) AS "inAgency",
+           (SELECT x.rev_share FROM domain_rev_shares x WHERE x.domain_id = d.id AND x.valid_from <= current_date ORDER BY x.valid_from DESC LIMIT 1) AS "revShare"
+      FROM domains d LEFT JOIN arb_sites s ON s.domain_id = d.id
+     WHERE NOT d.is_technical AND d.active ORDER BY d.hostname`);
+  const gamAccounts = await q(`SELECT id::text, name, external_id AS "externalId", status FROM integration_accounts WHERE provider = 'gam' ORDER BY name`);
+  res.json({ domains, gamAccounts, imageProviders: IMAGE_PROVIDERS });
+});
+
+/* ---------------- sites ---------------- */
+agencyRouter.get('/sites', async (_req, res) => {
+  const rows = await q<Row>(`${SITE_SQL} ORDER BY d.hostname`);
+  res.json({ sites: await Promise.all(rows.map(toApi)) });
+});
+
+agencyRouter.get('/sites/:id', async (req, res) => {
+  res.json(await toApi(await loadSite(parse(id, req.params.id))));
+});
+
+agencyRouter.post('/sites', superAdminOnly, async (req, res) => {
+  const b = parse(siteInput.extend({ domainId: id }), req.body);
+  const d = await one<{ id: string; gam_account_id: string | null; is_technical: boolean }>(`SELECT id::text, gam_account_id::text, is_technical FROM domains WHERE id = $1`, [b.domainId]);
+  if (!d || d.is_technical) throw new HttpError(422, 'invalid_input', 'Domínio não encontrado.');
+  if (await one(`SELECT 1 FROM arb_sites WHERE domain_id = $1`, [b.domainId])) throw conflict('duplicate', 'Este site já está na Agência.');
+  const created = await one<{ id: string }>(`INSERT INTO arb_sites (domain_id, gam_account_id, created_by) VALUES ($1, $2, $3) RETURNING id::text`,
+    [b.domainId, d.gam_account_id, req.user!.id]);
+  const { domainId: _d, ...rest } = b;
+  await saveSite(created!.id, rest);
+  res.status(201).json(await toApi(await loadSite(created!.id)));
+});
+
+agencyRouter.put('/sites/:id', superAdminOnly, async (req, res) => {
+  const sid = parse(id, req.params.id);
+  await loadSite(sid);
+  await saveSite(sid, parse(siteInput, req.body));
+  res.json(await toApi(await loadSite(sid)));
+});
+
+agencyRouter.put('/sites/:id/status', superAdminOnly, async (req, res) => {
+  const sid = parse(id, req.params.id);
+  const b = parse(z.object({ status: z.enum(['setup', 'active', 'paused']) }), req.body);
+  const site = await toApi(await loadSite(sid));
+  if (b.status === 'active' && !site.ready) {
+    const left = site.checklist.filter((i) => i.status !== 'ok').map((i) => i.label);
+    throw conflict('checklist_incomplete', `Complete o checklist antes de colocar o site em operação. Pendente: ${left.join('; ')}.`);
+  }
+  await q(`UPDATE arb_sites SET status = $2, updated_at = now() WHERE id = $1`, [sid, b.status]);
+  res.json(await toApi(await loadSite(sid)));
+});
+
+agencyRouter.post('/sites/:id/check', superAdminOnly, async (req, res) => {
+  const sid = parse(id, req.params.id);
+  const b = parse(z.object({ only: z.array(z.enum(['wp', 'meta', 'googleAds', 'image'])).optional() }), req.body ?? {});
+  const site = await loadSite(sid);
+  const { checks, systemUser } = await runChecks(site, b.only);
+  await q(`UPDATE arb_sites SET checks = $2,
+             meta_system_user_id = COALESCE(meta_system_user_id, $3), meta_system_user_name = COALESCE(meta_system_user_name, $4), updated_at = now()
+           WHERE id = $1`, [sid, JSON.stringify(checks), systemUser?.id ?? null, systemUser?.name || null]);
+  res.json(await toApi(await loadSite(sid)));
+});
+
+agencyRouter.delete('/sites/:id', superAdminOnly, async (req, res) => {
+  const sid = parse(id, req.params.id);
+  const r = await q(`DELETE FROM arb_sites WHERE id = $1 RETURNING id`, [sid]);
+  if (!r.length) throw notFound('Site da Agência não encontrado.');
+  res.status(204).end();
+});
+
+/* ---------------- Skills ---------------- */
+const skillKey = z.string().regex(/^[a-z0-9-]{2,40}$/, 'skill inválida');
+const VERSION_SQL = `
+  SELECT v.version, v.base, v.guidelines, v.params, v.note, v.created_at AS "createdAt", u.name AS "createdBy"
+    FROM arb_skill_versions v LEFT JOIN users u ON u.id = v.created_by`;
+
+agencyRouter.get('/skills', async (_req, res) => {
+  await ensureSkills();
+  const skills = await q(`
+    SELECT s.key, s.name, s.description,
+           (SELECT count(*)::int FROM arb_skill_versions x WHERE x.skill_key = s.key) AS "versionCount",
+           (SELECT row_to_json(c) FROM (${VERSION_SQL} WHERE v.skill_key = s.key ORDER BY v.version DESC LIMIT 1) c) AS current
+      FROM arb_skills s ORDER BY s.sort, s.key`);
+  res.json({ skills });
+});
+
+agencyRouter.get('/skills/:key/versions', async (req, res) => {
+  const key = parse(skillKey, req.params.key);
+  const versions = await q(`${VERSION_SQL} WHERE v.skill_key = $1 ORDER BY v.version DESC`, [key]);
+  if (!versions.length) throw notFound('Skill não encontrada.');
+  res.json({ versions });
+});
+
+/** Grava a versão nova com o número seguinte (trava a Skill para duas gravações simultâneas não colidirem). */
+async function addVersion(key: string, v: { base: string; guidelines: string; params: unknown; note: string | null }, userId: string) {
+  return tx(async (c) => {
+    const s = await one(`SELECT key FROM arb_skills WHERE key = $1 FOR UPDATE`, [key], c);
+    if (!s) throw notFound('Skill não encontrada.');
+    const n = await one<{ n: number }>(`SELECT COALESCE(max(version), 0)::int + 1 AS n FROM arb_skill_versions WHERE skill_key = $1`, [key], c);
+    await q(`INSERT INTO arb_skill_versions (skill_key, version, base, guidelines, params, note, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [key, n!.n, v.base, v.guidelines, JSON.stringify(v.params ?? {}), v.note, userId], c);
+    return n!.n;
+  });
+}
+
+agencyRouter.post('/skills/:key/versions', superAdminOnly, async (req, res) => {
+  const key = parse(skillKey, req.params.key);
+  const b = parse(z.object({
+    base: z.string().trim().min(1, 'a base não pode ficar vazia').max(60_000),
+    guidelines: z.string().max(60_000).default(''),
+    params: z.record(z.string(), z.unknown()).default({}),
+    note: z.string().trim().min(3, 'descreva o motivo da alteração').max(500),
+  }), req.body);
+  const version = await addVersion(key, { base: b.base, guidelines: b.guidelines.trim(), params: b.params, note: b.note }, req.user!.id);
+  res.status(201).json({ version });
+});
+
+agencyRouter.post('/skills/:key/restore', superAdminOnly, async (req, res) => {
+  const key = parse(skillKey, req.params.key);
+  const b = parse(z.object({ version: z.number().int().positive() }), req.body);
+  const old = await one<{ base: string; guidelines: string; params: unknown }>(`SELECT base, guidelines, params FROM arb_skill_versions WHERE skill_key = $1 AND version = $2`, [key, b.version]);
+  if (!old) throw notFound('Versão não encontrada.');
+  const version = await addVersion(key, { ...old, note: `Restaurada a partir da versão ${b.version}` }, req.user!.id);
+  res.status(201).json({ version });
+});

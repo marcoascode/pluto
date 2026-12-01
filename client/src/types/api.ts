@@ -99,6 +99,8 @@ export interface User {
   canCreateMetaCampaigns?: boolean;
   /** 0.18.14: Fluxo de caixa (faturas de cartão). Só o SuperAdmin atribui. */
   canUseCashflow?: boolean;
+  /** 0.18.18: Agência Autônoma de Arbitragem (/agencia). Só o SuperAdmin atribui. */
+  canUseAgency?: boolean;
   /** 0.18.8: Gestor — comissão progressiva (faixas do painel de Comissões) ou fixa (commissionPct %). */
   commissionMode?: CommissionMode;
   commissionPct?: number | null;
@@ -771,3 +773,39 @@ export interface CashflowOriginGroup {
   statements: { id: string; filename: string }[]; cardIds: string[]; manualCount: number; entries: CashflowOriginEntry[];
 }
 export interface CashflowOrigins { month: string; total: number; prevTotal: number; groupCount: number; multiSourceCount: number; groups: CashflowOriginGroup[] }
+
+/* ----- 0.18.18 · Agência Autônoma de Arbitragem (só com a flag can_use_arbitrage_agency) ----- */
+export type ArbNiche = 'jobs' | 'courses' | 'games' | 'other';
+export type ArbImageProvider = 'google' | 'openai' | 'flux' | 'ideogram';
+export type ArbSiteStatus = 'setup' | 'active' | 'paused';
+export type ArbCheckKey = 'wp' | 'meta' | 'googleAds' | 'image';
+export interface ArbCheckResult { ok: boolean; at: string; message: string; details?: Record<string, any> }
+export interface ArbChecklistItem { key: string; label: string; status: 'ok' | 'pending' | 'error'; message: string }
+export interface ArbSite {
+  id: string; domainId: string; hostname: string; gamAccountId: string | null; gamAccountName: string | null; revSharePct: number | null;
+  niche: ArbNiche; languages: string[]; targetGeos: string[]; publenoConfirmed: boolean;
+  wpUrl: string | null; wpUsername: string; hasWpAppPassword: boolean;
+  metaBusinessId: string | null; metaSystemUserId: string | null; metaSystemUserName: string | null; hasMetaToken: boolean;
+  metaAdAccountId: string | null; metaPageId: string | null; metaPixelId: string | null; metaDomainVerified: boolean;
+  googleAdsCustomerId: string | null; imageProvider: ArbImageProvider | null; hasImageApiKey: boolean;
+  aiMonthlyCapUsd: number | null; operationStartDate: string | null; campaignStartTime: string; minRoiPct: number; testBudgetBrl: number;
+  status: ArbSiteStatus; notes: string | null;
+  checks: Partial<Record<ArbCheckKey, ArbCheckResult | null>>; checklist: ArbChecklistItem[]; ready: boolean;
+  createdAt: string; updatedAt: string;
+}
+/** Segredos: string grava, null apaga, ausente mantém. */
+export interface ArbSiteInput {
+  domainId?: string; gamAccountId?: string | null; niche?: ArbNiche; languages?: string[]; targetGeos?: string[]; publenoConfirmed?: boolean;
+  wpUrl?: string | null; wpUsername?: string; wpAppPassword?: string | null;
+  metaBusinessId?: string | null; metaSystemUserId?: string | null; metaSystemUserName?: string | null; metaToken?: string | null;
+  metaAdAccountId?: string | null; metaPageId?: string | null; metaPixelId?: string | null; metaDomainVerified?: boolean;
+  googleAdsCustomerId?: string | null; imageProvider?: ArbImageProvider | null; imageApiKey?: string | null;
+  aiMonthlyCapUsd?: number | null; operationStartDate?: string | null; campaignStartTime?: string; minRoiPct?: number; testBudgetBrl?: number; notes?: string | null;
+}
+export interface ArbOptions {
+  domains: { id: string; hostname: string; gamAccountId: string | null; inAgency: boolean; revShare: number | null }[];
+  gamAccounts: { id: string; name: string; externalId: string; status: string }[];
+  imageProviders: { key: ArbImageProvider; label: string; testable: boolean }[];
+}
+export interface ArbSkillVersion { version: number; base: string; guidelines: string; params: Record<string, unknown>; note: string | null; createdAt: string; createdBy: string | null }
+export interface ArbSkill { key: string; name: string; description: string; versionCount: number; current: ArbSkillVersion }

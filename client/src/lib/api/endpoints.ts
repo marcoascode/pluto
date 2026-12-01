@@ -123,6 +123,8 @@ export const adminApi = {
   /** 0.18: só SuperAdmin (Admin recebe 403). */
   setMetaCampaigns: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/meta-campaigns`, { enabled: a.enabled }),
   setCashflow: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/cashflow`, { enabled: a.enabled }),
+  /** 0.18.18: só SuperAdmin (Admin recebe 403). */
+  setAgency: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/agency`, { enabled: a.enabled }),
   updateUser: (id: string, b: T.UpdateUserRequest) => api.patch<T.User>(`/admin/users/${id}`, b),
   deleteUser: (id: string) => api.del<void>(`/admin/users/${id}`),
   resendInvite: (id: string) => api.post<{ inviteSent: boolean }>(`/admin/users/${id}/resend-invite`),
@@ -223,4 +225,20 @@ export const cashflowApi = {
   addRule: (r: T.CashflowRuleInput) => api.post<T.CashflowRule>('/cashflow/rules', r),
   updateRule: (a: { id: string } & T.CashflowRuleInput) => { const { id, ...b } = a; return api.put<T.CashflowRule>(`/cashflow/rules/${id}`, b); },
   deleteRule: (id: string) => api.del<void>(`/cashflow/rules/${id}`),
+};
+
+/* ----- 0.18.18 · Agência Autônoma (só com a flag can_use_arbitrage_agency; alterar exige SuperAdmin) ----- */
+export const agencyApi = {
+  options: () => api.get<T.ArbOptions>('/agency/options'),
+  sites: () => api.get<{ sites: T.ArbSite[] }>('/agency/sites'),
+  site: (id: string) => api.get<T.ArbSite>(`/agency/sites/${id}`),
+  createSite: (b: T.ArbSiteInput & { domainId: string }) => api.post<T.ArbSite>('/agency/sites', b),
+  updateSite: (a: { id: string; body: T.ArbSiteInput }) => api.put<T.ArbSite>(`/agency/sites/${a.id}`, a.body),
+  setStatus: (a: { id: string; status: T.ArbSiteStatus }) => api.put<T.ArbSite>(`/agency/sites/${a.id}/status`, { status: a.status }),
+  check: (a: { id: string; only?: T.ArbCheckKey[] }) => api.post<T.ArbSite>(`/agency/sites/${a.id}/check`, a.only ? { only: a.only } : {}, { timeoutMs: 120_000 }),
+  deleteSite: (id: string) => api.del<void>(`/agency/sites/${id}`),
+  skills: () => api.get<{ skills: T.ArbSkill[] }>('/agency/skills'),
+  skillVersions: (key: string) => api.get<{ versions: T.ArbSkillVersion[] }>(`/agency/skills/${key}/versions`),
+  saveSkill: (a: { key: string; base: string; guidelines: string; params: Record<string, unknown>; note: string }) => { const { key, ...b } = a; return api.post<{ version: number }>(`/agency/skills/${key}/versions`, b); },
+  restoreSkill: (a: { key: string; version: number }) => api.post<{ version: number }>(`/agency/skills/${a.key}/restore`, { version: a.version }),
 };

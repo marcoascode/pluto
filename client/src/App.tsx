@@ -32,6 +32,9 @@ const MetaProfiles = lazy(() => import('@/pages/meta/MetaProfiles'));
 const MetaCampaignWizard = lazy(() => import('@/pages/meta/MetaCampaignWizard'));
 const CashFlow = lazy(() => import('@/pages/cashflow/CashFlow'));
 const CashflowStatements = lazy(() => import('@/pages/cashflow/Statements'));
+const AgencySites = lazy(() => import('@/pages/agency/AgencySites'));
+const AgencySite = lazy(() => import('@/pages/agency/AgencySite'));
+const AgencySkills = lazy(() => import('@/pages/agency/AgencySkills'));
 const FinanceCash = lazy(() => import('@/pages/finance/Cash'));
 const FinanceCosts = lazy(() => import('@/pages/finance/Costs'));
 const FinanceCommissions = lazy(() => import('@/pages/finance/Commissions'));
@@ -56,6 +59,11 @@ function RequireCashflow({ children }: { children: ReactNode }) {
   const { canCashflow } = useAuth();
   return canCashflow ? <>{children}</> : <NoAccess msg="O Fluxo de caixa não está liberado para o seu usuário. Peça a um SuperAdmin." />;
 }
+/** 0.18.18: Agência Autônoma de Arbitragem — só com a flag atribuída pelo SuperAdmin. O servidor também responde 403. */
+function RequireAgency({ children }: { children: ReactNode }) {
+  const { canAgency } = useAuth();
+  return canAgency ? <>{children}</> : <NoAccess msg="A Agência Autônoma não está liberada para o seu usuário. Peça a um SuperAdmin." />;
+}
 /** Finance: Admin/SuperAdmin e sócios das Empresas. O servidor também responde 403. */
 function RequireFinance({ children }: { children: ReactNode }) {
   const { canFinance } = useAuth();
@@ -71,6 +79,7 @@ const F = (el: ReactNode) => S(<RequireFinance>{el}</RequireFinance>);
 const C = (cap: Capability, el: ReactNode) => S(<RequireCap cap={cap}>{el}</RequireCap>);
 const M = (el: ReactNode) => S(<RequireMetaCampaigns>{el}</RequireMetaCampaigns>);
 const CF = (el: ReactNode) => S(<RequireCashflow>{el}</RequireCashflow>);
+const AG = (el: ReactNode) => S(<RequireAgency>{el}</RequireAgency>);
 const A = (el: ReactNode) => S(<RequireAdmin>{el}</RequireAdmin>);
 
 export default function App() {
@@ -91,6 +100,13 @@ export default function App() {
         <Route path="perfis-meta" element={M(<MetaProfiles />)} />
         <Route path="fluxo-caixa" element={CF(<CashFlow />)} />
         <Route path="faturas" element={CF(<CashflowStatements />)} />
+        {/* 0.18.18 · Agência Autônoma de Arbitragem */}
+        <Route path="agencia">
+          <Route index element={<Navigate to="sites" replace />} />
+          <Route path="sites" element={AG(<AgencySites />)} />
+          <Route path="sites/:id" element={AG(<AgencySite />)} />
+          <Route path="skills" element={AG(<AgencySkills />)} />
+        </Route>
         <Route path="empresas/:id" element={S(<CompanyOverview />)} />
         <Route path="placements" element={C('campaigns.google.view', <Placements />)} />
         <Route path="ad-manager" element={C('gam.view', <AdManager />)} />

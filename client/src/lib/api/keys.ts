@@ -4,6 +4,13 @@ export const qk = {
   metaProfiles: ['metaProfiles'] as const,
   /** 0.18.15 · Fluxo de caixa: prefixo 'cashflow' — invalidar ['cashflow'] atualiza tudo do módulo */
   cashflow: ['cashflow'] as const,
+  /** 0.18.18 · Agência Autônoma: prefixo 'agency' */
+  agency: ['agency'] as const,
+  agencyOptions: ['agency', 'options'] as const,
+  agencySites: ['agency', 'sites'] as const,
+  agencySite: (id: string) => ['agency', 'site', id] as const,
+  agencySkills: ['agency', 'skills'] as const,
+  agencySkillVersions: (key: string) => ['agency', 'skillVersions', key] as const,
   cashflowCards: ['cashflow', 'cards'] as const,
   cashflowEntries: (month: string, card: string) => ['cashflow', 'entries', month, card] as const,
   cashflowMonths: (to: string) => ['cashflow', 'months', to] as const,

@@ -1,6 +1,6 @@
 /** Todos os hooks de dados. Cada tela usa só estes, nunca fetch direto. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { cashflowApi, metaCampaignsApi, meApi, searchApi, adminApi, companiesApi, attributionApi, campaignsApi, dashboardApi, domainsApi, financeApi, fxApi, gamApi, integrationsApi, placementsApi, reportsApi, urlsApi } from '@/lib/api/endpoints';
+import { agencyApi, cashflowApi, metaCampaignsApi, meApi, searchApi, adminApi, companiesApi, attributionApi, campaignsApi, dashboardApi, domainsApi, financeApi, fxApi, gamApi, integrationsApi, placementsApi, reportsApi, urlsApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { useFilters } from '@/context/FiltersContext';
 import type { Platform, PlacementQuery, Provider } from '@/types/api';
@@ -125,3 +125,10 @@ export function useCashflowStatements() { return useQuery({ queryKey: qk.cashflo
 export function useCashflowStatement(id: string | null) { return useQuery({ queryKey: qk.cashflowStatement(id ?? ''), queryFn: () => cashflowApi.statement(id!), enabled: !!id, staleTime: 0 }); }
 export function useCashflowOrigins(month: string, card: string) { return useQuery({ queryKey: qk.cashflowOrigins(month, card), queryFn: () => cashflowApi.origins(month, card || undefined), ...opts }); }
 export function useCashflowRules() { return useQuery({ queryKey: qk.cashflowRules, queryFn: cashflowApi.rules, staleTime: 30_000 }); }
+
+/* ----- 0.18.18 · Agência Autônoma ----- */
+export function useAgencyOptions() { return useQuery({ queryKey: qk.agencyOptions, queryFn: agencyApi.options, staleTime: 60_000 }); }
+export function useAgencySites() { return useQuery({ queryKey: qk.agencySites, queryFn: agencyApi.sites, staleTime: 30_000 }); }
+export function useAgencySite(id: string | null) { return useQuery({ queryKey: qk.agencySite(id ?? ''), queryFn: () => agencyApi.site(id!), enabled: !!id, staleTime: 0 }); }
+export function useAgencySkills() { return useQuery({ queryKey: qk.agencySkills, queryFn: agencyApi.skills, staleTime: 60_000 }); }
+export function useAgencySkillVersions(key: string | null) { return useQuery({ queryKey: qk.agencySkillVersions(key ?? ''), queryFn: () => agencyApi.skillVersions(key!), enabled: !!key, staleTime: 0 }); }
