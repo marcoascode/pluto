@@ -23,6 +23,8 @@ export interface SessionUser {
   canUseCashflow: boolean;
   /** 0.18.18: libera a edição de campanhas Google Ads pelo dash. Só o SuperAdmin atribui. Exige 2FA ativo. */
   canEditGoogleAds: boolean;
+  /** 0.18.26: libera a Agência Autônoma de Arbitragem (/agencia). Só o SuperAdmin atribui. */
+  canUseAgency: boolean;
   /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
   mfaEnabled: boolean;
   /** 0.18.19: 2FA obrigatório — Gestor ou Gerente com can_edit_google_ads (Admin e SuperAdmin nunca são obrigados). */
@@ -43,7 +45,7 @@ declare global {
 
 export const USER_SQL = `
   SELECT u.id::text, u.name, u.email, u.role, u.status, u.must_change_password AS "mustChangePassword", u.is_main_admin AS "isMainAdmin", u.can_create_meta_campaigns AS "canCreateMetaCampaigns", u.can_use_cashflow AS "canUseCashflow",
-         u.can_edit_google_ads AS "canEditGoogleAds", (u.totp_enabled_at IS NOT NULL) AS "mfaEnabled",
+         u.can_edit_google_ads AS "canEditGoogleAds", u.can_use_arbitrage_agency AS "canUseAgency", (u.totp_enabled_at IS NOT NULL) AS "mfaEnabled",
          (u.can_edit_google_ads AND u.role IN ('gestor', 'gerente')) AS "mfaRequired",
          (u.can_edit_google_ads AND u.role IN ('gestor', 'gerente') AND u.totp_enabled_at IS NULL) AS "mfaSetupRequired",
          u.commission_mode AS "commissionMode", u.commission_pct::float AS "commissionPct",
@@ -136,6 +138,14 @@ export const requireMetaCampaigns = (req: Request, _res: Response, next: NextFun
 /** Fluxo de caixa por faturas de cartão (0.18.14): exige a flag can_use_cashflow no usuário (atribuída só pelo SuperAdmin). */
 export const requireCashflow = (req: Request, _res: Response, next: NextFunction) =>
   req.user?.canUseCashflow ? next() : next(new HttpError(403, 'cashflow_disabled', 'O Fluxo de caixa não está liberado para o seu usuário.'));
+
+/**
+ * Agência Autônoma de Arbitragem (0.18.26): exige a flag can_use_arbitrage_agency no usuário (atribuída só pelo SuperAdmin).
+ * 0.18.27: sem a flag a rota responde como inexistente (404 igual ao de qualquer rota desconhecida), sem revelar o módulo.
+ * Vale também para SuperAdmin: o papel não dá acesso sozinho, ele precisa se autorizar em Usuários & Squads.
+ */
+export const requireAgency = (req: Request, _res: Response, next: NextFunction) =>
+  req.user?.canUseAgency ? next() : next(new HttpError(404, 'not_found', `Rota não encontrada: ${req.method} ${req.baseUrl}${req.path === '/' ? '' : req.path}`));
 
 /** Senha nova precisa: 10+ caracteres, letra e número. */
 export function checkPasswordStrength(p: string) {

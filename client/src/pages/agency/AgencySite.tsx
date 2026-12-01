@@ -1,0 +1,260 @@
+import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel, Grid, InputAdornment, MenuItem, Snackbar, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import NetworkCheckRoundedIcon from '@mui/icons-material/NetworkCheckRounded';
+import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import { useState, type ReactNode } from 'react';
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import { useAuth } from '@/context/AuthContext';
+import { useAdminMutation, useAgencyOptions, useAgencySite } from '@/hooks/queries';
+import { agencyApi } from '@/lib/api/endpoints';
+import { qk } from '@/lib/api/keys';
+import { relTime } from '@/lib/format';
+import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton } from '@/components/ui/States';
+import type { ArbCheckKey, ArbCheckResult, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
+import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from './shared';
+
+/**
+ * 0.18.26 · Agência Autônoma → cadastro de um site (/agencia/sites/:id).
+ * Tudo o que a empresa providencia na Fase 0 fica aqui; o checklist ao lado mostra o que falta e o resultado dos testes.
+ * Segredos (Application Password, token do System User, chave do provedor de imagem) nunca voltam do servidor:
+ * o campo vazio mantém o valor salvo.
+ */
+type Form = {
+  gamAccountId: string; niche: ArbNiche; languages: string[]; targetGeos: string; publenoConfirmed: boolean;
+  wpUrl: string; wpUsername: string; wpAppPassword: string;
+  metaBusinessId: string; metaSystemUserId: string; metaSystemUserName: string; metaToken: string;
+  metaAdAccountId: string; metaPageId: string; metaPixelId: string; metaDomainVerified: boolean;
+  googleAdsCustomerId: string; imageProvider: ArbImageProvider | ''; imageApiKey: string; aiMonthlyCapUsd: string;
+  operationStartDate: string; campaignStartTime: string; minRoiPct: string; testBudgetBrl: string; notes: string;
+};
+const toForm = (s: ArbSite): Form => ({
+  gamAccountId: s.gamAccountId ?? '', niche: s.niche, languages: s.languages, targetGeos: s.targetGeos.join(', '), publenoConfirmed: s.publenoConfirmed,
+  wpUrl: s.wpUrl ?? '', wpUsername: s.wpUsername, wpAppPassword: '',
+  metaBusinessId: s.metaBusinessId ?? '', metaSystemUserId: s.metaSystemUserId ?? '', metaSystemUserName: s.metaSystemUserName ?? '', metaToken: '',
+  metaAdAccountId: s.metaAdAccountId ?? '', metaPageId: s.metaPageId ?? '', metaPixelId: s.metaPixelId ?? '', metaDomainVerified: s.metaDomainVerified,
+  googleAdsCustomerId: s.googleAdsCustomerId ?? '', imageProvider: s.imageProvider ?? '', imageApiKey: '', aiMonthlyCapUsd: s.aiMonthlyCapUsd == null ? '' : String(s.aiMonthlyCapUsd),
+  operationStartDate: s.operationStartDate ?? '', campaignStartTime: s.campaignStartTime, minRoiPct: String(s.minRoiPct), testBudgetBrl: String(s.testBudgetBrl), notes: s.notes ?? '',
+});
+const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
+const toBody = (f: Form): ArbSiteInput => ({
+  gamAccountId: f.gamAccountId || null, niche: f.niche, languages: f.languages,
+  targetGeos: f.targetGeos.split(/[\s,;]+/).map((g) => g.trim().toUpperCase()).filter(Boolean), publenoConfirmed: f.publenoConfirmed,
+  wpUrl: f.wpUrl.trim() || null, wpUsername: f.wpUsername.trim() || 'pluto-agent', ...(f.wpAppPassword.trim() ? { wpAppPassword: f.wpAppPassword.trim() } : {}),
+  metaBusinessId: f.metaBusinessId || null, metaSystemUserId: f.metaSystemUserId || null, metaSystemUserName: f.metaSystemUserName.trim() || null,
+  ...(f.metaToken.trim() ? { metaToken: f.metaToken.trim() } : {}),
+  metaAdAccountId: f.metaAdAccountId || null, metaPageId: f.metaPageId || null, metaPixelId: f.metaPixelId || null, metaDomainVerified: f.metaDomainVerified,
+  googleAdsCustomerId: f.googleAdsCustomerId || null, imageProvider: f.imageProvider || null, ...(f.imageApiKey.trim() ? { imageApiKey: f.imageApiKey.trim() } : {}),
+  aiMonthlyCapUsd: num(f.aiMonthlyCapUsd), operationStartDate: f.operationStartDate || null, campaignStartTime: f.campaignStartTime,
+  minRoiPct: num(f.minRoiPct) ?? 5, testBudgetBrl: num(f.testBudgetBrl) ?? 50, notes: f.notes.trim() || null,
+});
+
+export default function AgencySite() {
+  const { id = '' } = useParams();
+  const { data, error, refetch } = useAgencySite(id);
+  if (error) return <ErrorBox error={error} retry={() => refetch()} />;
+  if (!data) return <PageSkeleton />;
+  return <SiteEditor key={`${data.id}-${data.updatedAt}`} site={data} />;
+}
+
+function SiteEditor({ site }: { site: ArbSite }) {
+  const { isSuperAdmin } = useAuth();
+  const ro = !isSuperAdmin;
+  const navigate = useNavigate();
+  const { data: opt } = useAgencyOptions();
+  const [f, setF] = useState<Form>(() => toForm(site));
+  const [toast, setToast] = useState('');
+  const [del, setDel] = useState(false);
+  const inv = [qk.agency];
+  const save = useAdminMutation(agencyApi.updateSite, inv);
+  const check = useAdminMutation(agencyApi.check, inv);
+  const status = useAdminMutation(agencyApi.setStatus, inv);
+  const remove = useAdminMutation(agencyApi.deleteSite, inv);
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+  const dirty = JSON.stringify(f) !== JSON.stringify(toForm(site));
+  const busy = save.isPending || check.isPending || status.isPending;
+
+  const doSave = (then?: () => void) => save.mutate({ id: site.id, body: toBody(f) }, {
+    onSuccess: () => { setToast('Cadastro salvo.'); then?.(); },
+    onError: (e) => setToast(errMsg(e, 'Não foi possível salvar.')),
+  });
+  const doCheck = (only?: ArbCheckKey[]) => {
+    const run = () => check.mutate({ id: site.id, only }, { onSuccess: () => setToast('Testes concluídos.'), onError: (e) => setToast(errMsg(e, 'Não foi possível testar.')) });
+    if (dirty) doSave(run); else run();
+  };
+  const doStatus = (s: ArbSite['status']) => status.mutate({ id: site.id, status: s }, { onSuccess: () => setToast(s === 'active' ? 'Site em operação.' : s === 'paused' ? 'Site pausado.' : 'Site de volta à configuração.'), onError: (e) => setToast(errMsg(e, 'Não foi possível mudar a situação.')) });
+
+  const p = progress(site.checklist);
+  const tf = { size: 'small' as const, fullWidth: true, disabled: ro };
+  const secretHelp = (has: boolean) => (has ? 'Salvo. Deixe em branco para manter; preencha para trocar.' : 'Ainda não informado.');
+  const domainRevShare = opt?.domains.find((d) => d.id === site.domainId)?.revShare;
+
+  return (
+    <>
+      <PageHead crumb={<Box component={RouterLink} to="/agencia/sites" sx={{ color: 'inherit' }}>Sites da Agência</Box>} title={site.hostname}
+        sub={<Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><StatusTag status={site.status} /><span>{p.done} de {p.total} itens do checklist</span></Stack>}
+        right={isSuperAdmin ? <>
+          <Button variant="outlined" startIcon={check.isPending ? <CircularProgress size={16} /> : <NetworkCheckRoundedIcon />} disabled={busy} onClick={() => doCheck()}>Testar conexões</Button>
+          {site.status === 'active'
+            ? <Button variant="outlined" color="warning" startIcon={<PauseRoundedIcon />} disabled={busy} onClick={() => doStatus('paused')}>Pausar</Button>
+            : <Button variant="contained" color="success" startIcon={<PlayArrowRoundedIcon />} disabled={busy || !site.ready || dirty} onClick={() => doStatus('active')}
+                title={!site.ready ? 'Complete o checklist para colocar o site em operação' : dirty ? 'Salve as alterações antes' : ''}>Colocar em operação</Button>}
+          <Button variant="contained" disabled={!dirty || busy} onClick={() => doSave()}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>
+        </> : undefined} />
+
+      <Grid container spacing={1.75}>
+        <Grid size={{ xs: 12, lg: 8 }}>
+          <Stack spacing={1.75}>
+            <Section title="Site e monetização">
+              <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Site" value={site.hostname} disabled /></Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField {...tf} select label="Rede GAM (Publeno)" value={f.gamAccountId} onChange={(e) => set('gamAccountId', e.target.value)}
+                  helperText={domainRevShare != null ? `revShare da Publeno neste domínio: ${(domainRevShare * 100).toFixed(2).replace('.', ',')}%` : 'revShare: cadastre em Administração → Domínios'}>
+                  <MenuItem value="">—</MenuItem>
+                  {(opt?.gamAccounts ?? []).map((g) => <MenuItem key={g.id} value={g.id}>{g.name} ({g.externalId})</MenuItem>)}
+                </TextField>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <TextField {...tf} select label="Nicho" value={f.niche} onChange={(e) => set('niche', e.target.value as ArbNiche)}>
+                  {Object.entries(NICHE_LABEL).map(([k, v]) => <MenuItem key={k} value={k}>{v}</MenuItem>)}
+                </TextField>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}>
+                <Typography variant="caption" component="div" sx={{ mb: 0.5 }}>Idiomas do conteúdo</Typography>
+                <Stack direction="row" spacing={0.75}>{Object.entries(LANG_LABEL).map(([k, v]) => {
+                  const on = f.languages.includes(k);
+                  return <Chip key={k} label={v} color={on ? 'primary' : 'default'} variant={on ? 'filled' : 'outlined'} disabled={ro}
+                    onClick={() => set('languages', on ? (f.languages.length > 1 ? f.languages.filter((x) => x !== k) : f.languages) : [...f.languages, k])} />;
+                })}</Stack>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="Países-alvo" value={f.targetGeos} onChange={(e) => set('targetGeos', e.target.value)} helperText="Códigos de 2 letras, ex.: US, CA, ES" /></Grid>
+              <Grid size={12}>
+                <FormControlLabel control={<Switch checked={f.publenoConfirmed} disabled={ro} onChange={(_, v) => set('publenoConfirmed', v)} />}
+                  label="Scripts da Publeno ativos no GTM do site (key-values utm_*, rewarded com opção de recusa e CMP)" />
+              </Grid>
+            </Section>
+
+            <Section title="WordPress" check={site.checks.wp} onTest={isSuperAdmin ? () => doCheck(['wp']) : undefined} busy={busy}>
+              <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="URL do WordPress" placeholder={`https://${site.hostname}`} value={f.wpUrl} onChange={(e) => set('wpUrl', e.target.value)} helperText="Vazio = https:// + o domínio do site" /></Grid>
+              <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Usuário" value={f.wpUsername} onChange={(e) => set('wpUsername', e.target.value)} helperText="Perfil Editor (ou Administrador)" /></Grid>
+              <Grid size={12}><TextField {...tf} type="password" autoComplete="new-password" label="Application Password" value={f.wpAppPassword} onChange={(e) => set('wpAppPassword', e.target.value)}
+                helperText={`${secretHelp(site.hasWpAppPassword)} Gere em Usuários → pluto-agent → Senhas de aplicativo.`} /></Grid>
+            </Section>
+
+            <Section title="Meta — System User do BM" check={site.checks.meta} onTest={isSuperAdmin ? () => doCheck(['meta']) : undefined} busy={busy}>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID do BM" value={f.metaBusinessId} onChange={(e) => set('metaBusinessId', e.target.value)} /></Grid>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID do System User" value={f.metaSystemUserId} onChange={(e) => set('metaSystemUserId', e.target.value)} helperText="Preenchido no teste, se vazio" /></Grid>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="Nome do System User" value={f.metaSystemUserName} onChange={(e) => set('metaSystemUserName', e.target.value)} /></Grid>
+              <Grid size={12}><TextField {...tf} type="password" autoComplete="new-password" label="Token do System User" value={f.metaToken} onChange={(e) => set('metaToken', e.target.value)}
+                helperText={`${secretHelp(site.hasMetaToken)} Permissões: ads_management, ads_read, business_management, pages_read_engagement, pages_manage_ads.`} /></Grid>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="Conta de anúncio" value={f.metaAdAccountId} onChange={(e) => set('metaAdAccountId', e.target.value)} helperText="Com ou sem act_" /></Grid>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID da Página" value={f.metaPageId} onChange={(e) => set('metaPageId', e.target.value)} /></Grid>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID do pixel / conjunto de dados" value={f.metaPixelId} onChange={(e) => set('metaPixelId', e.target.value)} /></Grid>
+              <Grid size={12}><FormControlLabel control={<Switch checked={f.metaDomainVerified} disabled={ro} onChange={(_, v) => set('metaDomainVerified', v)} />} label={`Domínio ${site.hostname} verificado no BM`} /></Grid>
+              <MetaDetails c={site.checks.meta} />
+            </Section>
+
+            <Section title="Google Ads — Keyword Planner" check={site.checks.googleAds} onTest={isSuperAdmin ? () => doCheck(['googleAds']) : undefined} busy={busy}>
+              <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Customer ID sob a MCC" placeholder="123-456-7890" value={f.googleAdsCustomerId} onChange={(e) => set('googleAdsCustomerId', e.target.value)}
+                helperText="Usa o app e o developer token já conectados em Integrações → Google Ads" /></Grid>
+              <KeywordSample c={site.checks.googleAds} />
+            </Section>
+
+            <Section title="IA e criativos" check={site.checks.image} onTest={isSuperAdmin ? () => doCheck(['image']) : undefined} busy={busy}>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField {...tf} select label="Provedor de imagem" value={f.imageProvider} onChange={(e) => set('imageProvider', e.target.value as ArbImageProvider | '')}>
+                  <MenuItem value="">—</MenuItem>
+                  {(opt?.imageProviders ?? []).map((x) => <MenuItem key={x.key} value={x.key}>{x.label}</MenuItem>)}
+                </TextField>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Teto mensal de IA" value={f.aiMonthlyCapUsd} onChange={(e) => set('aiMonthlyCapUsd', e.target.value)} inputMode="decimal"
+                slotProps={{ input: { startAdornment: <InputAdornment position="start">US$</InputAdornment> } }} helperText="Texto (LLM) + imagens do site; ao atingir, a geração para" /></Grid>
+              <Grid size={12}><TextField {...tf} type="password" autoComplete="new-password" label="Chave de API do provedor" value={f.imageApiKey} onChange={(e) => set('imageApiKey', e.target.value)} helperText={secretHelp(site.hasImageApiKey)} /></Grid>
+            </Section>
+
+            <Section title="Operação">
+              <Grid size={{ xs: 12, sm: 3 }}><TextField {...tf} type="date" label="Início da operação" value={f.operationStartDate} onChange={(e) => set('operationStartDate', e.target.value)} slotProps={{ inputLabel: { shrink: true } }} /></Grid>
+              <Grid size={{ xs: 12, sm: 3 }}><TextField {...tf} type="time" label="Início das campanhas" value={f.campaignStartTime} onChange={(e) => set('campaignStartTime', e.target.value)} slotProps={{ inputLabel: { shrink: true } }} helperText="Fuso da conta; sem data de término" /></Grid>
+              <Grid size={{ xs: 12, sm: 3 }}><TextField {...tf} label="ROI mínimo" value={f.minRoiPct} onChange={(e) => set('minRoiPct', e.target.value)} inputMode="decimal" slotProps={{ input: { endAdornment: <InputAdornment position="end">%</InputAdornment> } }} helperText="Abaixo disso a campanha é encerrada" /></Grid>
+              <Grid size={{ xs: 12, sm: 3 }}><TextField {...tf} label="Orçamento de teste" value={f.testBudgetBrl} onChange={(e) => set('testBudgetBrl', e.target.value)} inputMode="decimal" slotProps={{ input: { startAdornment: <InputAdornment position="start">R$</InputAdornment> } }} helperText="Por conjunto, por dia" /></Grid>
+              <Grid size={12}><TextField {...tf} multiline minRows={2} label="Observações" value={f.notes} onChange={(e) => set('notes', e.target.value)} /></Grid>
+              <Grid size={12}><Typography variant="caption">Regra de encerramento: os criativos de maior custo são desativados um a um até sobrar um; a campanha é encerrada quando o ROI médio fica abaixo do ROI mínimo. A estrutura das campanhas é decidida pelo agente (ajustável em Skills dos agentes).</Typography></Grid>
+            </Section>
+
+            {isSuperAdmin && <Box><Button color="error" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => setDel(true)}>Remover site da Agência</Button></Box>}
+          </Stack>
+        </Grid>
+
+        <Grid size={{ xs: 12, lg: 4 }}>
+          <Card sx={{ position: { lg: 'sticky' }, top: { lg: 16 } }}><CardContent>
+            <Typography variant="h3" sx={{ mb: 0.5 }}>Checklist da Fase 0</Typography>
+            <Typography variant="caption" component="div" sx={{ mb: 1.5 }}>{site.ready ? 'Tudo pronto: o site pode entrar em operação.' : 'O site entra em operação quando todos os itens estiverem ok.'}</Typography>
+            <Stack spacing={1.25}>{site.checklist.map((i) => (
+              <Stack key={i.key} direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+                <Box sx={{ pt: 0.25 }}><ItemIcon status={i.status} /></Box>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{i.label}</Typography>
+                  <Typography variant="caption" component="div" color={i.status === 'error' ? 'error.main' : 'text.secondary'} sx={{ overflowWrap: 'anywhere' }}>{i.message}</Typography>
+                </Box>
+              </Stack>
+            ))}</Stack>
+            {dirty && <Alert severity="warning" variant="outlined" sx={{ mt: 2 }}>Há alterações não salvas. "Testar conexões" salva antes de testar.</Alert>}
+          </CardContent></Card>
+        </Grid>
+      </Grid>
+
+      <ConfirmDialog open={del} title={`Remover ${site.hostname} da Agência?`} busy={remove.isPending} confirmLabel="Remover"
+        onConfirm={() => remove.mutate(site.id, { onSuccess: () => navigate('/agencia/sites'), onError: (e) => setToast(errMsg(e, 'Não foi possível remover.')) })} onClose={() => setDel(false)}>
+        O cadastro e as credenciais salvas para a Agência são apagados. O domínio continua no Pluto.
+      </ConfirmDialog>
+      <Snackbar open={!!toast} autoHideDuration={4000} onClose={() => setToast('')} message={toast} />
+    </>
+  );
+}
+
+function Section({ title, check, onTest, busy, children }: { title: string; check?: ArbCheckResult | null; onTest?: () => void; busy?: boolean; children: ReactNode }) {
+  return (
+    <Card><CardContent>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+        <Typography variant="h3">{title}</Typography>
+        {onTest && <Button size="small" disabled={busy} onClick={onTest}>Testar</Button>}
+      </Stack>
+      {check && <Alert severity={check.ok ? (check.details?.untested ? 'info' : 'success') : 'error'} variant="outlined" sx={{ mb: 1.75 }}>
+        {check.message} <Typography variant="caption" component="span">· testado {relTime(check.at)}</Typography>
+      </Alert>}
+      <Grid container spacing={1.75}>{children}</Grid>
+    </CardContent></Card>
+  );
+}
+
+function MetaDetails({ c }: { c?: ArbCheckResult | null }) {
+  const a = c?.details?.adAccount as { name: string | null; currency: string | null; timezone: string | null } | undefined;
+  const pg = c?.details?.page as { name: string | null } | undefined;
+  const px = c?.details?.pixel as { name: string | null; lastFiredAt: string | null } | undefined;
+  if (!a && !pg && !px) return null;
+  return (
+    <Grid size={12}><Typography variant="caption" component="div">
+      {a && <>Conta: <b>{a.name}</b> · {a.currency} · {a.timezone}. </>}
+      {pg && <>Página: <b>{pg.name}</b>. </>}
+      {px && <>Pixel: <b>{px.name}</b>{px.lastFiredAt ? ` · último evento ${relTime(px.lastFiredAt)}` : ' · sem eventos recebidos'}.</>}
+    </Typography></Grid>
+  );
+}
+
+function KeywordSample({ c }: { c?: ArbCheckResult | null }) {
+  const sample = c?.details?.sample as { keyword: string; searches: number | null; bidLow: number | null; bidHigh: number | null }[] | undefined;
+  const cur = (c?.details?.customer as { currency?: string } | undefined)?.currency ?? '';
+  if (!sample?.length) return null;
+  return (
+    <Grid size={12}>
+      <Typography variant="caption" component="div" sx={{ mb: 0.5 }}>Amostra do Keyword Planner ("{String(c?.details?.seed)}", {String(c?.details?.geo)}), maiores lances de topo de página:</Typography>
+      <Table size="small">
+        <TableHead><TableRow><TableCell>Palavra-chave</TableCell><TableCell align="right">Buscas/mês</TableCell><TableCell align="right">Lance topo (mín.–máx.) {cur}</TableCell></TableRow></TableHead>
+        <TableBody>{sample.map((k) => (
+          <TableRow key={k.keyword}><TableCell>{k.keyword}</TableCell><TableCell align="right">{k.searches?.toLocaleString('pt-BR') ?? '—'}</TableCell>
+            <TableCell align="right">{k.bidLow != null || k.bidHigh != null ? `${k.bidLow?.toFixed(2) ?? '—'} – ${k.bidHigh?.toFixed(2) ?? '—'}` : '—'}</TableCell></TableRow>
+        ))}</TableBody>
+      </Table>
+    </Grid>
+  );
+}

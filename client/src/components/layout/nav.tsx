@@ -26,8 +26,10 @@ import CreditCardOutlinedIcon from '@mui/icons-material/CreditCardOutlined';
 import UploadFileOutlinedIcon from '@mui/icons-material/UploadFileOutlined';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
+import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
+import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 
-export interface NavItem { to: string; label: string; icon: ReactElement; cap?: Capability; manager?: boolean; metaCampaigns?: boolean; /** 0.18.14: só com a flag do Fluxo de caixa */ cashflow?: boolean; /** 0.18.9: só para o Gerente (o Admin acessa pelo menu Administração) */ gerente?: boolean }
+export interface NavItem { to: string; label: string; icon: ReactElement; cap?: Capability; manager?: boolean; metaCampaigns?: boolean; /** 0.18.14: só com a flag do Fluxo de caixa */ cashflow?: boolean; /** 0.18.26: só com a flag da Agência Autônoma */ agency?: boolean; /** 0.18.9: só para o Gerente (o Admin acessa pelo menu Administração) */ gerente?: boolean }
 /* 0.18.12 · ordem do menu: Dashboard, Relatórios · Campanhas · Domínios · Monetização · Atribuição · Administração */
 export const NAV_MAIN: { title: string | null; items: NavItem[] }[] = [
   { title: null, items: [{ to: '/', label: 'Dashboard', icon: <SpaceDashboardOutlinedIcon /> }, { to: '/relatorios', label: 'Relatórios', icon: <TableChartOutlinedIcon />, cap: 'reports.view' }] },
@@ -37,6 +39,10 @@ export const NAV_MAIN: { title: string | null; items: NavItem[] }[] = [
     { to: '/meta-ads', label: 'Meta Ads', icon: <FacebookRoundedIcon />, cap: 'campaigns.meta.view' },
     { to: '/perfis-meta', label: 'Perfis & BMs', icon: <ManageAccountsOutlinedIcon />, metaCampaigns: true },
     { to: '/criar-campanha-meta', label: 'Criar campanhas Meta', icon: <AutoAwesomeOutlinedIcon />, metaCampaigns: true },
+  ] },
+  { title: 'Agência Autônoma', items: [
+    { to: '/agencia/sites', label: 'Sites da Agência', icon: <SmartToyOutlinedIcon />, agency: true },
+    { to: '/agencia/skills', label: 'Skills dos agentes', icon: <PsychologyOutlinedIcon />, agency: true },
   ] },
   { title: 'Domínios', items: [
     { to: '/dominios', label: 'Domínios / Sites', icon: <LanguageOutlinedIcon /> },

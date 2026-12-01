@@ -10,7 +10,8 @@ import { config } from './config.js';
 import { one, pool, q } from './db.js';
 import { migrate } from './migrate.js';
 import { errorHandler, HttpError, notFoundHandler } from './lib/http.js';
-import { requireAuth, requireCashflow, requireFreshMfa, requireGoogleAdsEdit, requireMetaCampaigns, requireMfaSetupDone } from './auth/session.js';
+import { hideAgencyMiddleware } from './lib/hideAgency.js';
+import { requireAgency, requireAuth, requireCashflow, requireFreshMfa, requireGoogleAdsEdit, requireMetaCampaigns, requireMfaSetupDone } from './auth/session.js';
 import { googleAdsEditRouter } from './routes/googleAdsEdit.js';
 import { authRouter } from './routes/auth.js';
 import { meRouter } from './routes/me.js';
@@ -23,6 +24,7 @@ import { linksRouter } from './routes/links.js';
 import { teamRouter } from './routes/team.js';
 import { metaRouter, oauthCallbackErrors } from './routes/meta.js';
 import { cashflowRouter } from './routes/cashflow.js';
+import { agencyRouter } from './routes/agency.js';
 import { collectRouter, flushCollect } from './routes/collect.js';
 import { backfillIfEmpty } from './services/fx.js';
 import { startScheduler, stopScheduler } from './services/scheduler.js';
@@ -37,6 +39,7 @@ export function createApp() {
   app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'same-site' } }));
   app.use(express.json({ limit: '200kb' }));
   app.use(cookieParser());
+  app.use(hideAgencyMiddleware);   // 0.18.27: canUseAgency só aparece para o SuperAdmin e para o próprio usuário autorizado
 
   // 0.18 · coleta do rastreador dos sites: pública e de outra origem, antes do CSRF e da sessão (ver routes/collect.ts)
   app.use(collectRouter);
@@ -67,6 +70,7 @@ export function createApp() {
   app.use('/meta', requireMetaCampaigns, metaRouter);   // 0.18: só com can_create_meta_campaigns
   app.use('/cashflow', requireCashflow, cashflowRouter);   // 0.18.14: só com can_use_cashflow
   app.use('/google-ads', requireGoogleAdsEdit, requireFreshMfa, googleAdsEditRouter);   // 0.18.20: edição Google Ads (flag + 2FA recente p/ Gestor/Gerente)
+  app.use('/agency', requireAgency, agencyRouter);   // 0.18.26: Agência Autônoma, só com can_use_arbitrage_agency
   app.use('/meta/oauth/callback', oauthCallbackErrors);   // callback do Facebook Login: erro (até 401/403) volta para a tela de Perfis
   app.use(metricsRouter);
 

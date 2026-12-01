@@ -74,6 +74,9 @@ function UsersTab() {
   const gadsFlag = useAdminMutation(adminApi.setGoogleAdsEdit, [qk.users]);
   const toggleGads = (u: User, enabled: boolean) => gadsFlag.mutate({ id: u.id, enabled }, { onSuccess: () => setToast(`${enabled ? `Edição de Google Ads liberada para ${u.name}${u.mfaEnabled || (u.role !== 'gestor' && u.role !== 'gerente') ? '' : ' (vai ativar o 2FA no próximo acesso)'}` : `Edição de Google Ads removida de ${u.name}`}`), onError: (e) => setToast(e instanceof ApiError ? e.message : 'Não foi possível alterar a permissão.') });
   const mfaReset = useAdminMutation(adminApi.resetMfa, [qk.users]);
+  // 0.18.26: flag da Agência Autônoma — só o SuperAdmin vê e altera
+  const agencyFlag = useAdminMutation(adminApi.setAgency, [qk.users]);
+  const toggleAgency = (u: User, enabled: boolean) => agencyFlag.mutate({ id: u.id, enabled }, { onSuccess: () => setToast(`${enabled ? 'Agência Autônoma liberada para' : 'Agência Autônoma removida de'} ${u.name}`), onError: (e) => setToast(e instanceof ApiError ? e.message : 'Não foi possível alterar a permissão.') });
   if (error) return <ErrorBox error={error} retry={() => refetch()} />;
   if (!data) return <PageSkeleton />;
   const access = (u: User) => {
@@ -91,7 +94,7 @@ function UsersTab() {
         <Typography variant="caption">O convite com a senha temporária é enviado pelo servidor.</Typography>
       </Stack>
       <TableContainer component={Card}><Table>
-        <TableHead><TableRow>{[...['Nome', 'E-mail', 'Permissão', 'Acesso', 'Sócio de', 'Status'], ...(isSuperAdmin ? ['Criação Automatizada de Campanhas Meta', 'Fluxo de caixa', 'Editar Google Ads'] : []), '2FA', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{[...['Nome', 'E-mail', 'Permissão', 'Acesso', 'Sócio de', 'Status'], ...(isSuperAdmin ? ['Criação Automatizada de Campanhas Meta', 'Fluxo de caixa', 'Editar Google Ads', 'Agência Autônoma'] : []), '2FA', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
         <TableBody>{data.users.map((u) => (
           <TableRow key={u.id}>
             <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Avatar sx={avatarSx}>{initials(u.name)}</Avatar><span>{u.name}</span></Stack></TableCell>
@@ -121,6 +124,14 @@ function UsersTab() {
                 <Tooltip title={u.status === 'disabled' && !u.canEditGoogleAds ? 'Usuário desativado não pode receber essa permissão' : 'Libera a edição de campanhas Google Ads pelo dash (CPA/ROAS desejado, orçamento, placements) nas contas do usuário. Gestor e Gerente precisam ativar a verificação em duas etapas.'}>
                   <span><Switch size="small" checked={!!u.canEditGoogleAds} disabled={gadsFlag.isPending || (u.status === 'disabled' && !u.canEditGoogleAds)}
                     onChange={(_, v) => toggleGads(u, v)} slotProps={{ input: { 'aria-label': `Editar Google Ads para ${u.name}` } }} /></span>
+                </Tooltip>
+              </TableCell>
+            )}
+            {isSuperAdmin && (
+              <TableCell>
+                <Tooltip title={u.status === 'disabled' && !u.canUseAgency ? 'Usuário desativado não pode receber essa permissão' : 'Libera a Agência Autônoma de Arbitragem (/agencia) para este usuário'}>
+                  <span><Switch size="small" checked={!!u.canUseAgency} disabled={agencyFlag.isPending || (u.status === 'disabled' && !u.canUseAgency)}
+                    onChange={(_, v) => toggleAgency(u, v)} slotProps={{ input: { 'aria-label': `Agência Autônoma para ${u.name}` } }} /></span>
                 </Tooltip>
               </TableCell>
             )}

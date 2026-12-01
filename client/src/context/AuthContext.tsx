@@ -19,6 +19,8 @@ interface AuthCtx {
   canCashflow: boolean;
   /** 0.18.18: tem a flag can_edit_google_ads (atribuída só pelo SuperAdmin). O servidor também confere (403) e exige 2FA. */
   canEditGoogleAds: boolean;
+  /** 0.18.26: tem a flag can_use_arbitrage_agency (atribuída só pelo SuperAdmin). O servidor também confere (403). */
+  canAgency: boolean;
   /** Pode usar o módulo? Vem de user.permissions (o servidor também confere e responde 403). */
   can: (cap: Capability) => boolean;
   /** null = senha certa, falta o código do 2FA (chamar login2fa). */
@@ -54,7 +56,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin';
   // Finance: Admin/SuperAdmin e sócios de alguma Empresa (o servidor confere de novo)
   const canFinance = user?.role === 'superadmin' || !!user?.companyIds?.length;   // 0.18.11: Admin só nas Empresas em que é sócio
-  return <Ctx.Provider value={{ user, loading, isAdmin, isSuperAdmin: user?.role === 'superadmin', canMetaCampaigns: !!user?.canCreateMetaCampaigns, canCashflow: !!user?.canUseCashflow, canEditGoogleAds: !!user?.canEditGoogleAds, canFinance, can, login, login2fa, logout, refresh }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, loading, isAdmin, isSuperAdmin: user?.role === 'superadmin', canMetaCampaigns: !!user?.canCreateMetaCampaigns, canCashflow: !!user?.canUseCashflow, canEditGoogleAds: !!user?.canEditGoogleAds, canAgency: !!user?.canUseAgency, canFinance, can, login, login2fa, logout, refresh }}>{children}</Ctx.Provider>;
 }
 export function useAuth() {
   const c = useContext(Ctx);
