@@ -1,47 +1,98 @@
-<!-- Pluto Mídia · rastreador de UTMs v1.2 (0.18) -->
+<!-- Pluto Mídia · rastreador de UTMs v1.3 (0.18) -->
 <!-- Onde: WP Headers and Footers → "Scripts in Header", em TODOS os sites, logo após <head> e acima da tag do GTM. -->
-<!-- Conta páginas e impressões renderizadas pelo Google Publisher Tag (GPT), por bloco de anúncios e tipo de dispositivo, -->
-<!-- de TODAS as visitas (com e sem UTM) e envia ao Pluto. As visitas sem UTM são o que permite calcular a participação -->
-<!-- de cada campanha na receita de cada bloco. Não usa cookies, não grava IP nem dados pessoais. -->
+<!-- Conta visitas (sessões), páginas e impressões renderizadas pelo Google Publisher Tag (GPT), por bloco de anúncios, -->
+<!-- formato (display, rewarded, out-of-page) e tipo de dispositivo, de TODAS as visitas (com e sem UTM), e o funil do -->
+<!-- rewarded (oferecido, exibido, recompensa, fechado). Não define key-values (são da Publeno). Não usa cookies, -->
+<!-- não grava IP nem dados pessoais e ignora navegação automatizada (robôs). -->
 <script>
 window.pluto_utm_tracker = 1;   /* 1ª linha fixa: identifica o código nas exclusões de plugins de otimização */
-(function (w) {
+(function (w, d) {
   if (w.__plutoTrk) return; w.__plutoTrk = 1;
+  var nav = w.navigator, ua = nav.userAgent || '';
+  // robôs e navegação automatizada não contam ("bot/" e nomes conhecidos: só "bot" pegaria celulares CUBOT)
+  if (nav.webdriver || /bot\/|googlebot|bingbot|crawler|spider|slurp|headlesschrome|lighthouse|facebookexternalhit|bytespider|petalbot/i.test(ua)) return;
   var ENDPOINT = 'https://app.plutomidia.com.br/api/collect';
-  var KEY = 'pluto_utm', TTL = 30 * 60 * 1000;   // a visita mantém as UTMs por até 30 min sem navegar
-  var qs = new URLSearchParams(w.location.search), u = null, now = Date.now();
-  var c = qs.get('utm_campaign') || '', ct = qs.get('utm_content') || '', s = qs.get('utm_source') || '';
-  try {
-    if (c || ct || s) { u = { c: c, ct: ct, s: s, t: now }; }
-    else { var o = JSON.parse(w.sessionStorage.getItem(KEY) || 'null'); if (o && now - o.t < TTL) u = o; }
-    if (u) { u.t = now; w.sessionStorage.setItem(KEY, JSON.stringify(u)); }
-  } catch (e) { if (c || ct || s) u = { c: c, ct: ct, s: s, t: now }; }
-  if (!u) u = { c: '', ct: '', s: '' };   // visita sem UTM (orgânica): também é contada
+  var KEY = 'pluto_utm', TTL = 30 * 60 * 1000, NT = 'pluto_nt';   // a visita dura até 30 min sem navegar
 
-  var ua = w.navigator.userAgent || '';
-  var dev = /iPad|Tablet|PlayBook|Silk|Kindle/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua)) || (/Macintosh/i.test(ua) && w.navigator.maxTouchPoints > 1) ? 'tablet'
-    : /Mobi|iPhone|iPod|Android|IEMobile|Opera Mini/i.test(ua) ? 'smartphone' : 'desktop';
-  var pv = 1, im = 0, units = {};
-  function count(sl) {
-    var p = ''; try { p = sl.getAdUnitPath(); } catch (e) {}
-    im++; if (p) units[p] = (units[p] || 0) + 1;
+  function start() {
+    var url = new URL(w.location.href), qs = url.searchParams, now = Date.now();
+    var c = qs.get('utm_campaign') || '', ct = qs.get('utm_content') || '', s = qs.get('utm_source') || '';
+    var hasUtm = !!(c || ct || s), fromTab = qs.get(NT) === '1', u = null, ss = 0;
+    if (fromTab) { qs.delete(NT); try { w.history.replaceState(w.history.state, '', url.pathname + (qs.toString() ? '?' + qs : '') + url.hash); } catch (e) {} }
+    try {
+      var o = JSON.parse(w.sessionStorage.getItem(KEY) || 'null');
+      // mesma visita: dentro de 30 min e sem chegar por outro anúncio (UTMs diferentes = visita nova)
+      if (o && now - o.t < TTL && (!hasUtm || (o.c === c && o.ct === ct && o.s === s))) u = o;
+      if (!u) { u = { c: c, ct: ct, s: s }; ss = fromTab ? 0 : 1; }
+      u.t = now; w.sessionStorage.setItem(KEY, JSON.stringify(u));
+    } catch (e) { u = { c: c, ct: ct, s: s }; ss = fromTab ? 0 : 1; }
+
+    var dev = /iPad|Tablet|PlayBook|Silk|Kindle/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua)) || (/Macintosh/i.test(ua) && nav.maxTouchPoints > 1) ? 'tablet'
+      : /Mobi|iPhone|iPod|Android|IEMobile|Opera Mini/i.test(ua) ? 'smartphone' : 'desktop';
+    var pt = null;
+    function pageType() {   // <meta name="pluto:page-type" content="lp"> (mu-plugin do Pluto) ou as classes do <body> do WordPress
+      if (pt !== null) return pt;
+      var m = d.querySelector('meta[name="pluto:page-type"]');
+      if (m && m.content) return (pt = m.content.toLowerCase().slice(0, 20));
+      if (!d.body) return '';
+      var k = ' ' + d.body.className + ' ';
+      pt = / home /.test(k) ? 'home' : / single /.test(k) ? 'post' : / page /.test(k) ? 'page' : / (archive|category|tag|search) /.test(k) ? 'archive' : '';
+      return pt;
+    }
+
+    var pv = 1, im = 0, units = {}, uf = {}, fm = { d: 0, r: 0, o: 0 }, rw = { r: 0, v: 0, g: 0, c: 0 }, rew = {};
+    function path(sl) { try { return sl.getAdUnitPath(); } catch (e) { return ''; } }
+    function format(sl, p) {   // rewarded: pelos eventos do GPT; out-of-page (interstitial, âncora): bloco sem espaço na página
+      if (rew[p]) return 'r';
+      try { var id = sl.getSlotElementId(); if (id && !d.getElementById(id)) return 'o'; } catch (e) {}
+      return 'd';
+    }
+    function count(sl) {
+      var p = path(sl), f = format(sl, p);
+      im++; fm[f]++;
+      if (f === 'r') rw.v++;
+      if (p) { units[p] = (units[p] || 0) + 1; uf[p] = f; }
+    }
+    function send() {
+      if (!pv && !im && !ss && !(rw.r || rw.v || rw.g || rw.c)) return;
+      var body = JSON.stringify({ v: 3, h: w.location.hostname, c: u.c, ct: u.ct, s: u.s, pv: pv, im: im, d: dev, u: units,
+        ss: ss, pt: pageType(), uf: uf, fm: fm, rw: rw });
+      pv = 0; im = 0; ss = 0; units = {}; uf = {}; fm = { d: 0, r: 0, o: 0 }; rw = { r: 0, v: 0, g: 0, c: 0 };
+      try { if (nav.sendBeacon && nav.sendBeacon(ENDPOINT, body)) return; } catch (e) {}
+      try { w.fetch(ENDPOINT, { method: 'POST', body: body, keepalive: true, mode: 'no-cors' }); } catch (e) {}
+    }
+    w.googletag = w.googletag || { cmd: [] };
+    w.googletag.cmd.push(function () {
+      var pa = w.googletag.pubads();
+      pa.addEventListener('rewardedSlotReady', function (e) { rew[path(e.slot)] = 1; rw.r++; });   // rewarded oferecido
+      pa.addEventListener('rewardedSlotGranted', function () { rw.g++; });                         // recompensa concedida
+      pa.addEventListener('rewardedSlotClosed', function () { rw.c++; });                          // fechado
+      // código carregado tarde (plugin de otimização que adia/combina scripts): conta os anúncios que já apareceram
+      try { pa.getSlots().forEach(function (sl) { if (sl.getResponseInformation()) count(sl); }); } catch (e) {}
+      pa.addEventListener('slotRenderEnded', function (e) { if (!e.isEmpty) count(e.slot); });
+    });
+    // link interno aberto em outra aba (a aba nova não herda a visita): leva as UTMs e a marca de "mesma visita"
+    function carry(e) {
+      if (!u.c && !u.ct && !u.s) return;
+      var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a || a.hostname !== w.location.hostname) return;
+      if (!(a.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1)) return;
+      try {
+        var x = new URL(a.href);
+        if (x.searchParams.get('utm_campaign') || x.searchParams.get('utm_content') || x.searchParams.get('utm_source')) return;
+        if (u.c) x.searchParams.set('utm_campaign', u.c);
+        if (u.ct) x.searchParams.set('utm_content', u.ct);
+        if (u.s) x.searchParams.set('utm_source', u.s);
+        x.searchParams.set(NT, '1'); a.href = x.toString();
+      } catch (e2) {}
+    }
+    d.addEventListener('click', carry, true);
+    d.addEventListener('auxclick', carry, true);
+    d.addEventListener('visibilitychange', function () { if (d.visibilityState === 'hidden') send(); });
+    w.addEventListener('pagehide', send);
+    w.setInterval(send, 15000);
   }
-  function send() {
-    if (!pv && !im) return;
-    var body = JSON.stringify({ v: 2, h: w.location.hostname, c: u.c, ct: u.ct, s: u.s, pv: pv, im: im, d: dev, u: units });
-    pv = 0; im = 0; units = {};
-    try { if (w.navigator.sendBeacon && w.navigator.sendBeacon(ENDPOINT, body)) return; } catch (e) {}
-    try { w.fetch(ENDPOINT, { method: 'POST', body: body, keepalive: true, mode: 'no-cors' }); } catch (e) {}
-  }
-  w.googletag = w.googletag || { cmd: [] };
-  w.googletag.cmd.push(function () {
-    var pa = w.googletag.pubads();
-    // código carregado tarde (plugin de otimização que adia/combina scripts): conta os anúncios que já apareceram
-    try { pa.getSlots().forEach(function (sl) { if (sl.getResponseInformation()) count(sl); }); } catch (e) {}
-    pa.addEventListener('slotRenderEnded', function (e) { if (!e.isEmpty) count(e.slot); });
-  });
-  w.document.addEventListener('visibilitychange', function () { if (w.document.visibilityState === 'hidden') send(); });
-  w.addEventListener('pagehide', send);
-  w.setInterval(send, 15000);
-})(window);
+  // página pré-carregada pelo navegador: só conta quando o visitante abrir de fato
+  if (d.prerendering) d.addEventListener('prerenderingchange', start, { once: true }); else start();
+})(window, document);
 </script>

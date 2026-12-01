@@ -205,13 +205,20 @@ export async function checklist(site: SiteRow): Promise<ChecklistItem[]> {
   const gam = site.gam_account_id
     ? await one<{ name: string; status: string; message: string | null }>(`SELECT name, status, message FROM integration_accounts WHERE id = $1`, [site.gam_account_id])
     : null;
-  const trk = await one<{ pv: number | null }>(`SELECT sum(pageviews)::bigint AS pv FROM tracker_daily WHERE domain_id = $1 AND date >= current_date - 3`, [site.domain_id]);
+  // 0.18.28: a Agência exige o rastreador v1.3 (só ele alimenta tracker_hourly: sessões, hora, formatos e funil do rewarded)
+  const trk = await one<{ pv: number | null; ss: number | null }>(`SELECT sum(pageviews)::bigint AS pv, sum(sessions)::bigint AS ss FROM tracker_hourly WHERE domain_id = $1 AND hour >= now() - interval '3 days'`, [site.domain_id]);
+  const old = await one<{ pv: number | null }>(`SELECT sum(pageviews)::bigint AS pv FROM tracker_daily WHERE domain_id = $1 AND date >= current_date - 3`, [site.domain_id]);
   const c = site.checks ?? {};
-  const pv = Number(trk?.pv ?? 0);
+  const pv = Number(trk?.pv ?? 0), sessions = Number(trk?.ss ?? 0), oldPv = Number(old?.pv ?? 0);
+  const tracker = pv > 0
+    ? { status: 'ok' as const, message: `Rastreador v1.3: ${sessions.toLocaleString('pt-BR')} visitas e ${pv.toLocaleString('pt-BR')} pageviews nos últimos 3 dias.` }
+    : oldPv > 0
+      ? { status: 'error' as const, message: 'O site ainda usa o rastreador antigo (v1.2). Troque pelo código v1.3 em Diagnóstico da atribuição → "Código do rastreador".' }
+      : { status: 'pending' as const, message: 'Nenhum dado nos últimos 3 dias: instale o rastreador v1.3 no cabeçalho do site, acima da tag do GTM.' };
   return [
     { key: 'gam', label: 'Rede GAM', ...(gam ? (gam.status === 'ok' ? { status: 'ok' as const, message: gam.name } : { status: 'error' as const, message: `${gam.name}: ${gam.message ?? gam.status}` }) : { status: 'pending' as const, message: 'Escolha a rede do Google Ad Manager do site.' }) },
     { key: 'publeno', label: 'Scripts da Publeno (key-values, rewarded com recusa, CMP)', status: site.publeno_confirmed ? 'ok' : 'pending', message: site.publeno_confirmed ? 'Confirmado no site.' : 'Confirme que os scripts da Publeno estão ativos no GTM do site.' },
-    { key: 'tracker', label: 'Rastreador do Pluto recebendo dados', status: pv > 0 ? 'ok' : 'pending', message: pv > 0 ? `${pv.toLocaleString('pt-BR')} pageviews nos últimos 3 dias.` : 'Nenhum dado nos últimos 3 dias: confira o rastreador de UTMs no cabeçalho do site.' },
+    { key: 'tracker', label: 'Rastreador do Pluto v1.3 recebendo dados', ...tracker },
     { key: 'wp', label: 'WordPress (pluto-agent + Application Password)', ...fromCheck(c.wp, !!site.wp_app_password_enc, 'Informe a Application Password do usuário pluto-agent.') },
     { key: 'meta', label: 'Meta (System User, conta, Página, pixel e domínio verificado)', ...fromCheck(c.meta, !!(site.meta_token_enc && site.meta_ad_account_id && site.meta_page_id && site.meta_pixel_id), 'Informe o token do System User, a conta de anúncio, a Página e o pixel.') },
     { key: 'googleAds', label: 'Google Ads (Keyword Planner)', ...fromCheck(c.googleAds, !!site.google_ads_customer_id, 'Informe o customer ID sob a MCC.') },
