@@ -35,11 +35,21 @@ function usePlacementQuery(sel: PlacementSel | null): PlacementQuery | null {
   const { from, to, company } = useFilters();
   return sel ? { from, to, company: company || undefined, domain: sel.domain, accounts: sel.accounts.join(',') || undefined, campaigns: sel.campaigns.join(',') || undefined } : null;
 }
-export function usePlacementFilters(domain: string) { return useQuery({ queryKey: qk.placementFilters(domain), queryFn: () => placementsApi.filters(domain), enabled: !!domain, staleTime: 5 * 60_000 }); }
+/** 0.18.24: com o período do topo — as campanhas vêm da maior para a menor despesa nele. */
+export function usePlacementFilters(domain: string) {
+  const { from, to } = useFilters();
+  return useQuery({ queryKey: [...qk.placementFilters(domain), from, to], queryFn: () => placementsApi.filters(domain, { from, to }), enabled: !!domain, staleTime: 5 * 60_000 });
+}
 export function usePlacements(sel: PlacementSel | null) {
   const q = usePlacementQuery(sel);
   return useQuery({ queryKey: qk.placements(q!), queryFn: () => placementsApi.list(q!), enabled: !!q, ...opts });
 }
+/** 0.18.21: exclusões/segmentações ao vivo no Google Ads (só para quem pode editar). */
+export function usePlacementCriteria(sel: PlacementSel | null, enabled: boolean) {
+  const q = usePlacementQuery(sel);
+  return useQuery({ queryKey: ['placementCriteria', q], queryFn: () => placementsApi.criteria(q!), enabled: !!q && enabled, staleTime: 60_000, retry: false });
+}
+export { usePlacementQuery };
 export function usePlacementCampaigns(sel: PlacementSel | null, placement: string | null, level: 'root' | 'host') {
   const q = usePlacementQuery(sel);
   return useQuery({ queryKey: qk.placementCampaigns(q!, placement ?? '', level), queryFn: () => placementsApi.campaigns({ ...q!, placement: placement!, level }), enabled: !!q && !!placement });
@@ -126,7 +136,7 @@ export function useCashflowStatement(id: string | null) { return useQuery({ quer
 export function useCashflowOrigins(month: string, card: string) { return useQuery({ queryKey: qk.cashflowOrigins(month, card), queryFn: () => cashflowApi.origins(month, card || undefined), ...opts }); }
 export function useCashflowRules() { return useQuery({ queryKey: qk.cashflowRules, queryFn: cashflowApi.rules, staleTime: 30_000 }); }
 
-/* ----- 0.18.18 · Agência Autônoma ----- */
+/* ----- 0.18.26 · Agência Autônoma ----- */
 export function useAgencyOptions() { return useQuery({ queryKey: qk.agencyOptions, queryFn: agencyApi.options, staleTime: 60_000 }); }
 export function useAgencySites() { return useQuery({ queryKey: qk.agencySites, queryFn: agencyApi.sites, staleTime: 30_000 }); }
 export function useAgencySite(id: string | null) { return useQuery({ queryKey: qk.agencySite(id ?? ''), queryFn: () => agencyApi.site(id!), enabled: !!id, staleTime: 0 }); }

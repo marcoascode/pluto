@@ -26,7 +26,8 @@ export const config = {
   },
   session: {
     cookie: process.env.SESSION_COOKIE ?? 'pluto_session',
-    days: Number(process.env.SESSION_DAYS ?? 7),
+    /** 0.18.25: a sessão vale 15 dias a partir do login (cookie persistente; fechar o navegador não desloga). */
+    days: Math.max(1, Number(process.env.SESSION_DAYS ?? 15)),
     secure: bool(process.env.COOKIE_SECURE, isProd),
   },
   /** 32 bytes em base64 (openssl rand -base64 32). Criptografa os tokens OAuth no banco. */
@@ -99,5 +100,12 @@ export const config = {
     model: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
     timeoutMs: Number(process.env.ANTHROPIC_TIMEOUT_MS ?? 90_000),
   },
+  /**
+   * 0.18.20 · Edição de campanhas Google Ads pelo dash. true = o Google só VALIDA as alterações (validateOnly) e nada muda
+   * na conta — útil no primeiro teste. O registro marca essas tentativas como 'validated'.
+   */
+  googleAdsEditValidateOnly: bool(process.env.GOOGLE_ADS_EDIT_VALIDATE_ONLY, false),
+  /** 0.18.20 · Máximo de alterações no Google Ads por usuário por hora (conta também as recusadas). */
+  googleAdsEditPerHour: Math.max(1, Number(process.env.GOOGLE_ADS_EDIT_PER_HOUR ?? 30)),
   schedulerEnabled: bool(process.env.SCHEDULER_ENABLED, true),
 } as const;

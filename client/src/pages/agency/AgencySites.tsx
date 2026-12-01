@@ -10,7 +10,7 @@ import { ErrorBox, PageHead, PageSkeleton } from '@/components/ui/States';
 import { errMsg, NICHE_LABEL, progress, StatusTag } from './shared';
 
 /**
- * 0.18.18 · Agência Autônoma → Sites da Agência (/agencia/sites).
+ * 0.18.26 · Agência Autônoma → Sites da Agência (/agencia/sites).
  * Cada site operado pela Agência tem um cadastro completo e um checklist da Fase 0 (o que a empresa providencia).
  */
 export default function AgencySites() {

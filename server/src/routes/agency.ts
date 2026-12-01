@@ -1,5 +1,5 @@
 /**
- * 0.18.18 · Agência Autônoma de Arbitragem — Fase 0.
+ * 0.18.26 · Agência Autônoma de Arbitragem — Fase 0.
  * Montado em /agency atrás de requireAgency (flag can_use_arbitrage_agency, atribuída só pelo SuperAdmin).
  * Ler: quem tem a flag. Cadastrar/alterar sites, credenciais e Skills: a flag E o papel SuperAdmin.
  *

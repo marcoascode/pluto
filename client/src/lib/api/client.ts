@@ -71,7 +71,7 @@ export const api = {
   get: <T>(path: string, query?: Query, signal?: AbortSignal) => request<T>('GET', path, { query, signal }),
   /** `timeoutMs`: operações longas (IA, upload, publicação na Meta). `query`: ex.: upload com ?adAccountId=. */
   post: <T>(path: string, body?: unknown, o?: { timeoutMs?: number; query?: Query; signal?: AbortSignal }) => request<T>('POST', path, { body, ...o }),
-  put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
+  put: <T>(path: string, body?: unknown, o?: { timeoutMs?: number }) => request<T>('PUT', path, { body, ...o }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),
-  del: <T>(path: string) => request<T>('DELETE', path),
+  del: <T>(path: string, body?: unknown) => request<T>('DELETE', path, { body }),
 };

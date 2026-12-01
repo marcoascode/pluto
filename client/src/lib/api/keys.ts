@@ -4,7 +4,7 @@ export const qk = {
   metaProfiles: ['metaProfiles'] as const,
   /** 0.18.15 · Fluxo de caixa: prefixo 'cashflow' — invalidar ['cashflow'] atualiza tudo do módulo */
   cashflow: ['cashflow'] as const,
-  /** 0.18.18 · Agência Autônoma: prefixo 'agency' */
+  /** 0.18.26 · Agência Autônoma: prefixo 'agency' */
   agency: ['agency'] as const,
   agencyOptions: ['agency', 'options'] as const,
   agencySites: ['agency', 'sites'] as const,

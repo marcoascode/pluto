@@ -47,6 +47,7 @@ export function Topbar({ showFilters }: { showFilters: boolean }) {
           <MenuItem onClick={() => update({ dense: !prefs.dense })} sx={{ justifyContent: 'space-between', gap: 3 }}>Tabelas <Typography variant="caption">{prefs.dense ? 'Compacta' : 'Confortável'}</Typography></MenuItem>
           <MenuItem onClick={() => { setMenu(null); setPayout(true); }}>Dados de recebimento</MenuItem>
           <MenuItem component={RouterLink} to="/login?change=1" onClick={() => setMenu(null)}>Alterar senha</MenuItem>
+          <MenuItem component={RouterLink} to="/seguranca/2fa" onClick={() => setMenu(null)}>Verificação em duas etapas</MenuItem>
           <MenuItem onClick={() => { setMenu(null); logout(); }}>Sair</MenuItem>
         </Menu>
       </Toolbar>

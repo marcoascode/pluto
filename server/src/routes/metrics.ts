@@ -13,6 +13,7 @@ import { allowedDomains, canSeeCampaign, scope, type RowFilter, type Scope } fro
 import { AD_SOURCES, aggregate, retentionChannel, roiDays, total, toMetrics, type Metrics } from '../services/metrics.js';
 import * as fx from '../services/fx.js';
 import { utmTemplates } from '../services/utm.js';
+import { gadsColumns } from '../services/googleAdsEdit.js';
 
 export const metricsRouter = Router();
 
@@ -69,12 +70,12 @@ metricsRouter.get('/domains/summary', async (req, res) => {
   res.json({ domains: sc.ids.map((id, i) => ({ domain: sc.hosts[i], metrics: by.get(id) ?? toMetrics() })) });
 });
 
-interface CampRow { id: string; db_id: string; domain_id: string; platform: 'google' | 'meta'; name: string; domain: string; account_id: string; account_name: string; status: 'ENABLED' | 'PAUSED' | 'REMOVED'; no_domain: boolean; domain_manual: boolean }
+export interface CampRow { id: string; db_id: string; domain_id: string; platform: 'google' | 'meta'; name: string; domain: string; account_id: string; account_name: string; status: 'ENABLED' | 'PAUSED' | 'REMOVED'; no_domain: boolean; domain_manual: boolean }
 /**
  * Campanha sem domínio (campaigns.domain_id nulo) aparece no domínio técnico "Sem domínio", que só está no escopo
  * de Admin/SuperAdmin; para os outros papéis ela simplesmente não existe. noDomain = mostrar o seletor de domínio.
  */
-const CAMP_SQL = `
+export const CAMP_SQL = `
   SELECT c.external_id AS id, c.id::text AS db_id, d.id::text AS domain_id, c.platform, c.name, d.hostname AS domain, a.id::text AS account_id, a.name AS account_name, c.status,
          (c.domain_id IS NULL) AS no_domain, c.domain_manual
     FROM campaigns c
@@ -96,7 +97,7 @@ async function campaignRows(camps: CampRow[], base: { domainIds: string[]; filte
     aggregate({ ...base, from, to, groupBy: 'm.campaign_id', where: 'm.campaign_id = ANY($5::bigint[])', params: [ids] }),
     roiDays({ ...base, key: 'm.campaign_id', today: t, d3: d3(t), where: 'm.campaign_id = ANY($5::bigint[])', params: [ids] }),
   ]);
-  return camps.map((c) => ({ id: c.id, platform: c.platform, name: c.name, domain: c.domain, noDomain: c.no_domain, domainManual: c.domain_manual, accountId: c.account_id, accountName: c.account_name, status: c.status === 'PAUSED' ? 'PAUSED' : 'ENABLED', metrics: by.get(c.db_id) ?? toMetrics(), roiDays: rd(c.db_id) }));
+  return camps.map((c) => ({ id: c.id, platform: c.platform, name: c.name, domain: c.domain, noDomain: c.no_domain, domainManual: c.domain_manual, accountId: c.account_id, accountName: c.account_name, status: c.status, metrics: by.get(c.db_id) ?? toMetrics(), roiDays: rd(c.db_id) }));
 }
 
 metricsRouter.get('/domains/:hostname', async (req, res) => {
@@ -141,8 +142,16 @@ metricsRouter.get('/campaigns', async (req, res) => {
     roiDays({ ...base, key: `''`, today: p.today, d3: d3(p.today), where, params: [ids] }),
   ]);
   const accounts = [...new Map(all.filter((c) => c.status !== 'REMOVED').map((c) => [c.account_id, { id: c.account_id, name: c.account_name }])).values()];
-  res.json({ comparison: prev && cmp ? { ...prev, metrics: cmp } : null, totals, totalsRoiDays: trd(''), campaigns: rows, accounts });
+  // 0.18.20: Custo/Conv, CPA/ROAS desejado e orçamento (moeda da conta) — editáveis por quem tem can_edit_google_ads
+  const out = platform === 'google' ? await withGads(rows, ids, p.from, p.to) : rows;
+  res.json({ comparison: prev && cmp ? { ...prev, metrics: cmp } : null, totals, totalsRoiDays: trd(''), campaigns: out, accounts });
 });
+
+async function withGads<T extends object>(rows: T[], dbIds: string[], from: string, to: string) {
+  const rates = (await fx.latest()).rates as Record<string, number | null>;
+  const cols = await gadsColumns(dbIds, from, to, rates);
+  return rows.map((r, i) => ({ ...r, gads: cols.get(dbIds[i]) ?? null }));
+}
 
 async function findCampaign(req: Request) {
   const platform = parse(z.enum(['google', 'meta']), req.params.platform);
@@ -156,7 +165,7 @@ metricsRouter.get('/campaigns/:platform/:id/children', async (req, res) => {
   const p = period(req);
   const { c, ids, filter } = await findCampaign(req);
   const base = { domainIds: ids, filter, where: 'm.campaign_id = $5', params: [c.db_id] };
-  const groups = await q<{ id: string; ext: string; name: string }>('SELECT id::text, external_id AS ext, name FROM ad_groups WHERE campaign_id = $1 ORDER BY name', [c.db_id]);
+  const groups = await q<{ id: string; ext: string; name: string; cpa: number | null; roas: number | null }>('SELECT id::text, external_id AS ext, name, gads_target_cpa_micros / 1e6 AS cpa, gads_target_roas::float AS roas FROM ad_groups WHERE campaign_id = $1 ORDER BY name', [c.db_id]);
   const ads = await q<{ id: string; ext: string; name: string; gid: string }>('SELECT a.id::text, a.external_id AS ext, a.name, a.ad_group_id::text AS gid FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id WHERE g.campaign_id = $1 ORDER BY a.name', [c.db_id]);
   const [gm, am, grd, ard] = await Promise.all([
     aggregate({ ...base, from: p.from, to: p.to, groupBy: 'm.ad_group_id' }),
@@ -165,6 +174,7 @@ metricsRouter.get('/campaigns/:platform/:id/children', async (req, res) => {
     roiDays({ ...base, key: 'm.ad_id', today: p.today, d3: d3(p.today) }),
   ]);
   res.json({ groups: groups.map((g) => ({ id: g.ext, name: g.name, metrics: gm.get(g.id) ?? toMetrics(), roiDays: grd(g.id),
+    ...(c.platform === 'google' ? { gadsTarget: { cpa: g.cpa === null ? null : Number(g.cpa), roas: g.roas } } : {}),
     ads: ads.filter((a) => a.gid === g.id).map((a) => ({ id: a.ext, name: a.name, metrics: am.get(a.id) ?? toMetrics(), roiDays: ard(a.id) })) })) });
 });
 

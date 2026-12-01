@@ -5,7 +5,7 @@ import { Tag } from '@/components/ui/States';
 import { ApiError } from '@/lib/api/client';
 import type { ArbChecklistItem, ArbNiche, ArbSiteStatus } from '@/types/api';
 
-/** 0.18.18 · Agência Autônoma — rótulos e pequenos componentes compartilhados pelas telas /agencia. */
+/** 0.18.26 · Agência Autônoma — rótulos e pequenos componentes compartilhados pelas telas /agencia. */
 export const NICHE_LABEL: Record<ArbNiche, string> = { jobs: 'Vagas de emprego', courses: 'Cursos', games: 'Games', other: 'Outro' };
 export const LANG_LABEL: Record<string, string> = { en: 'Inglês', es: 'Espanhol', pt: 'Português' };
 export const STATUS_LABEL: Record<ArbSiteStatus, string> = { setup: 'Em configuração', active: 'Em operação', paused: 'Pausado' };

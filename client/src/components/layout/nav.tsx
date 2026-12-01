@@ -25,10 +25,11 @@ import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
 import CreditCardOutlinedIcon from '@mui/icons-material/CreditCardOutlined';
 import UploadFileOutlinedIcon from '@mui/icons-material/UploadFileOutlined';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
+import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 
-export interface NavItem { to: string; label: string; icon: ReactElement; cap?: Capability; manager?: boolean; metaCampaigns?: boolean; /** 0.18.14: só com a flag do Fluxo de caixa */ cashflow?: boolean; /** 0.18.18: só com a flag da Agência Autônoma */ agency?: boolean; /** 0.18.9: só para o Gerente (o Admin acessa pelo menu Administração) */ gerente?: boolean }
+export interface NavItem { to: string; label: string; icon: ReactElement; cap?: Capability; manager?: boolean; metaCampaigns?: boolean; /** 0.18.14: só com a flag do Fluxo de caixa */ cashflow?: boolean; /** 0.18.26: só com a flag da Agência Autônoma */ agency?: boolean; /** 0.18.9: só para o Gerente (o Admin acessa pelo menu Administração) */ gerente?: boolean }
 /* 0.18.12 · ordem do menu: Dashboard, Relatórios · Campanhas · Domínios · Monetização · Atribuição · Administração */
 export const NAV_MAIN: { title: string | null; items: NavItem[] }[] = [
   { title: null, items: [{ to: '/', label: 'Dashboard', icon: <SpaceDashboardOutlinedIcon /> }, { to: '/relatorios', label: 'Relatórios', icon: <TableChartOutlinedIcon />, cap: 'reports.view' }] },
@@ -73,6 +74,10 @@ export const NAV_ADMIN: { title: string; finance?: boolean; items: NavItem[] }[]
     { to: '/admin/relatorios/google-ads', label: 'Google Ads', icon: <AssessmentOutlinedIcon /> },
     { to: '/admin/relatorios/meta-ads', label: 'Meta Ads', icon: <AssessmentOutlinedIcon /> },
     { to: '/admin/relatorios/ad-manager', label: 'Google Ad Manager', icon: <AssessmentOutlinedIcon /> },
+  ] },
+  /* 0.18.22 · Registro de alterações no Google Ads e eventos de segurança */
+  { title: 'Segurança', items: [
+    { to: '/admin/registro', label: 'Registro de alterações', icon: <HistoryRoundedIcon /> },
   ] },
   { title: 'Integrações', items: [
     { to: '/admin/integracoes/google-ads', label: 'Google Ads', icon: <PowerOutlinedIcon /> },

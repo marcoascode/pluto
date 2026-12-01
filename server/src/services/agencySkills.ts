@@ -1,5 +1,5 @@
 /**
- * 0.18.18 · Agência Autônoma — Skills dos agentes (Fase 0).
+ * 0.18.26 · Agência Autônoma — Skills dos agentes (Fase 0).
  * Cada agente tem uma Skill versionada: BASE (boas práticas de arbitragem Meta → display e políticas das plataformas)
  * + DIRETRIZES DA EMPRESA (camada que prevalece sobre a base) + parâmetros. Editar cria uma versão nova; nada é apagado.
  * As bases abaixo são o ponto de partida (versão 1). Os exemplos vencedores (ex.: campanhas de es.zooee.info) entram

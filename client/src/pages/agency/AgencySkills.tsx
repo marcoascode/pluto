@@ -12,7 +12,7 @@ import type { ArbSkill, ArbSkillVersion } from '@/types/api';
 import { errMsg } from './shared';
 
 /**
- * 0.18.18 · Agência Autônoma → Skills dos agentes (/agencia/skills?skill=<key>).
+ * 0.18.26 · Agência Autônoma → Skills dos agentes (/agencia/skills?skill=<key>).
  * Uma aba por agente. Cada Skill = base padrão + diretrizes da empresa (prevalecem sobre a base) + parâmetros (JSON).
  * Salvar cria uma versão nova com o motivo; o histórico permite comparar e restaurar. Só o SuperAdmin altera.
  */

@@ -1,7 +1,13 @@
 import {
   Alert, Box, Button, Card, Checkbox, Chip, Grid, IconButton, ListItemText, MenuItem, Select, Stack, Table, TableBody, TableCell, TableContainer, TableHead,
-  TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, alpha, useMediaQuery, useTheme,
+  TableRow, TableSortLabel, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, alpha, useMediaQuery, useTheme, Tab, Tabs, Snackbar,
 } from '@mui/material';
+import BlockRoundedIcon from '@mui/icons-material/BlockRounded';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import { useAuth } from '@/context/AuthContext';
+import { useMfaStepUp } from '@/components/security/MfaStepUp';
+import { AddDialog, CriteriaTable, ExcludeDialog, ResultDetails, resultText } from '@/components/placements/PlacementEdit';
+import type { PlacementEditResult } from '@/types/api';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import ListAltRoundedIcon from '@mui/icons-material/ListAltRounded';
 import SearchRoundedIcon from '@mui/icons-material/SearchRounded';
@@ -11,7 +17,7 @@ import LanguageOutlinedIcon from '@mui/icons-material/LanguageOutlined';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useFilters } from '@/context/FiltersContext';
-import { useMyDomains, usePlacementFilters, usePlacements, type PlacementSel } from '@/hooks/queries';
+import { useMyDomains, usePlacementCriteria, usePlacementFilters, usePlacementQuery, usePlacements, type PlacementSel } from '@/hooks/queries';
 import { KpiRow } from '@/components/dashboard/KpiRow';
 import { MetricPicker, usePicked } from '@/components/ui/MetricPicker';
 import { ErrorBox, PageHead, PageSkeleton, Provisional, Tag } from '@/components/ui/States';
@@ -143,7 +149,7 @@ function QueryCard({ draft, setDraft, dirty, onSearch }: { draft: Draft; setDraf
         </Box>
         <Box>
           <Step n={3} on={!!draft.domain}>Campanhas <Typography component="span" variant="caption">(opcional)</Typography></Step>
-          <MultiPick ariaLabel="Campanhas" width={{ xs: '100%', md: 360 }} items={camps.map((c) => ({ id: c.id, label: c.name, sub: `${accName(c.accountId)} · ${c.id}${c.status === 'PAUSED' ? ' · pausada' : ''}` }))}
+          <MultiPick ariaLabel="Campanhas" width={{ xs: '100%', md: 360 }} items={camps.map((c) => ({ id: c.id, label: c.name, sub: `${money(c.spend, 'BRL')} de despesa · ${accName(c.accountId)} · ${c.id}${c.status === 'PAUSED' ? ' · pausada' : ''}` }))}
             value={draft.campaigns} none={draft.campNone} allLabel="Todas as campanhas" disabled={!draft.domain || !flt.data || draft.accNone}
             disabledText={!draft.domain ? 'Escolha o domínio primeiro' : draft.accNone ? 'Escolha ao menos uma conta' : 'Carregando…'}
             onChange={(v, none) => setDraft({ ...draft, campaigns: v, campNone: none })} />
@@ -178,7 +184,7 @@ function EmptyState({ onPick }: { onPick: (d: string) => void }) {
 }
 
 /* ---------------- resultados ---------------- */
-type Mode = 'all' | 'win' | 'loss';
+type Mode = 'all' | 'win' | 'loss' | 'norev';
 type CritKey = 'roi' | 'margin' | 'profit' | 'spend' | 'revenue' | 'ecpm' | 'impressions';
 const CRIT: { k: CritKey; l: string; unit: '%' | '$' | '' }[] = [
   { k: 'roi', l: 'ROI %', unit: '%' }, { k: 'margin', l: 'Margem', unit: '%' }, { k: 'profit', l: 'ROI', unit: '$' }, { k: 'spend', l: 'Despesas', unit: '$' },
@@ -187,6 +193,9 @@ const CRIT: { k: CritKey; l: string; unit: '%' | '$' | '' }[] = [
 type Sort = { k: MetricKey | 'name'; d: 'asc' | 'desc' };
 const isWin = (m: Metrics) => m.profit > 0;
 const isLoss = (m: Metrics) => m.spend > 0 && m.profit < 0;
+const noRev = (m: Metrics) => m.spend > 0 && !(m.revenue > 0);
+/** 0.18.21: dá para excluir pelo resultado só sites e apps (YouTube e Google vêm agrupados, sem o canal/produto). */
+const excludable = (r: PlacementRow) => r.type === 'website' || r.type === 'app';
 const TYPE_TAG: Partial<Record<PlacementType, string>> = { app: 'App', youtube: 'YouTube', google: 'Google' };
 const multi = (g: PlacementGroup) => g.children.length > 1 || (g.children[0] && g.children[0].key !== g.key);
 
@@ -201,6 +210,26 @@ function Results({ data, sel }: { data: PlacementsResponse; sel: PlacementSel })
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [limit, setLimit] = useState(50);
   const [drawer, setDrawer] = useState<{ key: string; label: string; level: 'root' | 'host' } | null>(null);
+  // 0.18.21 · excluir/adicionar placements (quem tem a permissão de editar Google Ads)
+  const { canEditGoogleAds: canEdit } = useAuth();
+  const pq = usePlacementQuery(sel)!;
+  const live = usePlacementCriteria(sel, canEdit);
+  const { guard, dialog: mfaDialog } = useMfaStepUp();
+  const [tab, setTab] = useState<'results' | 'excluded' | 'targeted'>('results');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [dlg, setDlg] = useState<'exclude' | 'add' | null>(null);
+  const [toast, setToast] = useState('');
+  const [last, setLast] = useState<PlacementEditResult | null>(null);
+  const done = (verb: string) => (r: PlacementEditResult) => { setDlg(null); setLast(r); setToast(resultText(r, verb)); if (r.ok) setPicked(new Set()); };
+  const keysOf = (g: PlacementGroup) => (g.children.length ? g.children : [g]).filter(excludable).map((c) => c.key);
+  const pick = (keys: string[], on: boolean) => setPicked((s) => { const n = new Set(s); for (const k of keys) { if (on) n.add(k); else n.delete(k); } return n; });
+  const groupBox = (g: PlacementGroup) => {
+    if (!canEdit) return null;
+    const ks = keysOf(g), n = ks.filter((k) => picked.has(k)).length;
+    return ks.length ? <Checkbox size="small" checked={n === ks.length} indeterminate={n > 0 && n < ks.length} onChange={(e) => pick(ks, e.target.checked)} slotProps={{ input: { 'aria-label': `Selecionar ${g.label}` } }} sx={{ p: 0.25 }} />
+      : <Tooltip title="YouTube e produtos do Google vêm agrupados: exclua um canal ou vídeo pelo “Adicionar placements”, colando o link"><span><Checkbox size="small" disabled sx={{ p: 0.25 }} /></span></Tooltip>;
+  };
+  const hostBox = (c: PlacementRow) => canEdit && excludable(c) ? <Checkbox size="small" checked={picked.has(c.key)} onChange={(e) => pick([c.key], e.target.checked)} slotProps={{ input: { 'aria-label': `Selecionar ${c.key}` } }} sx={{ p: 0.25 }} /> : null;
 
   const all = data.groups;
   const win = all.filter((g) => isWin(g.metrics)), loss = all.filter((g) => isLoss(g.metrics));
@@ -220,6 +249,7 @@ function Results({ data, sel }: { data: PlacementsResponse; sel: PlacementSel })
     if (ql && !g.key.includes(ql) && !g.label.toLowerCase().includes(ql) && !g.children.some((c) => c.key.includes(ql))) return false;
     if (mode === 'win' && !isWin(g.metrics)) return false;
     if (mode === 'loss' && !isLoss(g.metrics)) return false;
+    if (mode === 'norev' && !noRev(g.metrics)) return false;
     if (critOn) { const x = g.metrics[crit.k]; if (x == null || !Number.isFinite(x)) return false; if (crit.op === 'le' ? x > cv : x < cv) return false; }
     return true;
   }).sort(sortFn), [all, ql, mode, critOn, cv, crit.k, crit.op, sort]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -299,7 +329,7 @@ function Results({ data, sel }: { data: PlacementsResponse; sel: PlacementSel })
     <Stack direction="row" spacing={1.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', px: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
       <TextField size="small" placeholder="Buscar placement ou subdomínio" value={q} onChange={(e) => { setQ(e.target.value); setLimit(50); }} sx={{ width: { xs: '100%', md: 240 } }} />
       <ToggleButtonGroup size="small" exclusive value={mode} onChange={(_, v) => { if (v) { setMode(v); setLimit(50); } }} aria-label="Mostrar">
-        {([['all', 'Todos', all.length], ['win', 'Dão ROI', win.length], ['loss', 'Prejuízo', loss.length]] as const).map(([k, l, n]) => (
+        {([['all', 'Todos', all.length], ['win', 'Dão ROI', win.length], ['loss', 'Prejuízo', loss.length], ['norev', 'Sem receita', all.filter((g) => noRev(g.metrics)).length]] as const).map(([k, l, n]) => (
           <ToggleButton key={k} value={k} sx={{ px: 1.25, textTransform: 'none', fontSize: 12.5 }}>{l}<Box component="span" sx={{ ml: 0.75, fontSize: 11, opacity: 0.65 }}>{n}</Box></ToggleButton>
         ))}
       </ToggleButtonGroup>
@@ -330,12 +360,12 @@ function Results({ data, sel }: { data: PlacementsResponse; sel: PlacementSel })
           return (
             <Fragment key={g.key}>
               <Box sx={{ p: 1.75, borderBottom: 1, borderColor: 'divider', boxShadow: rowShadow(g.metrics) }}>
-                <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>{m && <Toggle open={o} onClick={() => toggle(g.key)} />}<Box sx={{ flex: 1, minWidth: 0 }}>{nameOf(g, m ? g.children.length : undefined)}</Box><RoiChip v={g.metrics.roi} />{drawerBtn(g.key, g.label, 'root')}</Stack>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>{groupBox(g)}{m && <Toggle open={o} onClick={() => toggle(g.key)} />}<Box sx={{ flex: 1, minWidth: 0 }}>{nameOf(g, m ? g.children.length : undefined)}</Box><RoiChip v={g.metrics.roi} />{drawerBtn(g.key, g.label, 'root')}</Stack>
                 {grid(g)}
               </Box>
               {o && kidsOf(g).map((c) => (
                 <Box key={c.key} sx={{ p: 1.5, pl: 3.5, bgcolor: p.rowL1, borderBottom: 1, borderColor: 'divider' }}>
-                  <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}><Typography sx={{ fontFamily: p.mono, fontSize: 12.5, color: 'text.secondary', overflowWrap: 'anywhere', flex: 1 }}>{c.key}</Typography>{c.estimated && <Tooltip title="A receita do Ad Manager chegou só no domínio principal. Ela foi dividida entre os subdomínios pela proporção do custo (estimativa). O total do domínio é exato."><Chip size="small" label="receita estimada" sx={{ height: 18, fontSize: 10.5, color: p.warn, bgcolor: alpha(p.warn, 0.14) }} /></Tooltip>}<RoiChip v={c.metrics.roi} /></Stack>{grid(c)}
+                  <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>{hostBox(c)}<Typography sx={{ fontFamily: p.mono, fontSize: 12.5, color: 'text.secondary', overflowWrap: 'anywhere', flex: 1 }}>{c.key}</Typography>{c.estimated && <Tooltip title="A receita do Ad Manager chegou só no domínio principal. Ela foi dividida entre os subdomínios pela proporção do custo (estimativa). O total do domínio é exato."><Chip size="small" label="receita estimada" sx={{ height: 18, fontSize: 10.5, color: p.warn, bgcolor: alpha(p.warn, 0.14) }} /></Tooltip>}<RoiChip v={c.metrics.roi} /></Stack>{grid(c)}
                 </Box>
               ))}
             </Fragment>
@@ -360,14 +390,14 @@ function Results({ data, sel }: { data: PlacementsResponse; sel: PlacementSel })
                 <Fragment key={g.key}>
                   <TableRow hover>
                     <TableCell sx={sticky(p.panel, { boxShadow: rowShadow(g.metrics) })}>
-                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>{m ? <Toggle open={o} onClick={() => toggle(g.key)} /> : <Box sx={{ width: 22, flexShrink: 0 }} />}<Box sx={{ flex: 1, minWidth: 0 }}>{nameOf(g, m ? g.children.length : undefined)}</Box>{drawerBtn(g.key, g.label, 'root')}</Stack>
+                      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>{groupBox(g)}{m ? <Toggle open={o} onClick={() => toggle(g.key)} /> : <Box sx={{ width: 22, flexShrink: 0 }} />}<Box sx={{ flex: 1, minWidth: 0 }}>{nameOf(g, m ? g.children.length : undefined)}</Box>{drawerBtn(g.key, g.label, 'root')}</Stack>
                     </TableCell>
                     {ms.map((k) => <PCell key={k} k={k} r={g} />)}
                   </TableRow>
                   {o && kidsOf(g).map((c) => (
                     <TableRow key={c.key} sx={{ '& td': { bgcolor: p.rowL1 } }}>
                       <TableCell sx={sticky(p.rowL1, { pl: 6.5, boxShadow: rowShadow(c.metrics) })}>
-                        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Typography sx={{ flex: 1, fontFamily: p.mono, fontSize: 12.5, color: 'text.secondary', overflowWrap: 'anywhere' }}>{c.key}</Typography>{c.estimated && <Tooltip title="A receita do Ad Manager chegou só no domínio principal. Ela foi dividida entre os subdomínios pela proporção do custo (estimativa). O total do domínio é exato."><Chip size="small" label="receita estimada" sx={{ height: 18, fontSize: 10.5, color: p.warn, bgcolor: alpha(p.warn, 0.14) }} /></Tooltip>}{drawerBtn(c.key, c.key, 'host')}</Stack>
+                        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>{hostBox(c)}<Typography sx={{ flex: 1, fontFamily: p.mono, fontSize: 12.5, color: 'text.secondary', overflowWrap: 'anywhere' }}>{c.key}</Typography>{c.estimated && <Tooltip title="A receita do Ad Manager chegou só no domínio principal. Ela foi dividida entre os subdomínios pela proporção do custo (estimativa). O total do domínio é exato."><Chip size="small" label="receita estimada" sx={{ height: 18, fontSize: 10.5, color: p.warn, bgcolor: alpha(p.warn, 0.14) }} /></Tooltip>}{drawerBtn(c.key, c.key, 'host')}</Stack>
                       </TableCell>
                       {ms.map((k) => <PCell key={k} k={k} r={c} />)}
                     </TableRow>
@@ -393,9 +423,27 @@ function Results({ data, sel }: { data: PlacementsResponse; sel: PlacementSel })
         <Stack direction="row" spacing={1.25} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', px: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
           <Typography variant="h2">Placements</Typography><Typography variant="caption">{groups.length} domínio{groups.length === 1 ? '' : 's'} · {nPl} placements</Typography>
           <Box sx={{ flex: 1 }} />
-          <Button size="small" variant="outlined" onClick={expandAll}>{anyOpen ? 'Recolher subdomínios' : 'Abrir subdomínios'}</Button>
-          <MetricPicker screen="placements" />
+          {tab === 'results' && <Button size="small" variant="outlined" onClick={expandAll}>{anyOpen ? 'Recolher subdomínios' : 'Abrir subdomínios'}</Button>}
+          {tab === 'results' && <MetricPicker screen="placements" />}
         </Stack>
+        {canEdit && (
+          <Stack direction="row" spacing={1.25} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', px: 2, borderBottom: 1, borderColor: 'divider' }}>
+            <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40, textTransform: 'none' } }}>
+              <Tab value="results" label="Resultados" />
+              <Tab value="excluded" label={`Excluídos${live.data ? ` ${live.data.excluded.length}` : ''}`} />
+              <Tab value="targeted" label={`Segmentados (adicionados)${live.data ? ` ${live.data.targeted.length}` : ''}`} />
+            </Tabs>
+            <Box sx={{ flex: 1 }} />
+            {tab === 'results' && <Typography variant="caption">{picked.size ? `${picked.size} selecionado${picked.size > 1 ? 's' : ''}` : 'Nenhum selecionado'}</Typography>}
+            {tab === 'results' && <Button size="small" color="error" variant="outlined" startIcon={<BlockRoundedIcon />} disabled={!picked.size} onClick={() => setDlg('exclude')}>Excluir selecionados</Button>}
+            <Button size="small" variant="outlined" startIcon={<AddRoundedIcon />} onClick={() => setDlg('add')}>Adicionar placements</Button>
+          </Stack>
+        )}
+        {canEdit && live.data?.errors.length ? <Alert severity="warning" variant="outlined" sx={{ m: 1.5 }}>Não deu para ler no Google Ads: {live.data.errors.join(' · ')}</Alert> : null}
+        {canEdit && <Box sx={{ px: 1.5, pt: last ? 1.5 : 0 }}><ResultDetails r={last} onClose={() => setLast(null)} /></Box>}
+        {tab !== 'results' ? (
+          <CriteriaTable kind={tab} rows={live.data?.[tab] ?? []} q={pq} canList={!!live.data?.canList} guard={guard} onDone={done(tab === 'excluded' ? 'desfeitos' : 'removidos')} loading={live.isLoading} error={live.error} />
+        ) : (<>
         {toolbar}
         {table}
         {groups.length > limit && (
@@ -404,7 +452,14 @@ function Results({ data, sel }: { data: PlacementsResponse; sel: PlacementSel })
             <Button size="small" variant="outlined" onClick={() => setLimit(limit + 50)}>Mostrar mais {Math.min(50, groups.length - limit)}</Button>
           </Stack>
         )}
+        </>)}
       </Card>
+      {canEdit && <>
+        <ExcludeDialog key={dlg === 'exclude' ? 'ex-open' : 'ex'} open={dlg === 'exclude'} keys={[...picked]} q={pq} crit={live.data} guard={guard} onClose={() => setDlg(null)} onDone={done('excluídos')} />
+        <AddDialog open={dlg === 'add'} q={pq} crit={live.data} guard={guard} onClose={() => setDlg(null)} onDone={done('enviados')} />
+        {mfaDialog}
+        <Snackbar open={!!toast} autoHideDuration={7000} onClose={() => setToast('')} message={toast} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />
+      </>}
       <Typography variant="caption" component="p" sx={{ mt: 1.25 }}>
         Clique no nome de uma coluna para ordenar (clique de novo para inverter). A seta abre os subdomínios (lp., m., blog.…) agrupados no domínio principal. O ícone de lista mostra quais campanhas gastaram naquele placement. ROI D-1 a D-3 sempre olham os últimos dias, independente do período. Sessions e RPS dependem do tracking próprio do site.
       </Typography>

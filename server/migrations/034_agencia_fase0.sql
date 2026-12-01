@@ -1,4 +1,4 @@
--- 029 · v0.18.18 · Agência Autônoma de Arbitragem — Fase 0: permissão, cadastro dos sites e Skills dos agentes
+-- 034 · v0.18.26 · Agência Autônoma de Arbitragem — Fase 0: permissão, cadastro dos sites e Skills dos agentes
 /* can_use_arbitrage_agency: libera o módulo /agencia. Só o SuperAdmin liga/desliga (PUT /admin/users/:id/agency).
    Ver o módulo exige a flag; cadastrar sites, credenciais e editar Skills exige a flag E o papel SuperAdmin. */
 ALTER TABLE users ADD COLUMN can_use_arbitrage_agency BOOLEAN NOT NULL DEFAULT FALSE;

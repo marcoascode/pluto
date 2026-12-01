@@ -29,6 +29,8 @@ export function AppShell() {
 
   if (!loading && !user) return <Navigate to="/login" replace />;
   if (!loading && user?.mustChangePassword) return <Navigate to="/login?change=1" replace />;
+  // 0.18.18: quem pode editar Google Ads precisa ativar o 2FA antes de qualquer outra tela (o servidor também bloqueia com 403)
+  if (!loading && user?.mfaSetupRequired) return <Navigate to="/seguranca/2fa" replace />;
   const w = mobile ? 0 : prefs.sideMini ? MINI : FULL;
   const paper = { width: mobile ? 272 : w, bgcolor: theme.pluto.side, backgroundImage: 'linear-gradient(180deg,#0d1b36,#0b172f)', borderRight: `1px solid ${theme.pluto.line}`, transition: 'width .18s', overflowX: 'hidden' };
   // Administração → Relatórios (0.18.6) usa a Data do topo

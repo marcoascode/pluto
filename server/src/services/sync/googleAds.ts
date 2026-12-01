@@ -12,6 +12,7 @@ import { accountDomains, domainResolver, emptyFact, fxToBrl, parseUrl, replaceFa
 import { requestJson, SyncError } from './http.js';
 import { googleAccessToken } from './tokens.js';
 import type { JobResult } from './index.js';
+import { readSettings } from '../googleAdsEdit.js';
 
 const digits = (s: string) => s.replace(/\D/g, '');
 
@@ -65,7 +66,7 @@ async function discoverAccounts(c: { mcc: string; token: string }) {
 }
 
 interface AdRow { segments?: { date: string }; campaign: { id: string; name: string; status: string }; adGroup: { id: string; name: string; status?: string }; adGroupAd: { status?: string; ad: { id: string; name?: string; finalUrls?: string[] } }; metrics?: { costMicros?: string; clicks?: string; impressions?: string } }
-interface CampRow { segments: { date: string }; campaign: { id: string; name: string; status: string }; metrics: { costMicros?: string; clicks?: string; impressions?: string } }
+interface CampRow { segments: { date: string }; campaign: { id: string; name: string; status: string }; metrics: { costMicros?: string; clicks?: string; impressions?: string; conversions?: number | string; conversionsValue?: number | string } }
 interface GeoRow { segments: { date: string }; campaign: { id: string }; geographicView: { countryCriterionId?: string }; metrics: { costMicros?: string; impressions?: string } }
 const micros = (v?: string) => Number(v ?? 0) / 1e6;
 const n = (v?: string) => Number(v ?? 0);
@@ -106,9 +107,14 @@ export async function runGoogleAds(kind: 'structure' | 'metrics', w: { from: str
           ads.set(r.adGroupAd.ad.id, { id: await upsertAd(g, r.adGroupAd.ad.id, r.adGroupAd.ad.name || `Anúncio ${r.adGroupAd.ad.id}`, link, r.adGroupAd.status), path: parseUrl(link)?.pathname ?? null });
         }
       }
-      if (kind === 'structure') { await setAccountStatus(acc.id, 'ok', null); ok++; continue; }
+      if (kind === 'structure') {
+        // 0.18.20: estratégia de lance, CPA/ROAS desejado (campanha e grupos) e orçamento — base da edição pelo dash
+        let note: string | null = null;
+        try { await readSettings(c, acc.id, acc.external_id); } catch (e) { note = `lances/orçamento não lidos: ${(e as Error).message}`.slice(0, 300); notes.push(`${acc.name}: ${note}`); }
+        await setAccountStatus(acc.id, 'ok', note); ok++; continue;
+      }
 
-      const campRows = await gaql<CampRow>(c, acc.external_id, `SELECT segments.date, campaign.id, campaign.name, campaign.status, metrics.cost_micros, metrics.clicks, metrics.impressions FROM campaign WHERE ${range} AND metrics.impressions > 0`);
+      const campRows = await gaql<CampRow>(c, acc.external_id, `SELECT segments.date, campaign.id, campaign.name, campaign.status, metrics.cost_micros, metrics.clicks, metrics.impressions, metrics.conversions, metrics.conversions_value FROM campaign WHERE ${range} AND metrics.impressions > 0`);
       const geoRows = await gaql<GeoRow>(c, acc.external_id, `SELECT segments.date, campaign.id, geographic_view.country_criterion_id, geographic_view.location_type, metrics.cost_micros, metrics.impressions FROM geographic_view WHERE ${range} AND geographic_view.location_type = 'LOCATION_OF_PRESENCE'`);
       const cc = await geoCountries(c, acc.external_id);
       // participação de cada país no custo (ou impressões) da campanha no dia
@@ -154,6 +160,22 @@ export async function runGoogleAds(kind: 'structure' | 'metrics', w: { from: str
       }
       const scope = (await q<{ id: string }>('SELECT id::text FROM campaigns WHERE account_id = $1', [acc.id])).map((x) => x.id);
       total += await replaceFacts('google-ads', w.from, w.to, scope, facts);
+      // 0.18.20: custo e conversões por campanha/dia na moeda da conta (Custo/Conv da tela Google Ads)
+      await q(`DELETE FROM gads_campaign_daily WHERE campaign_id = ANY($1::bigint[]) AND date BETWEEN $2 AND $3`, [scope, w.from, w.to]);
+      const daily = new Map<string, [string, string, number, number, number]>();
+      for (const r of campRows) {
+        const cp = camps.get(r.campaign.id) ?? await camp(r.campaign), k = `${cp.id}|${r.segments.date}`;
+        const e = daily.get(k) ?? [cp.id, r.segments.date, 0, 0, 0];
+        e[2] += micros(r.metrics.costMicros); e[3] += Number(r.metrics.conversions ?? 0); e[4] += Number(r.metrics.conversionsValue ?? 0);
+        daily.set(k, e);
+      }
+      for (let i = 0, rows = [...daily.values()]; i < rows.length; i += 500) {
+        const part = rows.slice(i, i + 500);
+        await q(`INSERT INTO gads_campaign_daily (campaign_id, date, cost, conversions, conv_value)
+                 SELECT * FROM unnest($1::bigint[], $2::date[], $3::numeric[], $4::numeric[], $5::numeric[])
+                 ON CONFLICT (campaign_id, date) DO UPDATE SET cost = EXCLUDED.cost, conversions = EXCLUDED.conversions, conv_value = EXCLUDED.conv_value`,
+          [part.map((x) => x[0]), part.map((x) => x[1]), part.map((x) => x[2]), part.map((x) => x[3]), part.map((x) => x[4])]);
+      }
       const msg = noDomain ? `${noDomain} linhas sem domínio: ligue a conta a um domínio em Domínios ou confira o URL final dos anúncios` : null;
       if (msg) notes.push(`${acc.name}: ${msg}`);
       await setAccountStatus(acc.id, 'ok', msg);

@@ -26,7 +26,14 @@ Os tipos exatos de cada resposta estão em `src/types/api.ts` (é a fonte da ver
 
 | Método | Rota | Corpo / Query | Resposta |
 |---|---|---|---|
-| POST | `/auth/login` | `{ email, password }` | `{ user }` + grava o cookie |
+| POST | `/auth/login` | `{ email, password }` | `{ user }` + grava o cookie. **0.18.18:** com 2FA ativo (e sem computador confiável) responde `{ mfaRequired: true }` e grava só o cookie de desafio (5 min); a sessão sai em `/auth/login/2fa`. Bloqueado: `429 mfa_locked` |
+| POST | `/auth/login/2fa` | `{ code \| recoveryCode, trustDevice? }` | `{ user, recoveryLeft }` + cookie da sessão (com a "sessão de edição" de 15 min já aberta). `trustDevice`: não pede o código no login por 30 dias (editar campanha pede de novo). Erros: `401 mfa_challenge_expired`, `422 mfa_wrong_code`, `429 mfa_locked` (5 erros → 15 min) |
+| GET | `/auth/2fa` | — | `MfaInfo` `{ enabled, required, recoveryLeft, freshUntil }` |
+| POST | `/auth/2fa/setup` | — | `{ secret, otpauthUrl, qrDataUrl }` — segredo pendente (só aparece aqui). `409` se já ativo |
+| POST | `/auth/2fa/activate` | `{ code }` | `{ recoveryCodes: string[6] }` (mostrados uma vez; no banco só o hash argon2id) |
+| POST | `/auth/2fa/verify` | `{ code \| recoveryCode }` | `MfaInfo` — renova a "sessão de edição" (exigida pelas rotas que alteram o Google Ads: `403 mfa_required` quando o último código tem mais de 15 min) |
+| POST | `/auth/2fa/disable` | `{ code \| recoveryCode }` | 204. Só quem não é obrigado (`mfaRequired` = Gestor/Gerente com `canEditGoogleAds`; senão `403 mfa_required_for_role`) |
+| POST | `/auth/2fa/forget-device` | — | 204. Este navegador volta a pedir o código no login |
 | POST | `/auth/logout` | — | 204, apaga o cookie |
 | GET | `/auth/me` | — | `{ user }` ou 401 |
 | POST | `/auth/forgot-password` | `{ email }` | 204 (sempre, para não revelar se o e-mail existe) |
@@ -125,9 +132,38 @@ Caixa estimado = último saldo conferido + (receita − anúncios) dos dias segu
 - `PATCH /admin/domains/:hostname` com `{ revShare: 20, revShareFrom?: "YYYY-MM-DD" }`. O primeiro valor vale para todo o histórico; os seguintes valem a partir de `revShareFrom` (padrão: hoje), sem mudar os dias anteriores.
 - `grossRevenue` continua na API (uso interno), mas não é exibido.
 
+## Edição Google Ads (0.18.20) — flag `canEditGoogleAds`; Gestor/Gerente precisam de 2FA conferido há menos de 15 min (`403 mfa_required`)
+
+| Método | Rota | Corpo | Resposta / regra |
+|---|---|---|---|
+| PUT | `/google-ads/campaigns/:id/target` | `{ value }` | `GadsEditResponse`. CPA desejado (moeda da conta) ou ROAS desejado (razão: 3.5 = 350%), conforme a estratégia. Vai numa única `googleAds:mutate` atômica para a campanha **e** todos os grupos ativos (Geração de demanda: se o Google recusar nos grupos, grava só na campanha → `status: partial`). `409 gads_target_not_editable` quando a estratégia não usa meta, é de carteira ou está sem meta definida |
+| PUT | `/google-ads/campaigns/:id/budget` | `{ amount }` | `GadsEditResponse`. Orçamento diário (moeda da conta). `409 gads_budget_not_editable` para orçamento por período |
+
+Regras no servidor: campanha fora do alcance do usuário → `404`; mais de `GOOGLE_ADS_EDIT_PER_HOUR` (30) alterações na última hora → `429 gads_rate_limit`; recusa do Google → `502 google_ads_error` com a mensagem; sem developer token/MCC → `503`. Depois de salvar, o servidor relê a campanha no Google e devolve o valor que ficou (`value`). Tudo (inclusive recusas) vai para `gads_changes` (somente inclusão). `GOOGLE_ADS_EDIT_VALIDATE_ONLY=true`: o Google só valida (`status: validated`).
+
+**Placements (0.18.21)** — escopo na query, igual à tela de Placements (`domain`, `accounts`, `campaigns`, `from`, `to`):
+
+| Método | Rota | Corpo | Resposta / regra |
+|---|---|---|---|
+| GET | `/placements/criteria` | — | `PlacementCriteriaResponse`: exclusões (campanha e lista "Pluto · exclusões") e segmentações vigentes, lidas ao vivo no Google Ads, com quem/quando quando vieram do dash |
+| POST | `/google-ads/placements/exclude` | `{ placements[], target: 'campaigns' \| 'list', campaignIds? }` | `PlacementEditResult`. Sem `campaignIds`: campanhas onde apareceu no período. `list`: só Gerente/Admin/SuperAdmin (`403 gads_list_forbidden`); cria a lista e liga às campanhas de Display/Vídeo/Geração de demanda que ainda não a têm |
+| POST | `/google-ads/placements/target` | `{ placements[], campaignId }` | `PlacementEditResult`. Só Display (`409 gads_target_display_only`); todos os grupos ativos |
+| POST | `/google-ads/placements/remove` | `{ resources[] }` | `PlacementEditResult`. resourceName vindo de `/placements/criteria` |
+
+Até 100 placements por ação; envio com `partialFailure` (o que o Google recusa volta em `failed`; duplicado conta em `already`).
+
+`GET /campaigns?platform=google` devolve em cada campanha `gads: GadsColumns` (Custo/Conv do período, meta, orçamento, `sharedWith` do orçamento compartilhado, `usdRate`) e `GET /campaigns/google/:id/children` devolve `gadsTarget` em cada grupo.
+
 ## Administração (Admin e SuperAdmin — o servidor responde 403 para Gestor e Gerente)
 
 Implementado em `server/src/routes/admin/*`. Erros de regra de negócio voltam como `409` (conflito) ou `422` (dado inválido) com `{ error: { code, message } }`.
+
+### Registro de alterações (0.18.22)
+| Método | Rota | Query | Resposta |
+|---|---|---|---|
+| GET | `/admin/gads-log` | `user?`, `kind?` (`target` \| `budget` \| `placement`), `account?`, `before?` | `{ items: GadsLogItem[], next }`. Uma ação em lote = um item com `rows`. Paginação por `before` (início do lote), 50 por página. Admin: só contas das Empresas dele e usuários que ele vê |
+| GET | `/admin/gads-log/filters` | — | `{ users, accounts, kinds }` |
+| GET | `/admin/security-log` | `user?`, `before?` | `{ items: SecurityLogItem[], next }` (eventos de `security_events`) |
 
 ### Usuários e permissões
 | Método | Rota | Corpo | Resposta / regra |
@@ -137,6 +173,8 @@ Implementado em `server/src/routes/admin/*`. Erros de regra de negócio voltam c
 | PATCH | `/admin/users/:id` | `UpdateUserRequest` | `User`. Cada campo de vínculo que vier substitui o anterior; trocar o papel limpa os vínculos que não valem para o novo papel. Não pode mudar a própria permissão nem se desativar; admin principal é sempre SuperAdmin. Admin não altera SuperAdmin (`403 superadmin_only`). `disabled` encerra as sessões |
 | DELETE | `/admin/users/:id` | — | 204. Bloqueado para o admin principal e para si mesmo |
 | POST | `/admin/users/:id/resend-invite` | — | `{ inviteSent }`. Gera nova senha temporária (só para `invited`) |
+| PUT | `/admin/users/:id/google-ads-edit` | `{ enabled }` | `User`. **0.18.18 · só SuperAdmin** (Admin recebe 403). Libera a edição de campanhas Google Ads; Gestor e Gerente que recebem são obrigados a ativar o 2FA (0.18.19: Admin e SuperAdmin nunca) (o servidor responde `403 mfa_setup_required` em todas as rotas fora de `/auth/*` até ativar) |
+| POST | `/admin/users/:id/2fa/reset` | — | `User`. **0.18.18:** apaga o 2FA (segredo, códigos de recuperação, computadores confiáveis) e encerra as sessões. Admin não reseta SuperAdmin. Fica em `security_events` |
 | GET | `/admin/permissions` | — | `PermissionsResponse` |
 | PUT | `/admin/permissions` | `{ gestor?: Capability[], gerente?: Capability[] }` | `PermissionsResponse`. Capacidades `admin.*` são ignoradas para Gestor e Gerente |
 

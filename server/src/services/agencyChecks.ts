@@ -1,5 +1,5 @@
 /**
- * 0.18.18 · Agência Autônoma — Fase 0: testes de conexão e checklist de cada site.
+ * 0.18.26 · Agência Autônoma — Fase 0: testes de conexão e checklist de cada site.
  * Os testes só LEEM (nenhuma escrita em WordPress, Meta, Google Ads ou provedor de imagem).
  * Segredos são decifrados só aqui, usados no cabeçalho da requisição e nunca logados nem devolvidos.
  */

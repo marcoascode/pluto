@@ -15,7 +15,7 @@ import type { ArbCheckKey, ArbCheckResult, ArbImageProvider, ArbNiche, ArbSite, 
 import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from './shared';
 
 /**
- * 0.18.18 · Agência Autônoma → cadastro de um site (/agencia/sites/:id).
+ * 0.18.26 · Agência Autônoma → cadastro de um site (/agencia/sites/:id).
  * Tudo o que a empresa providencia na Fase 0 fica aqui; o checklist ao lado mostra o que falta e o resultado dos testes.
  * Segredos (Application Password, token do System User, chave do provedor de imagem) nunca voltam do servidor:
  * o campo vazio mantém o valor salvo.

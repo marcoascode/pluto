@@ -15,6 +15,13 @@ export const authApi = {
   forgot: (email: string) => api.post<void>('/auth/forgot-password', { email }),
   resetPassword: (token: string, newPassword: string) => api.post<void>('/auth/reset-password', { token, newPassword }),
   changePassword: (currentPassword: string | null, newPassword: string) => api.post<void>('/auth/change-password', { currentPassword, newPassword }),
+  /* 0.18.18 · verificação em duas etapas (TOTP) */
+  login2fa: (b: T.Login2faRequest) => api.post<{ user: T.User; recoveryLeft: number }>('/auth/login/2fa', b),
+  mfa: () => api.get<T.MfaInfo>('/auth/2fa'),
+  mfaSetup: () => api.post<T.MfaSetup>('/auth/2fa/setup'),
+  mfaActivate: (code: string) => api.post<{ recoveryCodes: string[] }>('/auth/2fa/activate', { code }),
+  mfaVerify: (b: { code?: string; recoveryCode?: string }) => api.post<T.MfaInfo>('/auth/2fa/verify', b),
+  mfaDisable: (b: { code?: string; recoveryCode?: string }) => api.post<void>('/auth/2fa/disable', b),
 };
 
 export const meApi = {
@@ -55,12 +62,28 @@ export const campaignsApi = {
   countries: (platform: T.Platform, id: string, q: P) => api.get<T.CampaignCountriesResponse>(`/campaigns/${platform}/${id}/countries`, { ...q }),
 };
 
+/** 0.18.20 · edição Google Ads (flag can_edit_google_ads; Gestor/Gerente: 2FA há menos de 15 min, senão 403 mfa_required) */
+export const gadsApi = {
+  /** CPA desejado (moeda da conta) ou ROAS desejado (razão) — vai para a campanha e todos os grupos ativos */
+  setTarget: (campaignId: string, value: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/target`, { value }, { timeoutMs: 90_000 }),
+  /** 0.18.21 · placements (escopo = a pesquisa da tela de Placements) */
+  excludePlacements: (q: T.PlacementQuery, b: { placements: string[]; target: 'campaigns' | 'list'; campaignIds?: string[] }) => api.post<T.PlacementEditResult>('/google-ads/placements/exclude', b, { query: { ...q }, timeoutMs: 120_000 }),
+  targetPlacements: (q: T.PlacementQuery, b: { placements: string[]; campaignId: string }) => api.post<T.PlacementEditResult>('/google-ads/placements/target', b, { query: { ...q }, timeoutMs: 120_000 }),
+  removePlacements: (q: T.PlacementQuery, resources: string[]) => api.post<T.PlacementEditResult>('/google-ads/placements/remove', { resources }, { query: { ...q }, timeoutMs: 120_000 }),
+  /** 0.18.24 · pausar/ativar e excluir campanha (excluir é definitivo; o servidor confere o nome digitado) */
+  setStatus: (campaignId: string, status: 'ENABLED' | 'PAUSED') => api.put<{ status: 'ok' | 'validated'; campaignStatus: string | null; readError?: string | null }>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/status`, { status }, { timeoutMs: 90_000 }),
+  removeCampaign: (campaignId: string, confirmName: string) => api.del<{ status: 'ok' | 'validated'; campaignStatus: string | null; readError?: string | null }>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}`, { confirmName }),
+  setBudget: (campaignId: string, amount: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/budget`, { amount }, { timeoutMs: 90_000 }),
+};
+
 export const placementsApi = {
   /** Contas e campanhas Google Ads do domínio (seletores da tela). */
-  filters: (domain: string) => api.get<T.PlacementFiltersResponse>('/placements/filters', { domain }),
+  filters: (domain: string, p?: { from: string; to: string }) => api.get<T.PlacementFiltersResponse>('/placements/filters', { domain, ...p }),
   list: (q: T.PlacementQuery) => api.get<T.PlacementsResponse>('/placements', { ...q }),
   /** Campanhas que gastaram no placement (level=root agrupa os subdomínios). */
   campaigns: (q: T.PlacementQuery & { placement: string; level: 'root' | 'host' }) => api.get<T.PlacementCampaignsResponse>('/placements/campaigns', { ...q }),
+  /** 0.18.21: abas Excluídos / Segmentados (lidas ao vivo no Google Ads) */
+  criteria: (q: T.PlacementQuery) => api.get<T.PlacementCriteriaResponse>('/placements/criteria', { ...q }),
 };
 
 export const urlsApi = {
@@ -123,8 +146,16 @@ export const adminApi = {
   /** 0.18: só SuperAdmin (Admin recebe 403). */
   setMetaCampaigns: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/meta-campaigns`, { enabled: a.enabled }),
   setCashflow: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/cashflow`, { enabled: a.enabled }),
-  /** 0.18.18: só SuperAdmin (Admin recebe 403). */
+  /** 0.18.18: edição de campanhas Google Ads — só SuperAdmin (Admin recebe 403). */
+  setGoogleAdsEdit: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/google-ads-edit`, { enabled: a.enabled }),
+  /** 0.18.18: "Resetar 2FA" de quem perdeu o celular (Admin/SuperAdmin). */
+  /** 0.18.26: Agência Autônoma — só SuperAdmin (Admin recebe 403). */
   setAgency: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/agency`, { enabled: a.enabled }),
+  resetMfa: (id: string) => api.post<T.User>(`/admin/users/${id}/2fa/reset`),
+  /** 0.18.22 · Registro de alterações (Google Ads) e eventos de segurança */
+  gadsLog: (q: { user?: string; kind?: string; account?: string; before?: string }) => api.get<T.GadsLogResponse>('/admin/gads-log', q),
+  gadsLogFilters: () => api.get<T.GadsLogFilters>('/admin/gads-log/filters'),
+  securityLog: (q: { user?: string; before?: string }) => api.get<T.SecurityLogResponse>('/admin/security-log', q),
   updateUser: (id: string, b: T.UpdateUserRequest) => api.patch<T.User>(`/admin/users/${id}`, b),
   deleteUser: (id: string) => api.del<void>(`/admin/users/${id}`),
   resendInvite: (id: string) => api.post<{ inviteSent: boolean }>(`/admin/users/${id}/resend-invite`),
@@ -227,7 +258,7 @@ export const cashflowApi = {
   deleteRule: (id: string) => api.del<void>(`/cashflow/rules/${id}`),
 };
 
-/* ----- 0.18.18 · Agência Autônoma (só com a flag can_use_arbitrage_agency; alterar exige SuperAdmin) ----- */
+/* ----- 0.18.26 · Agência Autônoma (só com a flag can_use_arbitrage_agency; alterar exige SuperAdmin) ----- */
 export const agencyApi = {
   options: () => api.get<T.ArbOptions>('/agency/options'),
   sites: () => api.get<{ sites: T.ArbSite[] }>('/agency/sites'),
