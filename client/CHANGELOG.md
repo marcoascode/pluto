@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.25
+- **Sessão de 15 dias**: depois do login, o usuário continua conectado no mesmo navegador por **15 dias** (antes eram 7), mesmo fechando o navegador — até clicar em Sair, trocar a senha ou o Admin desativar/resetar o 2FA. Padrão de `SESSION_DAYS` passou para 15.
+- **2FA obrigatório no login** para **todo usuário que já ativou** o Google Authenticator (ou app similar), em qualquer papel: o código (ou um código de recuperação) é pedido em **todo** login.
+- **Fim do "Confiar neste computador por 30 dias"**: a opção saiu da tela de login e o botão "Esquecer este computador" saiu da tela de 2FA (rota `POST /auth/2fa/forget-device` removida; `POST /auth/login/2fa` não aceita mais `trustDevice`).
+- Ao **ativar o 2FA**, as outras sessões do usuário (abertas só com a senha) são encerradas.
+- A "sessão de edição" do Google Ads continua igual: Gestor e Gerente confirmam o código quando o último tem mais de 15 min.
+- Migration `033`: apaga os computadores confiáveis e encerra as sessões que foram abertas **sem o código** por quem tem 2FA ativo (o próximo login nelas pede o código).
+
 ## 0.18.24
 - **Google Ads · pausar / ativar / excluir campanha**: à esquerda do nome de cada campanha, um botão (verde = ativa, amarelo = pausada) abre o menu **PAUSAR** (ou **ATIVAR**, se pausada) e **EXCLUIR**. Só para quem tem a permissão **Editar Google Ads**, com as mesmas travas das outras edições (2FA recente para Gestor/Gerente, só campanhas das contas do usuário, 30 ações por hora) e registro em `gads_changes`.
 - Toda ação pede confirmação. **Excluir é definitivo no Google Ads** (a campanha não pode ser ativada de novo): a tela avisa, sugere Pausar e só libera o botão depois de digitar o nome da campanha (o servidor confere o nome de novo).

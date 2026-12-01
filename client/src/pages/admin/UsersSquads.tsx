@@ -160,7 +160,7 @@ function UsersTab() {
       {/* 0.18.18: quem perdeu o celular — apaga o 2FA e encerra as sessões; no próximo login a pessoa ativa de novo (fica no registro) */}
       <ConfirmDialog open={!!resetMfa} title="Resetar 2FA?" confirmLabel="Resetar 2FA" busy={mfaReset.isPending} onClose={() => { setResetMfa(null); mfaReset.reset(); }}
         onConfirm={() => resetMfa && mfaReset.mutate(resetMfa.id, { onSuccess: () => { setToast(`2FA de ${resetMfa.name} resetado`); setResetMfa(null); } })}>
-        <b>{resetMfa?.name}</b> sai de todas as sessões, perde os códigos de recuperação e os computadores confiáveis. {resetMfa?.mfaRequired ? 'No próximo login, vai ativar o 2FA de novo antes de usar o dash.' : 'O login volta a pedir só a senha.'} Faça isso só depois de confirmar a identidade da pessoa.
+        <b>{resetMfa?.name}</b> sai de todas as sessões, e perde os códigos de recuperação. {resetMfa?.mfaRequired ? 'No próximo login, vai ativar o 2FA de novo antes de usar o dash.' : 'O login volta a pedir só a senha.'} Faça isso só depois de confirmar a identidade da pessoa.
         {mfaReset.error && <Alert severity="error" variant="outlined" sx={{ mt: 1.5 }}>{mfaReset.error instanceof ApiError ? mfaReset.error.message : 'Não foi possível resetar.'}</Alert>}
       </ConfirmDialog>
       <Snackbar open={!!toast} autoHideDuration={3000} onClose={() => setToast('')} message={toast} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />

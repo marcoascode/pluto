@@ -1,7 +1,7 @@
 /**
  * 0.18.18 · Verificação em duas etapas (Google Authenticator / TOTP).
  *  - Ativação (obrigatória para quem pode editar campanhas Google Ads: o AppShell manda para cá antes de qualquer tela).
- *  - Depois de ativo: códigos de recuperação restantes, "esquecer este computador" e desativar (só quem não é obrigado).
+ *  - Depois de ativo: códigos de recuperação restantes e desativar (só quem não é obrigado). 0.18.25: o login sempre pede o código.
  * Tela fora do AppShell (como o Login), para funcionar enquanto o servidor bloqueia o resto do dash (403 mfa_setup_required).
  */
 import { Alert, Box, Button, Card, CircularProgress, Stack, TextField, Typography } from '@mui/material';
@@ -43,7 +43,6 @@ export default function Security2faPage() {
     await authApi.mfaDisable({ code: code.trim() }); setCode('');
     await refresh(); await load(); setDone('Verificação em duas etapas desativada.');
   });
-  const forget = run(async () => { await authApi.mfaForgetDevice(); setDone('Pronto: este computador volta a pedir o código no próximo login.'); });
 
   if (!loading && !user) return <Navigate to="/login" replace />;
   if (!user || !info) return <Box sx={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>{err ? <Alert severity="error" variant="outlined">{err}</Alert> : <CircularProgress />}</Box>;
@@ -104,11 +103,10 @@ export default function Security2faPage() {
           {/* já ativo */}
           {!codes && info.enabled && (<>
             <Box><Typography variant="h1" sx={{ fontSize: 20 }}>Verificação em duas etapas</Typography>
-              <Typography color="text.secondary" sx={{ mt: 0.75 }}>Ativa. O login pede o código do Google Authenticator{info.required ? ', e editar campanhas pede o código de novo quando o último tiver mais de 15 min' : ''}.</Typography></Box>
+              <Typography color="text.secondary" sx={{ mt: 0.75 }}>Ativa. Todo login pede o código do Google Authenticator (a sessão dura 15 dias){info.required ? ', e editar campanhas pede o código de novo quando o último tiver mais de 15 min' : ''}.</Typography></Box>
             <Alert severity={info.recoveryLeft <= 2 ? 'warning' : 'info'} variant="outlined">
               {info.recoveryLeft} de 6 códigos de recuperação ainda não usados.{info.recoveryLeft <= 2 ? ' Se acabarem e você perder o celular, peça a um Admin para resetar o 2FA.' : ''}
             </Alert>
-            <Button variant="outlined" onClick={forget} disabled={busy}>Esquecer este computador</Button>
             {!info.required && (<>
               {codeField('Código atual (para desativar)')}
               <Button color="error" variant="outlined" onClick={disable} disabled={busy}>Desativar verificação em duas etapas</Button>

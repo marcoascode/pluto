@@ -1,5 +1,5 @@
 import argon2 from 'argon2';
-import { Router, type Request, type Response } from 'express';
+import { Router, type Request } from 'express';
 import QRCode from 'qrcode';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -33,11 +33,8 @@ authRouter.post('/login', loginLimiter, async (req, res) => {
   if (row.status === 'disabled') throw new HttpError(403, 'user_disabled', 'Usuário desativado. Fale com o administrador.');
   // 0.18.18: com 2FA ativo, a senha certa abre só um desafio de 5 min; a sessão sai depois do código (POST /auth/login/2fa).
   const mfa = await one<{ on: boolean }>('SELECT totp_enabled_at IS NOT NULL AS on FROM users WHERE id = $1', [row.id]);
+  // 0.18.25: obrigatório para TODO usuário com 2FA ativo — não existe mais "confiar neste computador" (a sessão de 15 dias substitui).
   if (mfa?.on) {
-    if (await isTrustedDevice(req, row.id)) {   // "confiar neste computador": entra sem código, mas editar campanha pede o código
-      await startSession(req, res, row.id);
-      return res.json({ user: await loadUser(row.id) });
-    }
     const locked = await lockedUntil(row.id);
     if (locked) throw lockedError(locked);
     const token = randomToken(32);
@@ -52,29 +49,17 @@ authRouter.post('/login', loginLimiter, async (req, res) => {
 
 /* ---------------- 0.18.18 · verificação em duas etapas (TOTP) ---------------- */
 const MFA_COOKIE = 'pluto_mfa';
+/** 0.18.25: cookie do antigo "confiar neste computador" — só é apagado (logout, desativar 2FA). */
 const TRUST_COOKIE = 'pluto_trusted';
-const TRUST_DAYS = 30;
 const cookieBase = () => ({ httpOnly: true, secure: config.session.secure, sameSite: 'lax' as const, path: '/' });
 const factor = z.object({
   code: z.string().trim().regex(/^\d{3}\s?\d{3}$/, 'o código tem 6 números').optional(),
   recoveryCode: z.string().trim().min(8).max(20).optional(),
 }).refine((b) => !!b.code !== !!b.recoveryCode, { message: 'informe o código do app ou um código de recuperação' });
 
-async function isTrustedDevice(req: Request, userId: string) {
-  const t = req.cookies?.[TRUST_COOKIE];
-  if (!t || typeof t !== 'string') return false;
-  return !!(await one(`SELECT 1 FROM trusted_devices WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()`, [sha256(t), userId]));
-}
-async function trustDevice(req: Request, res: Response, userId: string) {
-  const t = randomToken(32);
-  await q(`INSERT INTO trusted_devices (token_hash, user_id, expires_at, user_agent) VALUES ($1, $2, now() + make_interval(days => $3), $4)`,
-    [sha256(t), userId, TRUST_DAYS, String(req.headers['user-agent'] ?? '').slice(0, 300)]);
-  res.cookie(TRUST_COOKIE, t, { ...cookieBase(), maxAge: TRUST_DAYS * 864e5 });
-}
-
 /** 2º passo do login: código do Google Authenticator (ou de recuperação) → sessão com a "edição" já liberada por 15 min. */
 authRouter.post('/login/2fa', loginLimiter, async (req, res) => {
-  const b = parse(factor.and(z.object({ trustDevice: z.boolean().optional() })), req.body);
+  const b = parse(factor, req.body);
   const t = req.cookies?.[MFA_COOKIE];
   const ch = typeof t === 'string' ? await one<{ user_id: string }>(`SELECT user_id::text FROM mfa_challenges WHERE token_hash = $1 AND expires_at > now()`, [sha256(t)]) : null;
   if (!ch) throw new HttpError(401, 'mfa_challenge_expired', 'O tempo para digitar o código acabou. Entre de novo com e-mail e senha.');
@@ -83,9 +68,9 @@ authRouter.post('/login/2fa', loginLimiter, async (req, res) => {
   const r = await checkSecondFactor(req, ch.user_id, b);
   await q(`DELETE FROM mfa_challenges WHERE token_hash = $1`, [sha256(t)]);
   res.clearCookie(MFA_COOKIE, cookieBase());
+  res.clearCookie(TRUST_COOKIE, cookieBase());
   await startSession(req, res, ch.user_id, { mfa: true });
-  if (b.trustDevice) await trustDevice(req, res, ch.user_id);
-  await logSecurity(ch.user_id, 'mfa_login', { ip: req.ip, detail: { via: r.via, trusted: !!b.trustDevice } });
+  await logSecurity(ch.user_id, 'mfa_login', { ip: req.ip, detail: { via: r.via } });
   res.json({ user: await loadUser(ch.user_id), recoveryLeft: r.recoveryLeft });
 });
 
@@ -113,6 +98,8 @@ authRouter.post('/2fa/activate', requireAuth, loginLimiter, async (req, res) => 
   const b = parse(z.object({ code: z.string().trim().regex(/^\d{3}\s?\d{3}$/, 'o código tem 6 números') }), req.body);
   const codes = await finishEnrollment(req, req.user!.id, b.code);
   await q(`UPDATE sessions SET mfa_at = now() WHERE token_hash = $1`, [req.sessionHash]);
+  // 0.18.25: as outras sessões abertas só com a senha caem — o próximo login nelas já pede o código.
+  await killSessions(req.user!.id, req.sessionHash);
   res.json({ recoveryCodes: codes });
 });
 
@@ -136,15 +123,7 @@ authRouter.post('/2fa/disable', requireAuth, async (req, res) => {
   res.status(204).end();
 });
 
-/** Esquece este computador (volta a pedir o código no login). */
-authRouter.post('/2fa/forget-device', requireAuth, async (req, res) => {
-  const t = req.cookies?.[TRUST_COOKIE];
-  if (typeof t === 'string') await q(`DELETE FROM trusted_devices WHERE token_hash = $1`, [sha256(t)]);
-  res.clearCookie(TRUST_COOKIE, cookieBase());
-  res.status(204).end();
-});
-
-authRouter.post('/logout', requireAuth, async (req, res) => { await endSession(req, res); res.status(204).end(); });
+authRouter.post('/logout', requireAuth, async (req, res) => { await endSession(req, res); res.clearCookie(TRUST_COOKIE, cookieBase()); res.status(204).end(); });
 
 authRouter.get('/me', requireAuth, (req, res) => { res.json({ user: req.user }); });
 

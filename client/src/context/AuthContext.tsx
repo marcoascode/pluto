@@ -24,7 +24,7 @@ interface AuthCtx {
   /** null = senha certa, falta o código do 2FA (chamar login2fa). */
   login: (email: string, password: string) => Promise<User | null>;
   /** 0.18.18: 2º passo do login (código do app ou de recuperação). */
-  login2fa: (b: { code?: string; recoveryCode?: string; trustDevice?: boolean }) => Promise<User>;
+  login2fa: (b: { code?: string; recoveryCode?: string }) => Promise<User>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -47,7 +47,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => { refresh().catch(() => setLoading(false)); }, [refresh]);
 
   const login = async (email: string, password: string) => { const r = await authApi.login({ email, password }); if (r.mfaRequired || !r.user) return null; setUser(r.user); return r.user; };
-  const login2fa = async (b: { code?: string; recoveryCode?: string; trustDevice?: boolean }) => { const { user } = await authApi.login2fa(b); setUser(user); return user; };
+  const login2fa = async (b: { code?: string; recoveryCode?: string }) => { const { user } = await authApi.login2fa(b); setUser(user); return user; };
   const logout = async () => { await authApi.logout().catch(() => {}); setUser(null); qc.clear(); navigate('/login', { replace: true }); };
 
   const can = (cap: Capability) => !!user && (user.role === 'superadmin' || !!user.permissions?.includes(cap));
