@@ -169,7 +169,7 @@ export interface LoginResponse {
   user?: User;
   mfaRequired?: boolean;
 }
-export interface Login2faRequest { code?: string; recoveryCode?: string; trustDevice?: boolean }
+export interface Login2faRequest { code?: string; recoveryCode?: string }
 export interface MfaInfo {
   enabled: boolean;
   /** obrigado a ter 2FA (pode editar campanhas Google Ads) */

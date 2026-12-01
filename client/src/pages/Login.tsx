@@ -1,4 +1,4 @@
-import { Alert, Box, Button, Card, Checkbox, Divider, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, Divider, Stack, TextField, Typography } from '@mui/material';
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
@@ -18,7 +18,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
   const [err, setErr] = useState(''); const [sent, setSent] = useState(false); const [busy, setBusy] = useState(false);
   // 0.18.18: 2º passo do login (código do Google Authenticator ou de recuperação)
-  const [code, setCode] = useState(''); const [useRecovery, setUseRecovery] = useState(false); const [trust, setTrust] = useState(false);
+  const [code, setCode] = useState(''); const [useRecovery, setUseRecovery] = useState(false);
   const { login, login2fa, refresh } = useAuth();
   const navigate = useNavigate();
   // Sem depender do submit do formulário: em prévias com sandbox (sem allow-forms) o submit é bloqueado pelo navegador.
@@ -35,7 +35,7 @@ export default function LoginPage() {
     const c = code.trim();
     if (!useRecovery && !/^\d{3}\s?\d{3}$/.test(c)) throw new ApiError(0, 'v', 'Digite os 6 números que aparecem no Google Authenticator.');
     if (useRecovery && c.replace(/[^A-Za-z0-9]/g, '').length !== 8) throw new ApiError(0, 'v', 'O código de recuperação tem 8 letras e números (ex.: 7Q2K-9XMP).');
-    try { enter(await login2fa(useRecovery ? { recoveryCode: c, trustDevice: trust } : { code: c, trustDevice: trust })); }
+    try { enter(await login2fa(useRecovery ? { recoveryCode: c } : { code: c })); }
     catch (x) { if (x instanceof ApiError && (x.code === 'mfa_challenge_expired' || x.code === 'mfa_locked')) { setPw(''); setView('login'); } throw x; }
   });
   const submitForgot = run(async () => { await authApi.forgot(email); setSent(true); });
@@ -70,8 +70,7 @@ export default function LoginPage() {
             <TextField key={useRecovery ? 'rec' : 'otp'} label={useRecovery ? 'Código de recuperação' : 'Código de 6 números'} value={code} onChange={(e) => setCode(useRecovery ? e.target.value.toUpperCase() : e.target.value.replace(/[^\d ]/g, ''))}
               autoFocus required fullWidth autoComplete="one-time-code"
               slotProps={{ htmlInput: useRecovery ? { maxLength: 12, style: { fontFamily: 'IBM Plex Mono', letterSpacing: 2 } } : { inputMode: 'numeric', maxLength: 7, style: { fontFamily: 'IBM Plex Mono', fontSize: 22, letterSpacing: 6, textAlign: 'center' } } }} />
-            <FormControlLabel control={<Checkbox size="small" checked={trust} onChange={(e) => setTrust(e.target.checked)} />}
-              label={<Typography variant="body2">Confiar neste computador por 30 dias <Typography component="span" variant="caption">(só para visualizar; editar campanha pede o código de novo)</Typography></Typography>} />
+            <Typography variant="caption" color="text.secondary">Depois de entrar, você continua conectado neste navegador por 15 dias (ou até sair).</Typography>
           </>)}
           {view === 'forgot' && (<>
             <Box><Typography variant="h1" sx={{ fontSize: 20 }}>Esqueci minha senha</Typography><Typography color="text.secondary" sx={{ mt: 0.75 }}>Se o e-mail estiver cadastrado, enviamos um link para criar uma nova senha.</Typography></Box>

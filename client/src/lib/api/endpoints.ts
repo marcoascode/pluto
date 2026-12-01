@@ -22,7 +22,6 @@ export const authApi = {
   mfaActivate: (code: string) => api.post<{ recoveryCodes: string[] }>('/auth/2fa/activate', { code }),
   mfaVerify: (b: { code?: string; recoveryCode?: string }) => api.post<T.MfaInfo>('/auth/2fa/verify', b),
   mfaDisable: (b: { code?: string; recoveryCode?: string }) => api.post<void>('/auth/2fa/disable', b),
-  mfaForgetDevice: () => api.post<void>('/auth/2fa/forget-device'),
 };
 
 export const meApi = {

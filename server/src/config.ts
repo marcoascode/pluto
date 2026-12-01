@@ -26,7 +26,8 @@ export const config = {
   },
   session: {
     cookie: process.env.SESSION_COOKIE ?? 'pluto_session',
-    days: Number(process.env.SESSION_DAYS ?? 7),
+    /** 0.18.25: a sessão vale 15 dias a partir do login (cookie persistente; fechar o navegador não desloga). */
+    days: Math.max(1, Number(process.env.SESSION_DAYS ?? 15)),
     secure: bool(process.env.COOKIE_SECURE, isProd),
   },
   /** 32 bytes em base64 (openssl rand -base64 32). Criptografa os tokens OAuth no banco. */
