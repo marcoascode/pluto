@@ -64,7 +64,9 @@ async function checkWp(site: SiteRow): Promise<CheckResult> {
 }
 
 /* ---------------- Meta (System User) ---------------- */
-const META_SCOPES = ['ads_management', 'ads_read', 'business_management', 'pages_read_engagement', 'pages_manage_ads'] as const;
+/** 0.18.29: pages_manage_ads saiu (serve a lead ads; anunciar pela Página exige só ads_management + a Página atribuída ao System User).
+ *  Recomendadas a mais e não exigidas: pages_show_list. Não marcar pages_manage_posts: a Agência não publica no feed da Página. */
+const META_SCOPES = ['ads_management', 'ads_read', 'business_management', 'pages_read_engagement'] as const;
 const ACCOUNT_STATUS: Record<number, string> = { 1: 'ativa', 2: 'desativada', 3: 'com pagamento pendente', 7: 'em análise de risco', 8: 'com acerto pendente', 9: 'em período de carência', 100: 'aguardando encerramento', 101: 'encerrada' };
 
 async function checkMeta(site: SiteRow): Promise<{ result: CheckResult; systemUser?: { id: string; name: string } }> {
