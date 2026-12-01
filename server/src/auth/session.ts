@@ -139,9 +139,13 @@ export const requireMetaCampaigns = (req: Request, _res: Response, next: NextFun
 export const requireCashflow = (req: Request, _res: Response, next: NextFunction) =>
   req.user?.canUseCashflow ? next() : next(new HttpError(403, 'cashflow_disabled', 'O Fluxo de caixa não está liberado para o seu usuário.'));
 
-/** Agência Autônoma de Arbitragem (0.18.26): exige a flag can_use_arbitrage_agency no usuário (atribuída só pelo SuperAdmin). */
+/**
+ * Agência Autônoma de Arbitragem (0.18.26): exige a flag can_use_arbitrage_agency no usuário (atribuída só pelo SuperAdmin).
+ * 0.18.27: sem a flag a rota responde como inexistente (404 igual ao de qualquer rota desconhecida), sem revelar o módulo.
+ * Vale também para SuperAdmin: o papel não dá acesso sozinho, ele precisa se autorizar em Usuários & Squads.
+ */
 export const requireAgency = (req: Request, _res: Response, next: NextFunction) =>
-  req.user?.canUseAgency ? next() : next(new HttpError(403, 'agency_disabled', 'A Agência Autônoma não está liberada para o seu usuário.'));
+  req.user?.canUseAgency ? next() : next(new HttpError(404, 'not_found', `Rota não encontrada: ${req.method} ${req.baseUrl}${req.path === '/' ? '' : req.path}`));
 
 /** Senha nova precisa: 10+ caracteres, letra e número. */
 export function checkPasswordStrength(p: string) {

@@ -61,10 +61,13 @@ function RequireCashflow({ children }: { children: ReactNode }) {
   const { canCashflow } = useAuth();
   return canCashflow ? <>{children}</> : <NoAccess msg="O Fluxo de caixa não está liberado para o seu usuário. Peça a um SuperAdmin." />;
 }
-/** 0.18.26: Agência Autônoma de Arbitragem — só com a flag atribuída pelo SuperAdmin. O servidor também responde 403. */
+/**
+ * 0.18.26: Agência Autônoma de Arbitragem — só com a flag atribuída pelo SuperAdmin. O servidor também responde 404.
+ * 0.18.27: sem a flag, /agencia volta para o Dashboard sem mensagem (o módulo não aparece para quem não foi autorizado).
+ */
 function RequireAgency({ children }: { children: ReactNode }) {
   const { canAgency } = useAuth();
-  return canAgency ? <>{children}</> : <NoAccess msg="A Agência Autônoma não está liberada para o seu usuário. Peça a um SuperAdmin." />;
+  return canAgency ? <>{children}</> : <Navigate to="/" replace />;
 }
 /** Finance: Admin/SuperAdmin e sócios das Empresas. O servidor também responde 403. */
 function RequireFinance({ children }: { children: ReactNode }) {

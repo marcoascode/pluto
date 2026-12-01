@@ -10,6 +10,7 @@ import { config } from './config.js';
 import { one, pool, q } from './db.js';
 import { migrate } from './migrate.js';
 import { errorHandler, HttpError, notFoundHandler } from './lib/http.js';
+import { hideAgencyMiddleware } from './lib/hideAgency.js';
 import { requireAgency, requireAuth, requireCashflow, requireFreshMfa, requireGoogleAdsEdit, requireMetaCampaigns, requireMfaSetupDone } from './auth/session.js';
 import { googleAdsEditRouter } from './routes/googleAdsEdit.js';
 import { authRouter } from './routes/auth.js';
@@ -38,6 +39,7 @@ export function createApp() {
   app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'same-site' } }));
   app.use(express.json({ limit: '200kb' }));
   app.use(cookieParser());
+  app.use(hideAgencyMiddleware);   // 0.18.27: canUseAgency só aparece para o SuperAdmin e para o próprio usuário autorizado
 
   // 0.18 · coleta do rastreador dos sites: pública e de outra origem, antes do CSRF e da sessão (ver routes/collect.ts)
   app.use(collectRouter);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.27
+- **Agência Autônoma visível só para quem o SuperAdmin autorizou**: sem a permissão "Agência Autônoma" (Usuários & Squads), o módulo não aparece em lugar nenhum. O menu já ficava oculto; agora abrir `/agencia` leva ao Dashboard sem mensagem, e a API responde `/agency/*` como rota inexistente (404) em vez de 403 com o nome do módulo. Vale também para SuperAdmin: o papel sozinho não dá acesso, ele precisa ligar a própria permissão.
+- O campo `canUseAgency` deixa de sair nas respostas para quem não é SuperAdmin (lista e edição de usuários vistas por um Admin, login e `/auth/me` de quem não tem a permissão). Assim um Admin, Gerente ou Gestor não descobre o módulo nem quem o usa. Só o SuperAdmin liga e desliga a permissão (`PUT /admin/users/:id/agency`, Admin recebe 403).
+
 ## 0.18.26
 - **Agência Autônoma de Arbitragem (Fase 0 · cadastro e Skills)**: novo módulo em `/agencia`, liberado **só pelo SuperAdmin**, usuário a usuário (nova coluna **Agência Autônoma** em Usuários & Squads; rota `PUT /admin/users/:id/agency`). Quem tem a permissão acompanha o módulo; cadastrar sites, credenciais e editar Skills exige também o papel SuperAdmin. O servidor bloqueia `/agency/*` com 403 (`agency_disabled`).
 - **Sites da Agência** (`/agencia/sites`): cadastro completo de cada site operado pela Agência — site, rede GAM (com o revShare da Publeno do domínio), nicho, idiomas, países-alvo, confirmação dos scripts da Publeno (key-values utm_*, rewarded com recusa e CMP via GTM), WordPress (usuário `pluto-agent` + Application Password), Meta (BM, System User, token, conta de anúncio, Página, pixel e domínio verificado), customer ID do Google Ads para o Keyword Planner, provedor de imagem e chave de API, teto mensal de IA (US$), data de início da operação, horário de início das campanhas (padrão 00:00, sem término), ROI mínimo (padrão 5%), orçamento de teste por conjunto (padrão R$ 50/dia) e observações.
