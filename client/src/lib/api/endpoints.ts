@@ -281,4 +281,6 @@ export const agencyApi = {
   skillVersions: (key: string) => api.get<{ versions: T.ArbSkillVersion[] }>(`/agency/skills/${key}/versions`),
   saveSkill: (a: { key: string; base: string; guidelines: string; params: Record<string, unknown>; note: string }) => { const { key, ...b } = a; return api.post<{ version: number }>(`/agency/skills/${key}/versions`, b); },
   restoreSkill: (a: { key: string; version: number }) => api.post<{ version: number }>(`/agency/skills/${a.key}/restore`, { version: a.version }),
+  costs: (p: { from?: string; to?: string }) => api.get<T.ArbCosts>('/agency/costs', p),
+  syncCosts: () => api.post<{ status: 'started' | 'queued' }>('/agency/costs/sync', {}),
 };

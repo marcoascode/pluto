@@ -900,7 +900,7 @@ export interface CashflowOrigins { month: string; total: number; prevTotal: numb
 export type ArbNiche = 'jobs' | 'courses' | 'games' | 'other';
 export type ArbImageProvider = 'google' | 'openai' | 'flux' | 'ideogram';
 export type ArbSiteStatus = 'setup' | 'active' | 'paused';
-export type ArbCheckKey = 'wp' | 'meta' | 'googleAds' | 'image';
+export type ArbCheckKey = 'wp' | 'meta' | 'googleAds' | 'image' | 'claude';
 export interface ArbCheckResult { ok: boolean; at: string; message: string; details?: Record<string, any> }
 export interface ArbChecklistItem { key: string; label: string; status: 'ok' | 'pending' | 'error'; message: string }
 export interface ArbSite {
@@ -910,6 +910,8 @@ export interface ArbSite {
   metaBusinessId: string | null; metaSystemUserId: string | null; metaSystemUserName: string | null; hasMetaToken: boolean;
   metaAdAccountId: string | null; metaPageId: string | null; metaPixelId: string | null; metaDomainVerified: boolean;
   googleAdsCustomerId: string | null; imageProvider: ArbImageProvider | null; hasImageApiKey: boolean;
+  /** 0.18.31: chave da API do Claude do site (o ID vem do teste, pela Admin API) */
+  hasAnthropicApiKey: boolean; anthropicKeyId: string | null; anthropicKeyName: string | null;
   aiMonthlyCapUsd: number | null; operationStartDate: string | null; campaignStartTime: string; minRoiPct: number; testBudgetBrl: number;
   status: ArbSiteStatus; notes: string | null;
   checks: Partial<Record<ArbCheckKey, ArbCheckResult | null>>; checklist: ArbChecklistItem[]; ready: boolean;
@@ -921,13 +923,25 @@ export interface ArbSiteInput {
   wpUrl?: string | null; wpUsername?: string; wpAppPassword?: string | null;
   metaBusinessId?: string | null; metaSystemUserId?: string | null; metaSystemUserName?: string | null; metaToken?: string | null;
   metaAdAccountId?: string | null; metaPageId?: string | null; metaPixelId?: string | null; metaDomainVerified?: boolean;
-  googleAdsCustomerId?: string | null; imageProvider?: ArbImageProvider | null; imageApiKey?: string | null;
+  googleAdsCustomerId?: string | null; imageProvider?: ArbImageProvider | null; imageApiKey?: string | null; anthropicApiKey?: string | null;
   aiMonthlyCapUsd?: number | null; operationStartDate?: string | null; campaignStartTime?: string; minRoiPct?: number; testBudgetBrl?: number; notes?: string | null;
 }
 export interface ArbOptions {
   domains: { id: string; hostname: string; gamAccountId: string | null; inAgency: boolean; revShare: number | null }[];
   gamAccounts: { id: string; name: string; externalId: string; status: string }[];
   imageProviders: { key: ArbImageProvider; label: string; testable: boolean }[];
+}
+/** 0.18.31 · Despesas de API da Agência (GET /agency/costs). Valores em USD; dias em UTC. */
+export interface ArbCostSite {
+  id: string; hostname: string; status: ArbSiteStatus; capUsd: number | null; keyName: string | null; keyLinked: boolean; hasKey: boolean;
+  amountUsd: number; listAmountUsd: number; requests: number; monthToDateUsd: number;
+}
+export interface ArbCosts {
+  from: string; to: string; adminConfigured: boolean;
+  sync: { lastRunAt: string | null; lastStatus: string | null; nextRunAt: string | null; enabled: boolean; lastMessage: string | null } | null;
+  sites: ArbCostSite[];
+  byModel: { siteId: string; provider: string; model: string | null; amountUsd: number; requests: number }[];
+  daily: { date: string; siteId: string; amountUsd: number }[];
 }
 export interface ArbSkillVersion { version: number; base: string; guidelines: string; params: Record<string, unknown>; note: string | null; createdAt: string; createdBy: string | null }
 export interface ArbSkill { key: string; name: string; description: string; versionCount: number; current: ArbSkillVersion }

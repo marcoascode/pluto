@@ -9,8 +9,9 @@ import { decrypt } from '../lib/crypto.js';
 import { getPermissions, graphGet, toHttpError } from './metaGraph.js';
 import { ctx as googleAdsCtx, gaql } from './sync/googleAds.js';
 import { requestJson, SyncError } from './sync/http.js';
+import { checkClaudeKey, type ClaudeKeyCheck } from './agencyCosts.js';
 
-export type CheckKey = 'wp' | 'meta' | 'googleAds' | 'image';
+export type CheckKey = 'wp' | 'meta' | 'googleAds' | 'image' | 'claude';
 export interface CheckResult { ok: boolean; at: string; message: string; details?: Record<string, unknown> }
 export type Checks = Partial<Record<CheckKey, CheckResult | null>>;
 
@@ -22,6 +23,8 @@ export interface SiteRow {
   meta_ad_account_id: string | null; meta_page_id: string | null; meta_pixel_id: string | null; meta_domain_verified: boolean;
   google_ads_customer_id: string | null; image_provider: string | null; image_api_key_enc: Buffer | null; ai_monthly_cap_usd: number | null;
   operation_start_date: string | null; checks: Checks;
+  /** 0.18.31: chave da API do Claude do site (custo separado por site) */
+  anthropic_api_key_enc: Buffer | null; anthropic_api_key_id: string | null; anthropic_api_key_name: string | null;
 }
 
 const now = () => new Date().toISOString();
@@ -178,20 +181,22 @@ async function checkImage(site: SiteRow): Promise<CheckResult> {
 }
 
 /** Roda os testes pedidos (ou todos) e devolve os resultados; quem chama grava em arb_sites.checks. */
-export async function runChecks(site: SiteRow, only?: CheckKey[]): Promise<{ checks: Checks; systemUser?: { id: string; name: string } }> {
+export async function runChecks(site: SiteRow, only?: CheckKey[]): Promise<{ checks: Checks; systemUser?: { id: string; name: string }; claudeKey?: ClaudeKeyCheck['key'] }> {
   const want = (k: CheckKey) => !only || only.includes(k);
-  const [wp, meta, googleAds, image] = await Promise.all([
+  const [wp, meta, googleAds, image, claude] = await Promise.all([
     want('wp') ? checkWp(site) : null,
     want('meta') ? checkMeta(site) : null,
     want('googleAds') ? checkGoogleAds(site) : null,
     want('image') ? checkImage(site) : null,
+    want('claude') ? checkClaudeKey(site.id, site.anthropic_api_key_enc) : null,
   ]);
   const checks: Checks = { ...site.checks };
   if (wp) checks.wp = wp;
   if (meta) checks.meta = meta.result;
   if (googleAds) checks.googleAds = googleAds;
   if (image) checks.image = image;
-  return { checks, systemUser: meta?.systemUser };
+  if (claude) checks.claude = claude.ok ? ok(claude.message, { keyId: claude.key?.id, keyName: claude.key?.name, workspaceId: claude.key?.workspaceId }) : fail(claude.message);
+  return { checks, systemUser: meta?.systemUser, claudeKey: claude?.key };
 }
 
 /* ---------------- checklist ---------------- */
@@ -225,6 +230,7 @@ export async function checklist(site: SiteRow): Promise<ChecklistItem[]> {
     { key: 'meta', label: 'Meta (System User, conta, Página, pixel e domínio verificado)', ...fromCheck(c.meta, !!(site.meta_token_enc && site.meta_ad_account_id && site.meta_page_id && site.meta_pixel_id), 'Informe o token do System User, a conta de anúncio, a Página e o pixel.') },
     { key: 'googleAds', label: 'Google Ads (Keyword Planner)', ...fromCheck(c.googleAds, !!site.google_ads_customer_id, 'Informe o customer ID sob a MCC.') },
     { key: 'image', label: 'Provedor de imagem', ...fromCheck(c.image, !!(site.image_provider && site.image_api_key_enc), 'Escolha o provedor e informe a chave de API.') },
+    { key: 'claude', label: 'Claude (API) — chave exclusiva do site', ...fromCheck(c.claude, !!site.anthropic_api_key_enc, 'Crie uma chave na Claude Console só para este site e informe-a.') },
     { key: 'aiCap', label: 'Teto mensal de IA', status: site.ai_monthly_cap_usd != null && site.ai_monthly_cap_usd > 0 ? 'ok' : 'pending', message: site.ai_monthly_cap_usd ? `US$ ${Number(site.ai_monthly_cap_usd).toFixed(2)} por mês.` : 'Defina o teto mensal de gasto com IA.' },
     { key: 'start', label: 'Data de início da operação', status: site.operation_start_date ? 'ok' : 'pending', message: site.operation_start_date ? `A partir de ${site.operation_start_date.split('-').reverse().join('/')}.` : 'Defina a data de início.' },
   ];

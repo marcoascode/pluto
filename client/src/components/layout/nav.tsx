@@ -28,6 +28,7 @@ import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
+import RequestQuoteOutlinedIcon from '@mui/icons-material/RequestQuoteOutlined';
 
 export interface NavItem { to: string; label: string; icon: ReactElement; cap?: Capability; manager?: boolean; metaCampaigns?: boolean; /** 0.18.14: só com a flag do Fluxo de caixa */ cashflow?: boolean; /** 0.18.26: só com a flag da Agência Autônoma */ agency?: boolean; /** 0.18.9: só para o Gerente (o Admin acessa pelo menu Administração) */ gerente?: boolean }
 /* 0.18.12 · ordem do menu: Dashboard, Relatórios · Campanhas · Domínios · Monetização · Atribuição · Administração */
@@ -43,6 +44,7 @@ export const NAV_MAIN: { title: string | null; items: NavItem[] }[] = [
   { title: 'Agência Autônoma', items: [
     { to: '/agencia/sites', label: 'Sites da Agência', icon: <SmartToyOutlinedIcon />, agency: true },
     { to: '/agencia/skills', label: 'Skills dos agentes', icon: <PsychologyOutlinedIcon />, agency: true },
+    { to: '/agencia/despesas', label: 'Despesas de API', icon: <RequestQuoteOutlinedIcon />, agency: true },
   ] },
   { title: 'Domínios', items: [
     { to: '/dominios', label: 'Domínios / Sites', icon: <LanguageOutlinedIcon /> },

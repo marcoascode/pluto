@@ -38,6 +38,7 @@ const CashflowStatements = lazy(() => import('@/pages/cashflow/Statements'));
 const AgencySites = lazy(() => import('@/pages/agency/AgencySites'));
 const AgencySite = lazy(() => import('@/pages/agency/AgencySite'));
 const AgencySkills = lazy(() => import('@/pages/agency/AgencySkills'));
+const AgencyCosts = lazy(() => import('@/pages/agency/AgencyCosts'));
 const FinanceCash = lazy(() => import('@/pages/finance/Cash'));
 const FinanceCosts = lazy(() => import('@/pages/finance/Costs'));
 const FinanceCommissions = lazy(() => import('@/pages/finance/Commissions'));
@@ -114,6 +115,7 @@ export default function App() {
           <Route path="sites" element={AG(<AgencySites />)} />
           <Route path="sites/:id" element={AG(<AgencySite />)} />
           <Route path="skills" element={AG(<AgencySkills />)} />
+          <Route path="despesas" element={AG(<AgencyCosts />)} />
         </Route>
         <Route path="empresas/:id" element={S(<CompanyOverview />)} />
         <Route path="placements" element={C('campaigns.google.view', <Placements />)} />

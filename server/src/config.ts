@@ -101,6 +101,12 @@ export const config = {
     apiKey: process.env.ANTHROPIC_API_KEY,
     model: process.env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-5',
     timeoutMs: Number(process.env.ANTHROPIC_TIMEOUT_MS ?? 90_000),
+    /**
+     * 0.18.31 · Admin API key (sk-ant-admin…) da organização na Claude Console. Só LÊ: a lista de chaves (para achar o ID da
+     * chave de cada site da Agência) e o relatório de custo por chave (página Despesas de API). Sem ela, as chaves dos sites
+     * são testadas, mas o custo não é lido.
+     */
+    adminKey: process.env.ANTHROPIC_ADMIN_KEY,
   },
   /**
    * 0.18.20 · Edição de campanhas Google Ads pelo dash. true = o Google só VALIDA as alterações (validateOnly) e nada muda

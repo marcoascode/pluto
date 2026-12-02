@@ -10,6 +10,7 @@ export const qk = {
   agencySites: ['agency', 'sites'] as const,
   agencySite: (id: string) => ['agency', 'site', id] as const,
   agencySkills: ['agency', 'skills'] as const,
+  agencyCosts: (from: string, to: string) => ['agency', 'costs', from, to] as const,
   agencySkillVersions: (key: string) => ['agency', 'skillVersions', key] as const,
   cashflowCards: ['cashflow', 'cards'] as const,
   cashflowEntries: (month: string, card: string) => ['cashflow', 'entries', month, card] as const,

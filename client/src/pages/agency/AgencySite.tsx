@@ -17,7 +17,7 @@ import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from '
 /**
  * 0.18.26 · Agência Autônoma → cadastro de um site (/agencia/sites/:id).
  * Tudo o que a empresa providencia na Fase 0 fica aqui; o checklist ao lado mostra o que falta e o resultado dos testes.
- * Segredos (Application Password, token do System User, chave do provedor de imagem) nunca voltam do servidor:
+ * Segredos (Application Password, token do System User, chaves do provedor de imagem e do Claude) nunca voltam do servidor:
  * o campo vazio mantém o valor salvo.
  */
 type Form = {
@@ -25,7 +25,7 @@ type Form = {
   wpUrl: string; wpUsername: string; wpAppPassword: string;
   metaBusinessId: string; metaSystemUserId: string; metaSystemUserName: string; metaToken: string;
   metaAdAccountId: string; metaPageId: string; metaPixelId: string; metaDomainVerified: boolean;
-  googleAdsCustomerId: string; imageProvider: ArbImageProvider | ''; imageApiKey: string; aiMonthlyCapUsd: string;
+  googleAdsCustomerId: string; imageProvider: ArbImageProvider | ''; imageApiKey: string; anthropicApiKey: string; aiMonthlyCapUsd: string;
   operationStartDate: string; campaignStartTime: string; minRoiPct: string; testBudgetBrl: string; notes: string;
 };
 const toForm = (s: ArbSite): Form => ({
@@ -33,7 +33,7 @@ const toForm = (s: ArbSite): Form => ({
   wpUrl: s.wpUrl ?? '', wpUsername: s.wpUsername, wpAppPassword: '',
   metaBusinessId: s.metaBusinessId ?? '', metaSystemUserId: s.metaSystemUserId ?? '', metaSystemUserName: s.metaSystemUserName ?? '', metaToken: '',
   metaAdAccountId: s.metaAdAccountId ?? '', metaPageId: s.metaPageId ?? '', metaPixelId: s.metaPixelId ?? '', metaDomainVerified: s.metaDomainVerified,
-  googleAdsCustomerId: s.googleAdsCustomerId ?? '', imageProvider: s.imageProvider ?? '', imageApiKey: '', aiMonthlyCapUsd: s.aiMonthlyCapUsd == null ? '' : String(s.aiMonthlyCapUsd),
+  googleAdsCustomerId: s.googleAdsCustomerId ?? '', imageProvider: s.imageProvider ?? '', imageApiKey: '', anthropicApiKey: '', aiMonthlyCapUsd: s.aiMonthlyCapUsd == null ? '' : String(s.aiMonthlyCapUsd),
   operationStartDate: s.operationStartDate ?? '', campaignStartTime: s.campaignStartTime, minRoiPct: String(s.minRoiPct), testBudgetBrl: String(s.testBudgetBrl), notes: s.notes ?? '',
 });
 const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
@@ -45,6 +45,7 @@ const toBody = (f: Form): ArbSiteInput => ({
   ...(f.metaToken.trim() ? { metaToken: f.metaToken.trim() } : {}),
   metaAdAccountId: f.metaAdAccountId || null, metaPageId: f.metaPageId || null, metaPixelId: f.metaPixelId || null, metaDomainVerified: f.metaDomainVerified,
   googleAdsCustomerId: f.googleAdsCustomerId || null, imageProvider: f.imageProvider || null, ...(f.imageApiKey.trim() ? { imageApiKey: f.imageApiKey.trim() } : {}),
+  ...(f.anthropicApiKey.trim() ? { anthropicApiKey: f.anthropicApiKey.trim() } : {}),
   aiMonthlyCapUsd: num(f.aiMonthlyCapUsd), operationStartDate: f.operationStartDate || null, campaignStartTime: f.campaignStartTime,
   minRoiPct: num(f.minRoiPct) ?? 5, testBudgetBrl: num(f.testBudgetBrl) ?? 50, notes: f.notes.trim() || null,
 });
@@ -170,6 +171,16 @@ function SiteEditor({ site }: { site: ArbSite }) {
               <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Teto mensal de IA" value={f.aiMonthlyCapUsd} onChange={(e) => set('aiMonthlyCapUsd', e.target.value)} inputMode="decimal"
                 slotProps={{ input: { startAdornment: <InputAdornment position="start">US$</InputAdornment> } }} helperText="Texto (LLM) + imagens do site; ao atingir, a geração para" /></Grid>
               <Grid size={12}><TextField {...tf} type="password" autoComplete="new-password" label="Chave de API do provedor" value={f.imageApiKey} onChange={(e) => set('imageApiKey', e.target.value)} helperText={secretHelp(site.hasImageApiKey)} /></Grid>
+            </Section>
+
+            <Section title="Claude (API) — chave do site" check={site.checks.claude} onTest={isSuperAdmin ? () => doCheck(['claude']) : undefined} busy={busy}>
+              <Grid size={12}><TextField {...tf} type="password" autoComplete="new-password" label="Chave da API do Claude" value={f.anthropicApiKey} onChange={(e) => set('anthropicApiKey', e.target.value)}
+                helperText={`${secretHelp(site.hasAnthropicApiKey)}${site.anthropicKeyName ? ` Chave na Claude Console: "${site.anthropicKeyName}".` : ''}`} /></Grid>
+              <Grid size={12}><Typography variant="caption" component="div">
+                Uma chave <b>só para este site</b>, criada na Claude Console (API keys → Create key, com o nome do site). Os agentes do site usam esta chave, e é por ela que o custo
+                aparece em <Box component={RouterLink} to="/agencia/despesas" sx={{ color: 'primary.main' }}>Despesas de API</Box>. O teste confere a chave e acha o ID dela na organização
+                (precisa da Admin API key no servidor). Não use a chave principal do Pluto nem a de outro site.
+              </Typography></Grid>
             </Section>
 
             <Section title="Operação">
