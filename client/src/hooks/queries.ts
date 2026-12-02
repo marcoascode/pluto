@@ -1,6 +1,6 @@
 /** Todos os hooks de dados. Cada tela usa só estes, nunca fetch direto. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { agencyApi, cashflowApi, metaCampaignsApi, meApi, searchApi, adminApi, companiesApi, attributionApi, campaignsApi, dashboardApi, domainsApi, financeApi, fxApi, gamApi, integrationsApi, placementsApi, reportsApi, urlsApi } from '@/lib/api/endpoints';
+import { agencyApi, cashflowApi, metaCampaignsApi, meApi, searchApi, adminApi, companiesApi, attributionApi, campaignsApi, dashboardApi, domainsApi, financeApi, fxApi, gamApi, integrationsApi, placementsApi, publenoApi, reportsApi, urlsApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { useFilters } from '@/context/FiltersContext';
 import type { Platform, PlacementQuery, Provider } from '@/types/api';
@@ -84,6 +84,7 @@ export function useSquads() { return useQuery({ queryKey: qk.squads, queryFn: ad
 export function useUsers() { return useQuery({ queryKey: qk.users, queryFn: adminApi.users }); }
 export function usePermissions() { return useQuery({ queryKey: qk.permissions, queryFn: adminApi.permissions }); }
 export function useIntegrationAccounts(p: Provider) { return useQuery({ queryKey: qk.accounts(p), queryFn: () => integrationsApi.accounts(p) }); }
+export function usePublenoStatus() { return useQuery({ queryKey: qk.publeno, queryFn: publenoApi.status }); }
 export function useSyncSettings() { return useQuery({ queryKey: qk.syncSettings, queryFn: integrationsApi.syncSettings }); }
 export function useAdminMutation<A, R>(fn: (a: A) => Promise<R>, invalidate: readonly (readonly unknown[])[]) {
   const qc = useQueryClient();

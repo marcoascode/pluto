@@ -14,6 +14,7 @@ import { campaignsAdminRouter } from './campaigns.js';
 import { utmAuditRouter } from './utmAudit.js';
 import { reportsAdminRouter } from './reports.js';
 import { gadsLogRouter } from './gadsLog.js';
+import { publenoAdminRouter } from './publeno.js';
 
 /** /admin/* — só Admin e SuperAdmin (403 para Gestor e Gerente), além do requireAuth global. */
 export const adminRouter = Router();
@@ -26,6 +27,7 @@ adminRouter.use(companiesRouter);
 adminRouter.use(campaignsAdminRouter);
 adminRouter.use(utmAuditRouter);
 adminRouter.use(reportsAdminRouter);
+adminRouter.use(publenoAdminRouter);   // 0.18.31: Integrações → Publeno
 adminRouter.use(gadsLogRouter);   // 0.18.22: Registro de alterações (Google Ads) e eventos de segurança
 
 /** UTMs globais (uma estrutura por plataforma). */

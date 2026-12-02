@@ -61,6 +61,7 @@ export const qk = {
   permissions: ['permissions'] as const,
   accounts: (p: string) => ['accounts', p] as const,
   syncSettings: ['syncSettings'] as const,
+  publeno: ['publeno'] as const,
   finance: (q: object) => ['finance', q] as const,
   financeCosts: (q: object) => ['financeCosts', q] as const,
 };

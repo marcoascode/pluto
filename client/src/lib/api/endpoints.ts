@@ -117,7 +117,7 @@ export const integrationsApi = {
   status: () => api.get<T.IntegrationsResponse>('/admin/integrations'),
   startOAuth: (provider: 'google-ads' | 'meta' | 'gam') => api.post<T.OAuthStartResponse>(`/admin/integrations/${provider}/oauth/start`),
   setGoogleImport: (accountId: string, imported: boolean) => api.patch<void>(`/admin/integrations/google-ads/accounts/${accountId}`, { imported }),
-  syncNow: (provider: 'google-ads' | 'meta' | 'gam') => api.post<void>(`/admin/integrations/${provider}/sync`),
+  syncNow: (provider: 'google-ads' | 'meta' | 'gam' | 'publeno') => api.post<void>(`/admin/integrations/${provider}/sync`),
   /* CRUD das contas de cada integração */
   accounts: (p: T.Provider) => api.get<{ accounts: T.IntegrationAccount[] }>(`/admin/integrations/${p}/accounts`),
   createAccount: (p: T.Provider, b: T.IntegrationAccountInput) => api.post<T.IntegrationAccount>(`/admin/integrations/${p}/accounts`, b),
@@ -126,6 +126,15 @@ export const integrationsApi = {
   /* Frequência das sincronizações */
   syncSettings: () => api.get<{ settings: T.SyncSetting[] }>('/admin/sync-settings'),
   updateSyncSetting: (id: string, b: { everyMinutes?: number; enabled?: boolean; windowMode?: 'days' | 'incremental'; windowDays?: number; retentionDays?: number | null }) => api.patch<T.SyncSetting>(`/admin/sync-settings/${encodeURIComponent(id)}`, b),
+};
+
+/* 0.18.31 · Integrações → Publeno (token, moeda e fonte da receita: só SuperAdmin) */
+export const publenoApi = {
+  status: () => api.get<T.PublenoStatus>('/admin/publeno'),
+  saveConnection: (b: { token?: string; currency: 'USD' | 'BRL' }) => api.put<{ ok: true }>('/admin/publeno/connection', b),
+  disconnect: () => api.del<void>('/admin/publeno/connection'),
+  test: () => api.post<T.PublenoTestResponse>('/admin/publeno/test'),
+  setDomain: (id: string, b: { revenueSource: T.RevenueSource; revenueFrom?: string | null }) => api.put<{ ok: true; reprocessing: boolean }>(`/admin/publeno/domains/${encodeURIComponent(id)}`, b),
 };
 
 export const adminApi = {

@@ -60,6 +60,8 @@ export const config = {
     googleAds: (process.env.GOOGLE_ADS_API_URL ?? 'https://googleads.googleapis.com').replace(/\/$/, ''),
     gam: (process.env.GAM_API_URL ?? 'https://admanager.googleapis.com').replace(/\/$/, ''),
     googleToken: process.env.GOOGLE_TOKEN_URL ?? 'https://oauth2.googleapis.com/token',
+    /** 0.18.31 · API da Publeno (relatórios por domínio × país × key-values; token Bearer em Integrações → Publeno). */
+    publeno: (process.env.PUBLENO_API_URL ?? 'https://publeno.com').replace(/\/$/, ''),
   },
   /** Key-values que o site manda no GPT (googletag.pubads().setTargeting). Basta "Incluir valores nos relatórios" no Ad Manager (veja gamAttribution). */
   gamKeys: {
