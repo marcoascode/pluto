@@ -521,7 +521,7 @@ export interface IntegrationAccount {
 export type IntegrationAccountInput = Pick<IntegrationAccount, 'name' | 'externalId' | 'currency' | 'timezone' | 'imported'>;
 export interface SyncSetting {
   id: string; // ex.: google-ads.metrics
-  provider: Provider | 'fx';
+  provider: Provider | 'fx' | 'publeno';
   label: string;
   window: string; // descrição da janela baixada (ex.: "D-3 → hoje")
   windowMode: 'days' | 'incremental' | 'fixed'; // fixed = sem janela (estrutura, câmbio, limpeza)
@@ -535,6 +535,34 @@ export interface SyncSetting {
   lastRunAt: string | null;
   nextRunAt: string | null;
   lastStatus: 'success' | 'failed' | 'running' | null;
+}
+
+/* ---------- 0.18.31 · Integrações → Publeno ---------- */
+export type RevenueSource = 'gam' | 'publeno';
+export interface PublenoDomain {
+  id: string; // domínio do Pluto
+  hostname: string;
+  publenoId: string; // id do domínio na Publeno
+  revenueSource: RevenueSource; // de onde vem a receita
+  revenueFrom: string | null; // com revenueSource = publeno: a partir desta data (inclusive)
+  lastData: string | null; // último dia gravado pela Publeno (receita ou só sessões)
+}
+export interface PublenoStatus {
+  connected: boolean;
+  tokenHint: string | null; // "…abcd"
+  status: string; // ok | warn | error | token | disconnected
+  lastSyncAt: string | null;
+  connectedAt: string | null;
+  currency: 'USD' | 'BRL'; // moeda em que a Publeno devolve a receita
+  domains: PublenoDomain[];
+}
+export interface PublenoTestResponse {
+  day: string;
+  domains: number;
+  linked: number;
+  unmatched: string[];
+  base: { rows: number; fields: string[]; sample: Record<string, unknown>[] };
+  keyValues: { rows: number; fields: string[]; sample: Record<string, unknown>[] };
 }
 
 export interface OAuthStartResponse {

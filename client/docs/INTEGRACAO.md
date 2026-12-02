@@ -150,7 +150,13 @@ A **origem** vem do `utm_source` (`GAM_KEY_SOURCE`, também como dimensão perso
 
 **Meta: Resultados, Leads e cliques no link:** o insights pede `actions`; `link_click` → Cliques Meta, `onsite_conversion.messaging_conversation_started_7d` → Resultados, `lead` → Leads (`daily_metrics.meta_link_clicks/meta_results/meta_leads`). CPC-L, CPR e CPL = custo Meta ÷ ação, calculados na consulta.
 
-**Sessões:** o Ad Manager e as plataformas não entregam sessões; RPS e Sessions ficam vazios até existir o tracking próprio do site gravando `daily_metrics.sessions`.
+**Sessões:** o Ad Manager e as plataformas não entregam sessões. Desde a 0.18.31 elas vêm da API da Publeno (`daily_metrics.sessions`, origem `publeno`) nos domínios ligados a ela; nos outros, RPS e Sessions continuam vazios.
+
+**Publeno (0.18.31, `services/sync/publeno.ts`, jobs `publeno.revenue` D-3 → hoje e `publeno.close` D-7 → D-4):** token Bearer da API da Publeno em Integrações → Publeno (cifrado em `integration_connections.access_token_enc`, provedor `publeno`); moeda da receita em `app_settings.publeno`. Os domínios da Publeno são ligados aos do Pluto pelo hostname (`domains.publeno_domain_id`). Relatórios `GET /api/client/report` em blocos de até 30 dias: total `date × idDomain × domain × country`, o mesmo com `custom=key_values` (utm_campaign / utm_content → campanha, grupo e anúncio com a mesma regra do Ad Manager) e com `article` (divide entre as páginas, até 100 por balde).
+- **Dono da receita** por domínio × dia (`revenueOwner`, `common.ts`): `domains.revenue_source = 'publeno'` a partir de `revenue_from` → a Publeno grava receita, delivery, campanha e sessões e apaga, na mesma transação, as linhas `gam` desses dias; o worker do Ad Manager ignora esses domínio × dia. Nos demais, a Publeno grava **só sessões** (por campanha quando a resposta trouxer `session` junto dos key-values) e a receita segue do Ad Manager. Nunca há receita das duas origens no mesmo domínio × dia.
+- O que a Publeno não liga a nenhuma campanha fica como `missing_campaign_id`, sem estimativa (o rastreador por participação/eCPM só vale para a receita do Ad Manager). A mensagem do job traz a % da receita com campanha por domínio, para comparar com o Ad Manager.
+- Placements continuam pelo Ad Manager (a Publeno não tem o key `placement`). O relatório Admin → Relatórios → Ad Manager lê só a origem `gam`.
+- Voltar um domínio para o Ad Manager vale dali em diante: os dias que ficaram com a Publeno mantêm os valores dela (o Ad Manager só regrava a própria janela).
 
 ## Checklist para o back-end
 

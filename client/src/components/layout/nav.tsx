@@ -83,6 +83,7 @@ export const NAV_ADMIN: { title: string; finance?: boolean; items: NavItem[] }[]
     { to: '/admin/integracoes/google-ads', label: 'Google Ads', icon: <PowerOutlinedIcon /> },
     { to: '/admin/integracoes/meta-ads', label: 'Meta Ads', icon: <PowerOutlinedIcon /> },
     { to: '/admin/integracoes/ad-manager', label: 'Google Ad Manager', icon: <PowerOutlinedIcon /> },
+    { to: '/admin/integracoes/publeno', label: 'Publeno', icon: <PowerOutlinedIcon /> },
   ] },
   { title: 'Configurações', items: [
     { to: '/admin/contas', label: 'Contas', icon: <AccountBalanceWalletOutlinedIcon /> },

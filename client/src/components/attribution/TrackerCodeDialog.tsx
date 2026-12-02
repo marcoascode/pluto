@@ -50,10 +50,14 @@ export function TrackerCodeButton() {
             nas impressões. Desde a v1.3 ele também conta as <b>visitas</b> (sessões), separa as impressões por formato (display, rewarded e out-of-page),
             mede o <b>funil do rewarded</b> (oferecido, exibido, recompensa, fechado) e o tipo de página, por hora — a base do lucro por hora da Agência Autônoma.
             Desde a v1.3.1 ele também manda ao Ad Manager o key-value <Mono>page_path</Mono> (caminho da página), que alimenta a receita por URL.
+            Desde a v1.4 ele mantém as UTMs da visita em <b>todas as páginas</b>: leva <Mono>utm_campaign</Mono>, <Mono>utm_content</Mono> e <Mono>utm_source</Mono> nos links internos
+            e, quando a página não define esses key-values, manda os da visita ao GPT (sem trocar os da Publeno). Assim a Publeno e o Ad Manager ligam à campanha
+            também a receita das páginas seguintes da visita — é o que a integração com a API da Publeno usa.
+            Para não levar as UTMs nos links da mesma aba, coloque <Mono>window.pluto_carry_utm = false</Mono> antes do código.
             Ele não usa cookies nem guarda dados pessoais (o país vem do IP no servidor, que não é gravado) e ignora robôs.
           </Typography>
           <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>
-            <b>Versão 1.3.1.</b> Se o site já tem o código, <b>substitua</b> o antigo (v1.3, v1.2 ou v1.1) por este, no mesmo lugar: logo após <Mono>&lt;head&gt;</Mono> e antes do GTM. Não deixe as duas versões juntas.
+            <b>Versão 1.4.</b> Se o site já tem o código, <b>substitua</b> o antigo (v1.3.1, v1.3, v1.2 ou v1.1) por este, no mesmo lugar: logo após <Mono>&lt;head&gt;</Mono> e antes do GTM. Não deixe as duas versões juntas.
             A v1.2 continua funcionando nos relatórios, mas os sites da Agência Autônoma precisam da v1.3.
           </Alert>
 
@@ -114,7 +118,7 @@ export function TrackerCodeButton() {
           <Typography component="div" variant="body2" color="text.secondary">
             Abra o site com UTMs na URL (por exemplo, pela visualização do anúncio na Meta). Clique com o botão direito → <b>Exibir código-fonte</b> e procure por <Mono>pluto_utm</Mono>.
             O código deve aparecer antes do <Mono>Google Tag Manager</Mono>. No console do navegador, <Mono>sessionStorage.getItem('pluto_utm')</Mono> deve mostrar as UTMs da visita.
-            No código-fonte, a 1ª linha do comentário deve dizer <Mono>v1.3.1</Mono>; na aba Rede (Network), os envios para <Mono>/api/collect</Mono> levam <Mono>"v":3</Mono>, os blocos em <Mono>"u"</Mono>
+            No código-fonte, a 1ª linha do comentário deve dizer <Mono>v1.4</Mono>; ao clicar num link interno, a página seguinte abre com as UTMs da visita na URL; na aba Rede (Network), os envios para <Mono>/api/collect</Mono> levam <Mono>"v":3</Mono>, os blocos em <Mono>"u"</Mono>
             e <Mono>"ss":1</Mono> no primeiro envio de cada visita. Em navegador automatizado (robôs, testes de velocidade) nada é enviado, e isso é esperado.
             A receita aparece por campanha no próximo sync do Ad Manager, em até 1 hora, e só a partir da instalação, sem retroativo.
           </Typography>

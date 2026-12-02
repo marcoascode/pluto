@@ -64,6 +64,7 @@ const SYNC: T.SyncSetting[] = ([
   ['gam.revenue', 'gam', 'Receita e delivery por key-values × país × URL', 'days', 3, 60], ['gam.close', 'gam', 'Fechamento de receita', 'days', 7, 1440],
   ['google-ads.placements', 'google-ads', 'Custo por placement (onde o anúncio apareceu)', 'days', 3, 60], ['gam.placements', 'gam', 'Receita por placement (key-value placement)', 'days', 3, 60],
   ['google-ads.cleanup', 'google-ads', 'Limpeza de grupos e anúncios antigos', 'fixed', null, 1440], ['meta.cleanup', 'meta', 'Limpeza de conjuntos e anúncios antigos', 'fixed', null, 1440],
+  ['publeno.revenue', 'publeno', 'Receita, campanhas e sessões (API da Publeno)', 'days', 3, 60], ['publeno.close', 'publeno', 'Fechamento da Publeno', 'days', 7, 1440],
   ['fx.rates', 'fx', 'Cotações USD → BRL e EUR (Frankfurter)', 'fixed', null, 360],
 ] as const).map(([id, provider, label, mode, days, every]) => ({ id, provider, label, window: '', windowMode: mode, windowDays: days, windowEditable: mode !== 'fixed', hasRetention: id.endsWith('.cleanup'), retentionDays: null as number | null,
   lastMessage: id.endsWith('.cleanup') ? 'Limpeza desligada (defina "Excluir dados com mais de X dias")' : '1/1 contas · ok', everyMinutes: every, enabled: true, lastRunAt: new Date(now - 7 * 60000).toISOString(), nextRunAt: new Date(now + (every - 7) * 60000).toISOString(), lastStatus: 'success' as const }));
@@ -345,6 +346,11 @@ export async function mockRequest<R>(method: string, path: string, query: Record
       if (b.imported === false) a.status = 'not_imported'; else if (b.imported && a.status === 'not_imported') a.status = 'ok'; return out(withDomains(a)); }
     if (method === 'DELETE') { setAccDomains(a, []); ACCTS.splice(ACCTS.indexOf(a), 1); return out(undefined); }
   }
+  // 0.18.31 · Integrações → Publeno (mock: um domínio ligado, receita pelo Ad Manager)
+  if (path === '/admin/publeno') return out<T.PublenoStatus>({ connected: true, tokenHint: '…a1b2', status: 'ok', lastSyncAt: new Date(now - 20 * 60_000).toISOString(), connectedAt: null, currency: 'USD',
+    domains: DOMAINS.filter((d) => d.active).slice(0, 3).map((d, i) => ({ id: String(i + 1), hostname: d.hostname, publenoId: String(100 + i), revenueSource: 'gam' as const, revenueFrom: null, lastData: DATES[0] })) });
+  if (path === '/admin/publeno/connection' || path.startsWith('/admin/publeno/domains/')) { onlySuper(u); return out({ ok: true, reprocessing: false }); }
+  if (path === '/admin/publeno/test') return out<T.PublenoTestResponse>({ day: DATES[1], domains: 3, linked: 3, unmatched: [], base: { rows: 0, fields: [], sample: [] }, keyValues: { rows: 0, fields: [], sample: [] } });
   if (path === '/admin/sync-settings') return out({ settings: SYNC });
   m = path.match(/^\/admin\/sync-settings\/(.+)$/);
   if (m) { onlySuper(u); const st = SYNC.find((x) => x.id === decodeURIComponent(m![1])); if (!st) throw new ApiError(404, 'not_found', 'Job não encontrado.');

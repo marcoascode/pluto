@@ -113,7 +113,7 @@ integrationsRouter.delete('/integrations/:provider/accounts/:id', async (req, re
 /* ---------- frequência das sincronizações ---------- */
 const SYNC_SQL = `
   SELECT id, provider, label,
-         CASE window_mode WHEN 'days' THEN 'D-' || window_days || CASE WHEN id = 'gam.close' THEN ' → D-4' ELSE ' → hoje' END
+         CASE window_mode WHEN 'days' THEN 'D-' || window_days || CASE WHEN id LIKE '%.close' THEN ' → D-4' ELSE ' → hoje' END
                           WHEN 'incremental' THEN 'incremental · desde a última execução' ELSE window_desc END AS "window",
          window_mode AS "windowMode", window_days AS "windowDays", window_mode <> 'fixed' AS "windowEditable",
          CASE WHEN id LIKE '%.cleanup' THEN true ELSE false END AS "hasRetention", retention_days AS "retentionDays",
@@ -132,7 +132,7 @@ integrationsRouter.patch('/sync-settings/:id', requireSuperAdmin, async (req, re
   const cur = await one<{ mode: string; days: number | null }>('SELECT window_mode AS mode, window_days AS days FROM sync_settings WHERE id = $1', [req.params.id]);
   if (!cur) throw notFound('Job não encontrado.');
   if ((b.windowMode || b.windowDays !== undefined) && cur.mode === 'fixed') throw new HttpError(422, 'window_fixed', 'Este job não tem janela de datas.');
-  if (req.params.id === 'gam.close' && (b.windowMode === 'incremental' || (b.windowDays !== undefined && b.windowDays < 4))) throw new HttpError(422, 'invalid_window', 'O fechamento vai de D-X até D-4: use X a partir de 4.');
+  if (String(req.params.id).endsWith('.close') && (b.windowMode === 'incremental' || (b.windowDays !== undefined && b.windowDays < 4))) throw new HttpError(422, 'invalid_window', 'O fechamento vai de D-X até D-4: use X a partir de 4.');
   if (b.retentionDays !== undefined && !String(req.params.id).endsWith('.cleanup')) throw new HttpError(422, 'no_retention', 'Só os jobs de limpeza têm retenção.');
   if (b.windowMode || b.windowDays !== undefined || b.retentionDays !== undefined)
     await q(`UPDATE sync_settings SET window_mode = COALESCE($2, window_mode), window_days = COALESCE($3, window_days),
@@ -147,7 +147,7 @@ integrationsRouter.patch('/sync-settings/:id', requireSuperAdmin, async (req, re
 
 /** "Sincronizar agora": responde 202 e roda em segundo plano. */
 integrationsRouter.post('/integrations/:provider/sync', async (req, res) => {
-  const p = parse(provider, req.params.provider);
+  const p = parse(z.enum([...PROVIDERS, 'publeno']), req.params.provider);   // 0.18.31: Publeno (token, sem OAuth)
   runProvider(p).catch((e) => console.error('[sync] manual', p, e));
   res.status(202).json({ queued: true });
 });

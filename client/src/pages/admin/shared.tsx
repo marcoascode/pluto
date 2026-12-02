@@ -152,7 +152,7 @@ type SyncPatch = { id: string; everyMinutes?: number; enabled?: boolean; windowM
 /** Janela editável: "D-X → hoje" (fechamento do Ad Manager: "D-X → D-4") ou "incremental". */
 function WindowCell({ j, locked, onSave }: { j: SyncSetting; locked: boolean; onSave: (b: Omit<SyncPatch, 'id'>) => void }) {
   const [x, setX] = useState(String(j.windowDays ?? 3));
-  const close = j.id === 'gam.close';
+  const close = j.id.endsWith('.close');
   if (!j.windowEditable || locked) return <Typography variant="body2" sx={{ color: 'text.secondary' }}>{j.window}</Typography>;
   const commit = () => { const n = Math.round(Number(x)); const min = close ? 4 : 0; if (!Number.isFinite(n) || n < min || n > 90) { setX(String(j.windowDays ?? 3)); return; } if (n !== j.windowDays) onSave({ windowMode: 'days', windowDays: n }); };
   return (
@@ -207,7 +207,7 @@ function RetentionBox({ j, locked, onSave }: { j: SyncSetting; locked: boolean; 
   );
 }
 
-export function SyncPanel({ provider }: { provider: Provider | 'fx' }) {
+export function SyncPanel({ provider }: { provider: Provider | 'fx' | 'publeno' }) {
   const { data } = useSyncSettings();
   const { can } = useAuth();
   const locked = !can('admin.integrations.connect');   // frequência, janela, liga/desliga e limpeza: só SuperAdmin

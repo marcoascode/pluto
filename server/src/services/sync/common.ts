@@ -8,7 +8,7 @@ import { one, pool, q, tx } from '../../db.js';
 import { addDays, today } from '../../lib/dates.js';
 import { SyncError } from './http.js';
 
-export type Source = 'google-ads' | 'meta' | 'gam';
+export type Source = 'google-ads' | 'meta' | 'gam' | 'publeno';
 export type Platform = 'google' | 'meta' | 'none';
 
 /* ---------------- janela ---------------- */
@@ -66,8 +66,22 @@ export async function metaIvaRate(): Promise<number> {
 /* ---------------- domínios e URLs ---------------- */
 export const normHost = (h: string) => h.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
 
+/** Colunas do domínio usadas pelos workers. revenueSource/revenueFrom: quem grava a receita (0.18.31, ver revenueOwner). */
+const DOMAIN_COLS = `id::text, hostname, active, created_by_sync AS pending, gam_account_id::text AS gam,
+  revenue_source AS "revenueSource", revenue_from::text AS "revenueFrom"`;
+export interface DomainRow { id: string; hostname: string; active: boolean; pending: boolean; gam: string | null; revenueSource: 'gam' | 'publeno'; revenueFrom: string | null }
+
+/**
+ * 0.18.31 · Quem grava a receita do domínio no dia: a Publeno a partir de revenue_from (domínio com revenue_source =
+ * 'publeno'); antes disso, ou com revenue_source = 'gam', o relatório do Ad Manager. Os dois workers usam esta regra,
+ * então a receita de um domínio × dia nunca vem das duas origens.
+ */
+export function revenueOwner(d: Pick<DomainRow, 'revenueSource' | 'revenueFrom'>, day: string): 'gam' | 'publeno' {
+  return d.revenueSource === 'publeno' && (!d.revenueFrom || day >= d.revenueFrom) ? 'publeno' : 'gam';
+}
+
 export async function domainResolver() {
-  const rows = await q<{ id: string; hostname: string; active: boolean; pending: boolean; gam: string | null }>('SELECT id::text, hostname, active, created_by_sync AS pending, gam_account_id::text AS gam FROM domains WHERE NOT is_technical');
+  const rows = await q<DomainRow>(`SELECT ${DOMAIN_COLS} FROM domains WHERE NOT is_technical`);
   const map = new Map(rows.map((r) => [r.hostname, r]));
   /** Hostname exato ou domínio pai cadastrado (blog.site.com → site.com). */
   const byHost = (host: string | null | undefined) => {
@@ -83,9 +97,9 @@ export async function domainResolver() {
     const found = byHost(h);
     if (found) return found;
     if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h)) return null;
-    const r = await one<{ id: string; hostname: string; active: boolean; pending: boolean; gam: string | null }>(
+    const r = await one<DomainRow>(
       `INSERT INTO domains (hostname, active, created_by_sync) VALUES ($1, false, true)
-       ON CONFLICT (hostname) DO UPDATE SET hostname = EXCLUDED.hostname RETURNING id::text, hostname, active, created_by_sync AS pending, gam_account_id::text AS gam`, [h]);
+       ON CONFLICT (hostname) DO UPDATE SET hostname = EXCLUDED.hostname RETURNING ${DOMAIN_COLS}`, [h]);
     map.set(h, r!);
     return r!;
   };
@@ -200,9 +214,15 @@ export const GRAIN_CONFLICT = `(source, date, domain_id, (COALESCE(url_id, 0)), 
 /** Colunas de chave (fora as somáveis) usadas ao regravar/somar linhas. */
 export const GRAIN_COLS = 'source, date, domain_id, url_id, platform, campaign_id, ad_group_id, ad_id, country, unattributed_reason, utm_source';
 
-export async function replaceFacts(source: Source, from: string, to: string, scope: string[] | 'all' | { domains: string[] }, rows: Fact[], isFinal = false) {
+/** clear (0.18.31): na mesma transação, apaga as linhas de OUTRA origem nesses domínio × período (a Publeno assumindo a
+ *  receita de um domínio apaga as do Ad Manager nas datas que passaram a ser dela). */
+export async function replaceFacts(source: Source, from: string, to: string, scope: string[] | 'all' | { domains: string[] }, rows: Fact[], isFinal = false,
+  clear?: { source: Source; parts: { domainId: string; from: string; to: string }[] }) {
   const data = mergeFacts(rows.filter((f) => f.date >= from && f.date <= to));   // nunca grava fora da janela que apagou
   await tx(async (c) => {
+    for (const p of clear?.parts ?? []) {
+      if (p.from <= p.to) await c.query('DELETE FROM daily_metrics WHERE source = $1 AND domain_id = $2 AND date BETWEEN $3 AND $4', [clear!.source, p.domainId, p.from, p.to]);
+    }
     if (scope === 'all') await c.query('DELETE FROM daily_metrics WHERE source = $1 AND date BETWEEN $2 AND $3', [source, from, to]);
     else if (!Array.isArray(scope)) { if (scope.domains.length) await c.query('DELETE FROM daily_metrics WHERE source = $1 AND date BETWEEN $2 AND $3 AND domain_id = ANY($4::bigint[])', [source, from, to, scope.domains]); }
     else if (scope.length) await c.query('DELETE FROM daily_metrics WHERE source = $1 AND date BETWEEN $2 AND $3 AND campaign_id = ANY($4::bigint[])', [source, from, to, scope]);
