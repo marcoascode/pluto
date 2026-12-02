@@ -49,10 +49,11 @@ export function TrackerCodeButton() {
             de <b>todas</b> as visitas (com e sem UTM). Com isso, a receita de cada bloco × país × dispositivo no Ad Manager é dividida pela participação de cada campanha
             nas impressões. Desde a v1.3 ele também conta as <b>visitas</b> (sessões), separa as impressões por formato (display, rewarded e out-of-page),
             mede o <b>funil do rewarded</b> (oferecido, exibido, recompensa, fechado) e o tipo de página, por hora — a base do lucro por hora da Agência Autônoma.
+            Desde a v1.3.1 ele também manda ao Ad Manager o key-value <Mono>page_path</Mono> (caminho da página), que alimenta a receita por URL.
             Ele não usa cookies nem guarda dados pessoais (o país vem do IP no servidor, que não é gravado) e ignora robôs.
           </Typography>
           <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>
-            <b>Versão 1.3.</b> Se o site já tem o código, <b>substitua</b> o antigo (v1.2 ou v1.1) por este, no mesmo lugar: logo após <Mono>&lt;head&gt;</Mono> e antes do GTM. Não deixe as duas versões juntas.
+            <b>Versão 1.3.1.</b> Se o site já tem o código, <b>substitua</b> o antigo (v1.3, v1.2 ou v1.1) por este, no mesmo lugar: logo após <Mono>&lt;head&gt;</Mono> e antes do GTM. Não deixe as duas versões juntas.
             A v1.2 continua funcionando nos relatórios, mas os sites da Agência Autônoma precisam da v1.3.
           </Alert>
 
@@ -71,7 +72,7 @@ export function TrackerCodeButton() {
             </Step>
             <Step n={3} title="Salve e mantenha o resto como está">
               Clique em <b>Save</b>. Os blocos do Ad Inserter e os scripts da Publeno (key-values <Mono>utm_campaign</Mono> / <Mono>utm_content</Mono>, rewarded e CMP, pelo GTM) continuam iguais: não remova nada.
-              O código do Pluto não define key-values.
+              O código do Pluto define só o key-value <Mono>page_path</Mono> (no Ad Manager, crie o key <Mono>page_path</Mono> como Dinâmico e reportável).
               Cole o código <b>uma vez por site</b>; subdomínios com WordPress próprio (ex.: <Mono>en.</Mono>, <Mono>es.</Mono>) precisam dele também.
             </Step>
           </Stack>
@@ -113,7 +114,7 @@ export function TrackerCodeButton() {
           <Typography component="div" variant="body2" color="text.secondary">
             Abra o site com UTMs na URL (por exemplo, pela visualização do anúncio na Meta). Clique com o botão direito → <b>Exibir código-fonte</b> e procure por <Mono>pluto_utm</Mono>.
             O código deve aparecer antes do <Mono>Google Tag Manager</Mono>. No console do navegador, <Mono>sessionStorage.getItem('pluto_utm')</Mono> deve mostrar as UTMs da visita.
-            No código-fonte, a 1ª linha do comentário deve dizer <Mono>v1.3</Mono>; na aba Rede (Network), os envios para <Mono>/api/collect</Mono> levam <Mono>"v":3</Mono>, os blocos em <Mono>"u"</Mono>
+            No código-fonte, a 1ª linha do comentário deve dizer <Mono>v1.3.1</Mono>; na aba Rede (Network), os envios para <Mono>/api/collect</Mono> levam <Mono>"v":3</Mono>, os blocos em <Mono>"u"</Mono>
             e <Mono>"ss":1</Mono> no primeiro envio de cada visita. Em navegador automatizado (robôs, testes de velocidade) nada é enviado, e isso é esperado.
             A receita aparece por campanha no próximo sync do Ad Manager, em até 1 hora, e só a partir da instalação, sem retroativo.
           </Typography>

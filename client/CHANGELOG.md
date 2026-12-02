@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.30
+- **Rastreador do Pluto v1.3.1**: o código passa a mandar ao Ad Manager o key-value `page_path` (`googletag.pubads().setTargeting('page_path', location.pathname)`), sem precisar de tag extra no GTM. Como o rastreador fica acima do GTM, o key entra na fila do GPT antes do `display`/`refresh` da Publeno. Se o site já define `page_path`, o valor dele é mantido. Para a receita por URL aparecer, crie no Ad Manager (Inventário → Key-values) o key `page_path` como **Dinâmico** e reportável (de preferência como dimensão de Key-values aprimorados). Troque a v1.3 pela v1.3.1 em cada site, no mesmo lugar; o envio para `/api/collect` continua `"v":3`.
+
 ## 0.18.29
 - Agência Autônoma: o teste da seção **Meta — System User do BM** deixa de exigir a permissão `pages_manage_ads`, que nem sempre aparece na geração do token e não é necessária para anunciar pela Página (basta `ads_management` e a Página atribuída ao System User com permissão de criar anúncios). Permissões exigidas: `ads_management`, `ads_read`, `business_management` e `pages_read_engagement`; recomendada também `pages_show_list`. A orientação no cadastro passa a dizer para **não** marcar `pages_manage_posts` (a Agência não publica no feed da Página).
 

@@ -893,7 +893,7 @@ async function runNetwork(net: { id: string; external_id: string; name: string }
   ].filter(Boolean).join(' · ');
   // URL é informativo (não deixa a rede amarela): sem caminho, a tela URLs mostra "(sem URL)"
   const urlNote = !keys.some((k) => k.role === 'path') && !pathKv && !urlDim && config.gamKeys.path
-    ? `URLs: sem o key-value "${config.gamKeys.path}" nos relatórios a receita fica em "(sem URL)". O site manda googletag.pubads().setTargeting('${config.gamKeys.path}', location.pathname) e o key fica marcado como Key-values aprimorados`
+    ? `URLs: sem o key-value "${config.gamKeys.path}" nos relatórios a receita fica em "(sem URL)". O site manda googletag.pubads().setTargeting('${config.gamKeys.path}', location.pathname) (o rastreador do Pluto v1.3.1 já faz isso) e o key fica marcado como Key-values aprimorados`
     : '';
   const modeNote = [
     ekvUsed.length ? `Key-values aprimorados (EKV): ${ekvUsed.map((k) => k.adTagName).join(', ')}`

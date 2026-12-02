@@ -1,9 +1,10 @@
-<!-- Pluto Mídia · rastreador de UTMs v1.3 (0.18) -->
+<!-- Pluto Mídia · rastreador de UTMs v1.3.1 (0.18) -->
 <!-- Onde: WP Headers and Footers → "Scripts in Header", em TODOS os sites, logo após <head> e acima da tag do GTM. -->
 <!-- Conta visitas (sessões), páginas e impressões renderizadas pelo Google Publisher Tag (GPT), por bloco de anúncios, -->
 <!-- formato (display, rewarded, out-of-page) e tipo de dispositivo, de TODAS as visitas (com e sem UTM), e o funil do -->
-<!-- rewarded (oferecido, exibido, recompensa, fechado). Não define key-values (são da Publeno). Não usa cookies, -->
-<!-- não grava IP nem dados pessoais e ignora navegação automatizada (robôs). -->
+<!-- rewarded (oferecido, exibido, recompensa, fechado). Define só o key-value page_path (caminho da página, para a -->
+<!-- receita por URL); os outros key-values são da Publeno. Não usa cookies, não grava IP nem dados pessoais e ignora -->
+<!-- navegação automatizada (robôs). -->
 <script>
 window.pluto_utm_tracker = 1;   /* 1ª linha fixa: identifica o código nas exclusões de plugins de otimização */
 (function (w, d) {
@@ -64,6 +65,9 @@ window.pluto_utm_tracker = 1;   /* 1ª linha fixa: identifica o código nas excl
     w.googletag = w.googletag || { cmd: [] };
     w.googletag.cmd.push(function () {
       var pa = w.googletag.pubads();
+      // v1.3.1: caminho da página para o Ad Manager (receita por URL). Este código fica acima do GTM, então entra na fila
+      // do GPT antes do display/refresh da Publeno. Não sobrescreve se o site já definir page_path.
+      try { if (!(pa.getTargeting('page_path') || []).length) pa.setTargeting('page_path', w.location.pathname); } catch (e) {}
       pa.addEventListener('rewardedSlotReady', function (e) { rew[path(e.slot)] = 1; rw.r++; });   // rewarded oferecido
       pa.addEventListener('rewardedSlotGranted', function () { rw.g++; });                         // recompensa concedida
       pa.addEventListener('rewardedSlotClosed', function () { rw.c++; });                          // fechado
