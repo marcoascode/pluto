@@ -1,5 +1,5 @@
 import { Alert, Box, Button, Card, Divider, Stack, TextField, Typography } from '@mui/material';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { authApi } from '@/lib/api/endpoints';
@@ -19,8 +19,12 @@ export default function LoginPage() {
   const [err, setErr] = useState(''); const [sent, setSent] = useState(false); const [busy, setBusy] = useState(false);
   // 0.18.18: 2º passo do login (código do Google Authenticator ou de recuperação)
   const [code, setCode] = useState(''); const [useRecovery, setUseRecovery] = useState(false);
-  const { login, login2fa, refresh } = useAuth();
+  const { user, loading, login, login2fa, refresh } = useAuth();
   const navigate = useNavigate();
+  // 0.18.34: quem já tem sessão válida (ex.: abriu /login por um favorito ou voltou com o botão Voltar) vai direto para o dash
+  useEffect(() => {
+    if (!loading && user && view === 'login' && !user.mustChangePassword) navigate(user.mfaSetupRequired ? '/seguranca/2fa' : '/', { replace: true });
+  }, [loading, user, view, navigate]);
   // Sem depender do submit do formulário: em prévias com sandbox (sem allow-forms) o submit é bloqueado pelo navegador.
   const run = (fn: () => Promise<void>) => async (e?: { preventDefault: () => void }) => {
     e?.preventDefault(); if (busy) return; setErr(''); setBusy(true);
