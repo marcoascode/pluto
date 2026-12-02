@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { authApi } from '@/lib/api/endpoints';
@@ -8,6 +8,10 @@ import type { Capability, User } from '@/types/api';
 interface AuthCtx {
   user: User | null;
   loading: boolean;
+  /** 0.18.34: a sessão ainda não pôde ser conferida (sem rede / servidor fora). Continua tentando; NÃO manda para o login. */
+  offline: boolean;
+  /** Tenta conferir a sessão agora (botão "Tentar de novo"). */
+  retry: () => void;
   /** Admin ou SuperAdmin (área de administração). */
   isAdmin: boolean;
   canFinance: boolean;
@@ -39,14 +43,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
 
+  const [offline, setOffline] = useState(false);
+
+  /**
+   * Confere a sessão no servidor. Só um 401 significa "sem sessão" (vai para o login).
+   * 0.18.34: erro de rede/timeout/5xx mantém o estado e repassa o erro: no celular a aba volta do segundo plano
+   * (ou é recarregada pelo sistema) antes da rede acordar, e antes isso jogava o usuário no login com a sessão válida.
+   */
   const refresh = useCallback(async () => {
-    try { setUser((await authApi.me()).user); } catch (e) { if (e instanceof ApiError && e.status === 401) setUser(null); else throw e; } finally { setLoading(false); }
+    try { setUser((await authApi.me()).user); setOffline(false); setLoading(false); }
+    catch (e) { if (e instanceof ApiError && e.status === 401) { setUser(null); setOffline(false); setLoading(false); } else throw e; }
   }, []);
 
   useEffect(() => {
     setUnauthorizedHandler(() => { setUser(null); qc.clear(); navigate('/login', { replace: true }); });
   }, [qc, navigate]);
-  useEffect(() => { refresh().catch(() => setLoading(false)); }, [refresh]);
+
+  // Conferência inicial com novas tentativas (1 s, 2 s, 4 s… até 15 s) e na hora em que a rede volta ou a aba reaparece.
+  const attemptRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    let stop = false, pending = true, busy = false, tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = async () => {
+      if (stop || !pending || busy) return;
+      clearTimeout(timer); busy = true;
+      try { await refresh(); pending = false; }
+      catch { if (!stop) { setOffline(true); tries += 1; timer = setTimeout(attempt, Math.min(15_000, 1000 * 2 ** (tries - 1))); } }
+      finally { busy = false; }
+    };
+    const wake = () => { if (document.visibilityState === 'visible') { tries = 0; void attempt(); } };
+    attemptRef.current = wake;
+    window.addEventListener('online', wake);
+    document.addEventListener('visibilitychange', wake);
+    void attempt();
+    return () => { stop = true; clearTimeout(timer); window.removeEventListener('online', wake); document.removeEventListener('visibilitychange', wake); };
+  }, [refresh]);
+  const retry = useCallback(() => attemptRef.current(), []);
 
   const login = async (email: string, password: string) => { const r = await authApi.login({ email, password }); if (r.mfaRequired || !r.user) return null; setUser(r.user); return r.user; };
   const login2fa = async (b: { code?: string; recoveryCode?: string }) => { const { user } = await authApi.login2fa(b); setUser(user); return user; };
@@ -56,7 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin';
   // Finance: Admin/SuperAdmin e sócios de alguma Empresa (o servidor confere de novo)
   const canFinance = user?.role === 'superadmin' || !!user?.companyIds?.length;   // 0.18.11: Admin só nas Empresas em que é sócio
-  return <Ctx.Provider value={{ user, loading, isAdmin, isSuperAdmin: user?.role === 'superadmin', canMetaCampaigns: !!user?.canCreateMetaCampaigns, canCashflow: !!user?.canUseCashflow, canEditGoogleAds: !!user?.canEditGoogleAds, canAgency: !!user?.canUseAgency, canFinance, can, login, login2fa, logout, refresh }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, loading, offline, retry, isAdmin, isSuperAdmin: user?.role === 'superadmin', canMetaCampaigns: !!user?.canCreateMetaCampaigns, canCashflow: !!user?.canUseCashflow, canEditGoogleAds: !!user?.canEditGoogleAds, canAgency: !!user?.canUseAgency, canFinance, can, login, login2fa, logout, refresh }}>{children}</Ctx.Provider>;
 }
 export function useAuth() {
   const c = useContext(Ctx);

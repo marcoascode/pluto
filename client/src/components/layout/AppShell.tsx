@@ -1,4 +1,4 @@
-import { BottomNavigation, BottomNavigationAction, Box, Drawer, useMediaQuery, useTheme } from '@mui/material';
+import { Alert, BottomNavigation, BottomNavigationAction, Box, Button, Drawer, useMediaQuery, useTheme } from '@mui/material';
 import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import LanguageOutlinedIcon from '@mui/icons-material/LanguageOutlined';
 import GoogleIcon from '@mui/icons-material/Google';
@@ -18,7 +18,7 @@ const TABS = [{ to: '/', label: 'Início', icon: <SpaceDashboardOutlinedIcon /> 
 
 /** Moldura das telas logadas + proteção de rota (sem login → /login). */
 export function AppShell() {
-  const { user, loading } = useAuth();
+  const { user, loading, offline, retry } = useAuth();
   const { prefs } = usePrefs();
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down('md'));
@@ -44,6 +44,9 @@ export function AppShell() {
       <Box sx={{ flex: 1, minWidth: 0 }}>
         <Topbar showFilters={showFilters} />
         <Box component="main" sx={{ px: { xs: 1.75, md: 3 }, pt: { xs: 2, md: 2.75 }, pb: { xs: 12, md: 7.5 }, '& .MuiTableCell-root': prefs.dense ? { py: 0.75, px: 1.25, fontSize: 12.5 } : undefined }}>
+          {loading && offline && <Alert severity="warning" variant="outlined" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={retry}>Tentar de novo</Button>}>
+            Sem conexão com o servidor. Sua sessão continua ativa; tentando de novo…
+          </Alert>}
           {loading || !user ? <PageSkeleton /> : <Outlet />}
         </Box>
       </Box>
