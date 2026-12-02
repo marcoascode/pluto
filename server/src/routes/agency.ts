@@ -15,6 +15,7 @@
  *  GET    /agency/skills/:key/versions          histórico de versões de uma Skill
  *  POST   /agency/skills/:key/versions          salva uma versão nova
  *  POST   /agency/skills/:key/restore           restaura uma versão antiga (vira a versão mais nova)
+ *  POST   /agency/skills/:key/params/validate   0.18.33 · confere os Parâmetros (JSON) sem salvar → { errors }
  *  GET    /agency/costs?from&to                 0.18.31 · despesas de API por site (Claude), dia a dia e no mês contra o teto
  *  POST   /agency/costs/sync                    0.18.31 · lê de novo o custo na Anthropic (job agency.costs)
  */
@@ -26,6 +27,7 @@ import { conflict, HttpError, notFound, parse } from '../lib/http.js';
 import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
 import { ensureSkills } from '../services/agencySkills.js';
 import { adminClient } from '../services/agencyCosts.js';
+import { PARAM_DOCS, validateSkillParams } from '../services/agencySkillParams.js';
 import { requestRun } from '../services/sync/index.js';
 
 export const agencyRouter = Router();
@@ -227,7 +229,7 @@ agencyRouter.get('/skills', async (_req, res) => {
            (SELECT count(*)::int FROM arb_skill_versions x WHERE x.skill_key = s.key) AS "versionCount",
            (SELECT row_to_json(c) FROM (${VERSION_SQL} WHERE v.skill_key = s.key ORDER BY v.version DESC LIMIT 1) c) AS current
       FROM arb_skills s ORDER BY s.sort, s.key`);
-  res.json({ skills });
+  res.json({ skills: skills.map((k) => ({ ...k, paramsDoc: PARAM_DOCS[k.key] ?? null })) });
 });
 
 agencyRouter.get('/skills/:key/versions', async (req, res) => {
@@ -235,6 +237,17 @@ agencyRouter.get('/skills/:key/versions', async (req, res) => {
   const versions = await q(`${VERSION_SQL} WHERE v.skill_key = $1 ORDER BY v.version DESC`, [key]);
   if (!versions.length) throw notFound('Skill não encontrada.');
   res.json({ versions });
+});
+
+/** 0.18.33: parâmetros fora do esquema da Skill → 422 com todos os problemas de uma vez. */
+function assertParams(key: string, params: unknown) {
+  const errors = validateSkillParams(key, params);
+  if (errors.length) throw new HttpError(422, 'invalid_params', `Parâmetros inválidos: ${errors.join(' · ')}`);
+}
+
+agencyRouter.post('/skills/:key/params/validate', async (req, res) => {
+  const key = parse(skillKey, req.params.key);
+  res.json({ errors: validateSkillParams(key, (req.body ?? {}).params) });
 });
 
 /** Grava a versão nova com o número seguinte (trava a Skill para duas gravações simultâneas não colidirem). */
@@ -257,6 +270,7 @@ agencyRouter.post('/skills/:key/versions', superAdminOnly, async (req, res) => {
     params: z.record(z.string(), z.unknown()).default({}),
     note: z.string().trim().min(3, 'descreva o motivo da alteração').max(500),
   }), req.body);
+  assertParams(key, b.params);
   const version = await addVersion(key, { base: b.base, guidelines: b.guidelines.trim(), params: b.params, note: b.note }, req.user!.id);
   res.status(201).json({ version });
 });
@@ -266,6 +280,7 @@ agencyRouter.post('/skills/:key/restore', superAdminOnly, async (req, res) => {
   const b = parse(z.object({ version: z.number().int().positive() }), req.body);
   const old = await one<{ base: string; guidelines: string; params: unknown }>(`SELECT base, guidelines, params FROM arb_skill_versions WHERE skill_key = $1 AND version = $2`, [key, b.version]);
   if (!old) throw notFound('Versão não encontrada.');
+  assertParams(key, old.params);   // versão antiga salva antes da validação pode ter parâmetro que hoje é recusado
   const version = await addVersion(key, { ...old, note: `Restaurada a partir da versão ${b.version}` }, req.user!.id);
   res.status(201).json({ version });
 });

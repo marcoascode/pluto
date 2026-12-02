@@ -1,0 +1,118 @@
+/**
+ * 0.18.33 · Validação dos Parâmetros (JSON) das Skills dos agentes.
+ *
+ * Cada Skill com parâmetros conhecidos tem um esquema estrito: chave desconhecida (erro de digitação), tipo errado ou valor
+ * fora da lista é recusado ao salvar ou restaurar uma versão, com todos os problemas de uma vez e em português.
+ * Todos os parâmetros são opcionais: o que faltar, o agente tira da base/diretrizes da Skill e do cadastro do site.
+ * Skills sem esquema aceitam qualquer objeto JSON (até 10 KB).
+ *
+ * Ao incluir um parâmetro novo num esquema, inclua também a linha dele em PARAM_DOCS (a tela mostra a lista).
+ */
+import { z } from 'zod';
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'use HH:MM, ex.: "00:00"');
+/** evento do pixel (LinkClick, AdImpression, Purchase…) ou ID numérico de uma conversão personalizada */
+const pixelEvent = z.string().regex(/^([A-Za-z][A-Za-z0-9_]{0,49}|\d{5,25})$/, 'use o nome do evento (ex.: "LinkClick") ou o ID numérico da conversão personalizada');
+const int = (min: number, max: number) => z.number().int('use um número inteiro').min(min, `mínimo ${min}`).max(max, `máximo ${max}`);
+
+export const OBJECTIVES = ['OUTCOME_SALES', 'OUTCOME_LEADS', 'OUTCOME_TRAFFIC', 'OUTCOME_ENGAGEMENT', 'OUTCOME_AWARENESS', 'OUTCOME_APP_PROMOTION'] as const;
+export const BID_STRATEGIES = ['LOWEST_COST_WITHOUT_CAP', 'COST_CAP', 'LOWEST_COST_WITH_BID_CAP', 'LOWEST_COST_WITH_MIN_ROAS'] as const;
+
+const mediaBuyer = z.object({
+  campaignStartTime: hhmm,
+  endDate: z.null({ error: 'as campanhas não têm data de término: use null' }),
+  objective: z.enum(OBJECTIVES),
+  advantagePlusShopping: z.boolean(),
+  budgetLevel: z.enum(['campaign', 'adset']),
+  bidStrategy: z.enum(BID_STRATEGIES),
+  bidTarget: z.number().positive('use um valor maior que zero'),
+  adSetsPerCampaign: int(1, 10),
+  adSetNamePattern: z.string().max(40, 'máximo 40 caracteres').refine((s) => s.includes('{n}'), 'precisa ter {n} (número do conjunto), ex.: "CJ{n}"'),
+  adsPerAdSet: int(1, 20),
+  imageFormats: z.object({ feed: z.enum(['4:5', '1:1']), storiesReels: z.enum(['9:16']) }).partial().strict(),
+  geo: z.union([z.literal('site'), z.array(z.string().regex(/^[A-Z]{2}$/, 'país: código de 2 letras maiúsculas, ex.: "US"')).min(1).max(40)],
+    { error: 'use "site" (países-alvo do cadastro) ou uma lista de países, ex.: ["US", "CA"]' }),
+  ageMin: int(18, 65),
+  ageMax: int(18, 65),
+  advantageAudience: z.boolean(),
+  interests: z.array(z.string().min(1).max(100)).max(50, 'máximo 50 interesses'),
+  placements: z.enum(['automatic', 'manual']),
+  attribution: z.object({
+    clickDays: z.union([z.literal(1), z.literal(7)], { error: 'use 1 ou 7' }),
+    viewDays: z.union([z.literal(0), z.literal(1)], { error: 'use 0 (desligado) ou 1' }),
+    engagedViewDays: z.union([z.literal(0), z.literal(1)], { error: 'use 0 (desligado) ou 1' }),
+  }).partial().strict(),
+  optimizationEvent: pixelEvent,
+  alternativeEvent: pixelEvent.nullable(),
+}).partial().strict().superRefine((p, ctx) => {
+  const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+  if (p.ageMin != null && p.ageMax != null && p.ageMin > p.ageMax) add('ageMin', `idade mínima (${p.ageMin}) maior que a máxima (${p.ageMax})`);
+  if (p.advantagePlusShopping && p.objective && p.objective !== 'OUTCOME_SALES') add('advantagePlusShopping', 'Advantage+ Shopping só existe com o objetivo OUTCOME_SALES');
+  if (p.bidStrategy && p.bidStrategy !== 'LOWEST_COST_WITHOUT_CAP' && p.bidTarget == null) add('bidTarget', `${p.bidStrategy} precisa de um valor-alvo em bidTarget (moeda da conta; ROAS mínimo em LOWEST_COST_WITH_MIN_ROAS)`);
+  if (p.bidStrategy === 'LOWEST_COST_WITHOUT_CAP' && p.bidTarget != null) add('bidTarget', '"Maior volume" (LOWEST_COST_WITHOUT_CAP) não usa valor-alvo: tire o bidTarget');
+  if (p.advantageAudience && p.interests?.length) add('interests', 'com o Público Advantage+ ligado, os interesses viram só sugestão: deixe [] ou desligue advantageAudience');
+  if (p.optimizationEvent && p.alternativeEvent && p.optimizationEvent === p.alternativeEvent) add('alternativeEvent', 'é igual ao optimizationEvent');
+});
+
+const optimizer = z.object({
+  minCreativesLeft: int(1, 10),
+}).partial().strict();
+
+const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer };
+
+export interface ParamDoc { key: string; type: string; description: string }
+/** Lista mostrada na tela das Skills (um item por parâmetro aceito). */
+export const PARAM_DOCS: Record<string, ParamDoc[]> = {
+  'media-buyer': [
+    { key: 'campaignStartTime', type: '"HH:MM"', description: 'Horário de início das campanhas (fuso da conta de anúncio).' },
+    { key: 'endDate', type: 'null', description: 'Sempre null: as campanhas não têm data de término.' },
+    { key: 'objective', type: OBJECTIVES.join(' | '), description: 'Objetivo da campanha.' },
+    { key: 'advantagePlusShopping', type: 'true | false', description: 'Campanha Advantage+ Shopping (só com OUTCOME_SALES).' },
+    { key: 'budgetLevel', type: '"campaign" | "adset"', description: 'campaign = CBO (orçamento na campanha); adset = ABO.' },
+    { key: 'bidStrategy', type: BID_STRATEGIES.join(' | '), description: 'LOWEST_COST_WITHOUT_CAP = "Maior volume", sem custo-alvo.' },
+    { key: 'bidTarget', type: 'número', description: 'Valor-alvo das outras estratégias de lance (moeda da conta; ROAS mínimo no MIN_ROAS).' },
+    { key: 'adSetsPerCampaign', type: '1 a 10', description: 'Conjuntos por campanha.' },
+    { key: 'adSetNamePattern', type: 'texto com {n}', description: 'Nome dos conjuntos, ex.: "CJ{n}" → CJ1, CJ2…' },
+    { key: 'adsPerAdSet', type: '1 a 20', description: 'Anúncios por conjunto.' },
+    { key: 'imageFormats', type: '{ "feed": "4:5" | "1:1", "storiesReels": "9:16" }', description: 'Proporção das imagens por posicionamento.' },
+    { key: 'geo', type: '"site" ou ["US", …]', description: '"site" usa os países-alvo do cadastro do site.' },
+    { key: 'ageMin / ageMax', type: '18 a 65', description: 'Faixa de idade (65 = 65+). Na categoria especial Emprego a Meta trava em 18–65+.' },
+    { key: 'advantageAudience', type: 'true | false', description: 'Público Advantage+ (aberto).' },
+    { key: 'interests', type: '["…"]', description: 'Interesses (vazio com o Público Advantage+).' },
+    { key: 'placements', type: '"automatic" | "manual"', description: 'Posicionamentos Advantage+ (automáticos) ou manuais.' },
+    { key: 'attribution', type: '{ "clickDays": 1|7, "viewDays": 0|1, "engagedViewDays": 0|1 }', description: 'Janela de atribuição (0 = desligado).' },
+    { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização.' },
+    { key: 'alternativeEvent', type: 'evento, ID ou null', description: 'Evento alternativo para testes (ex.: "AdImpression").' },
+  ],
+  optimizer: [
+    { key: 'minCreativesLeft', type: '1 a 10', description: 'Quantos criativos sobram ao desativar os de maior custo.' },
+  ],
+};
+
+const where = (path: PropertyKey[]) => path.map(String).join('.');
+
+/** Formata um problema do Zod em português, com o caminho do parâmetro. */
+function message(i: z.core.$ZodIssue): string {
+  const at = where(i.path);
+  const pre = at ? `${at}: ` : '';
+  switch (i.code) {
+    case 'unrecognized_keys': return `${i.keys.map((k) => (at ? `${at}.${k}` : k)).join(', ')}: parâmetro desconhecido (confira a grafia)`;
+    case 'invalid_value': return `${pre}use um destes valores: ${i.values.map((v) => JSON.stringify(v)).join(', ')}`;
+    case 'invalid_type': {
+      const custom = i.message && !/^Invalid input/i.test(i.message) ? i.message : null;
+      const t: Record<string, string> = { number: 'um número', string: 'um texto entre aspas', boolean: 'true ou false', object: 'um objeto { … }', array: 'uma lista [ … ]', null: 'null' };
+      return `${pre}${custom ?? `deve ser ${t[i.expected] ?? i.expected}`}`;
+    }
+    default: return `${pre}${i.message}`;
+  }
+}
+
+/** Erros dos parâmetros de uma Skill (lista vazia = ok). */
+export function validateSkillParams(skillKey: string, params: unknown): string[] {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) return ['os parâmetros precisam ser um objeto JSON { … }'];
+  if (JSON.stringify(params).length > 10_000) return ['os parâmetros passam de 10 KB'];
+  const schema = SCHEMAS[skillKey];
+  if (!schema) return [];
+  const r = schema.safeParse(params);
+  return r.success ? [] : r.error.issues.map(message);
+}

@@ -944,4 +944,6 @@ export interface ArbCosts {
   daily: { date: string; siteId: string; amountUsd: number }[];
 }
 export interface ArbSkillVersion { version: number; base: string; guidelines: string; params: Record<string, unknown>; note: string | null; createdAt: string; createdBy: string | null }
-export interface ArbSkill { key: string; name: string; description: string; versionCount: number; current: ArbSkillVersion }
+/** 0.18.33: paramsDoc = parâmetros aceitos pela Skill (null = qualquer objeto JSON) */
+export interface ArbSkillParamDoc { key: string; type: string; description: string }
+export interface ArbSkill { key: string; name: string; description: string; versionCount: number; current: ArbSkillVersion; paramsDoc: ArbSkillParamDoc[] | null }
