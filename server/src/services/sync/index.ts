@@ -12,6 +12,7 @@
  *  gam.placements       receita por site × campanha × placement              (placements.ts)
  *  google-ads.cleanup / meta.cleanup  remove grupos/anúncios não vistos há X dias (retention_days) (cleanup.ts)
  *  fx.rates              câmbio USD → BRL/EUR                                 (../fx.ts)
+ *  agency.costs          despesas de API da Agência (Claude) por site         (../agencyCosts.ts)
  *
  * Cada job grava só as linhas da própria origem (daily_metrics.source) e é idempotente:
  * rodar de novo a mesma janela substitui os valores, não duplica.
@@ -20,6 +21,7 @@
  */
 import { one, q } from '../../db.js';
 import { refreshRates } from '../fx.js';
+import { runAgencyCosts } from '../agencyCosts.js';
 import { windowFor } from './common.js';
 import { runGam } from './gam.js';
 import { runGoogleAds } from './googleAds.js';
@@ -47,6 +49,7 @@ const RUNNERS: Record<string, Runner> = {
   'gam.placements': async () => runGamPlacements(await windowFor('gam', 'recent', 'placement_metrics', 'gam.placements')),
   'google-ads.cleanup': async () => runCleanup('google-ads.cleanup', 'google'),
   'meta.cleanup': async () => runCleanup('meta.cleanup', 'meta'),
+  'agency.costs': runAgencyCosts,
 };
 
 /** Evita o mesmo job rodando duas vezes ao mesmo tempo neste processo. */
@@ -80,7 +83,7 @@ export async function runJob(settingId: string): Promise<JobResult> {
   await q(`UPDATE sync_jobs SET status = $2, message = $3, finished_at = now() WHERE id = $1`, [job!.id, res.status, res.message ?? null]);
   await q(`UPDATE sync_settings SET last_run_at = now(), next_run_at = now() + make_interval(mins => every_minutes), last_status = $2 WHERE id = $1`,
     [settingId, res.status === 'failed' ? 'failed' : 'success']);
-  if (res.status === 'success' && !settingId.startsWith('fx')) await q(`UPDATE integration_connections SET last_sync_at = now() WHERE provider = split_part($1, '.', 1)`, [settingId]);
+  if (res.status === 'success' && !settingId.startsWith('fx') && !settingId.startsWith('agency')) await q(`UPDATE integration_connections SET last_sync_at = now() WHERE provider = split_part($1, '.', 1)`, [settingId]);
   return res;
 }
 

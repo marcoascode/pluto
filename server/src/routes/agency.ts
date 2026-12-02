@@ -9,12 +9,14 @@
  *  GET    /agency/sites/:id                     cadastro + checklist (segredos só como "salvo/não salvo")
  *  PUT    /agency/sites/:id                     altera o cadastro (segredo: string grava, null apaga, ausente mantém)
  *  PUT    /agency/sites/:id/status              setup | active | paused ("active" só com o checklist completo)
- *  POST   /agency/sites/:id/check               testa as conexões (WordPress, Meta, Google Ads, provedor de imagem)
+ *  POST   /agency/sites/:id/check               testa as conexões (WordPress, Meta, Google Ads, provedor de imagem, Claude)
  *  DELETE /agency/sites/:id                     remove o cadastro (não mexe no domínio)
  *  GET    /agency/skills                        Skills dos agentes com a versão atual
  *  GET    /agency/skills/:key/versions          histórico de versões de uma Skill
  *  POST   /agency/skills/:key/versions          salva uma versão nova
  *  POST   /agency/skills/:key/restore           restaura uma versão antiga (vira a versão mais nova)
+ *  GET    /agency/costs?from&to                 0.18.31 · despesas de API por site (Claude), dia a dia e no mês contra o teto
+ *  POST   /agency/costs/sync                    0.18.31 · lê de novo o custo na Anthropic (job agency.costs)
  */
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -23,6 +25,8 @@ import { encrypt } from '../lib/crypto.js';
 import { conflict, HttpError, notFound, parse } from '../lib/http.js';
 import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
 import { ensureSkills } from '../services/agencySkills.js';
+import { adminClient } from '../services/agencyCosts.js';
+import { requestRun } from '../services/sync/index.js';
 
 export const agencyRouter = Router();
 
@@ -55,6 +59,7 @@ const siteInput = z.object({
   googleAdsCustomerId: nullable(digits(10, 10, 'Customer ID (10 dígitos)')).optional(),
   imageProvider: nullable(z.enum(['google', 'openai', 'flux', 'ideogram'])).optional(),
   imageApiKey: secret,
+  anthropicApiKey: secret,
   aiMonthlyCapUsd: z.number().min(0).max(1_000_000).nullable().optional(),
   operationStartDate: nullable(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data inválida')).optional(),
   campaignStartTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'horário inválido (HH:MM)').optional(),
@@ -74,6 +79,7 @@ const COLS: Record<keyof SiteInput, { col: string; secret?: boolean; check?: Che
   metaPixelId: { col: 'meta_pixel_id', check: 'meta' }, metaDomainVerified: { col: 'meta_domain_verified', check: 'meta' },
   googleAdsCustomerId: { col: 'google_ads_customer_id', check: 'googleAds' },
   imageProvider: { col: 'image_provider', check: 'image' }, imageApiKey: { col: 'image_api_key_enc', secret: true, check: 'image' },
+  anthropicApiKey: { col: 'anthropic_api_key_enc', secret: true, check: 'claude' },
   aiMonthlyCapUsd: { col: 'ai_monthly_cap_usd' }, operationStartDate: { col: 'operation_start_date' }, campaignStartTime: { col: 'campaign_start_time' },
   minRoiPct: { col: 'min_roi_pct' }, testBudgetBrl: { col: 'test_budget_brl' }, notes: { col: 'notes' },
 };
@@ -82,7 +88,7 @@ const SITE_SQL = `
   SELECT s.id::text, s.domain_id::text, d.hostname, s.gam_account_id::text, ga.name AS gam_account_name, s.niche, s.languages, s.target_geos,
          s.publeno_confirmed, s.wp_url, s.wp_username, s.wp_app_password_enc, s.meta_business_id, s.meta_system_user_id, s.meta_system_user_name,
          s.meta_token_enc, s.meta_ad_account_id, s.meta_page_id, s.meta_pixel_id, s.meta_domain_verified, s.google_ads_customer_id,
-         s.image_provider, s.image_api_key_enc, s.ai_monthly_cap_usd, s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time,
+         s.image_provider, s.image_api_key_enc, s.anthropic_api_key_enc, s.anthropic_api_key_id, s.anthropic_api_key_name, s.ai_monthly_cap_usd, s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time,
          s.min_roi_pct, s.test_budget_brl, s.status, s.notes, s.checks, s.created_at, s.updated_at,
          (SELECT x.rev_share FROM domain_rev_shares x WHERE x.domain_id = s.domain_id AND x.valid_from <= current_date ORDER BY x.valid_from DESC LIMIT 1) AS rev_share
     FROM arb_sites s JOIN domains d ON d.id = s.domain_id LEFT JOIN integration_accounts ga ON ga.id = s.gam_account_id`;
@@ -104,6 +110,7 @@ async function toApi(r: Row) {
     metaBusinessId: r.meta_business_id, metaSystemUserId: r.meta_system_user_id, metaSystemUserName: r.meta_system_user_name, hasMetaToken: !!r.meta_token_enc,
     metaAdAccountId: r.meta_ad_account_id, metaPageId: r.meta_page_id, metaPixelId: r.meta_pixel_id, metaDomainVerified: r.meta_domain_verified,
     googleAdsCustomerId: r.google_ads_customer_id, imageProvider: r.image_provider, hasImageApiKey: !!r.image_api_key_enc,
+    hasAnthropicApiKey: !!r.anthropic_api_key_enc, anthropicKeyId: r.anthropic_api_key_id, anthropicKeyName: r.anthropic_api_key_name,
     aiMonthlyCapUsd: r.ai_monthly_cap_usd, operationStartDate: r.operation_start_date, campaignStartTime: r.campaign_start_time,
     minRoiPct: r.min_roi_pct, testBudgetBrl: r.test_budget_brl, status: r.status, notes: r.notes,
     checks: r.checks ?? {}, checklist: items, ready: items.every((i) => i.status === 'ok'),
@@ -127,6 +134,8 @@ async function saveSite(siteId: string, b: SiteInput) {
     const g = await one(`SELECT 1 FROM integration_accounts WHERE id = $1 AND provider = 'gam'`, [b.gamAccountId]);
     if (!g) throw new HttpError(422, 'invalid_input', 'Rede GAM não encontrada.');
   }
+  // chave do Claude trocada/apagada: o ID antigo deixa de valer até o próximo teste
+  if (b.anthropicApiKey !== undefined) sets.push('anthropic_api_key_id = NULL', 'anthropic_api_key_name = NULL');
   if (!sets.length) return;
   if (stale.size) { params.push([...stale]); sets.push(`checks = checks - $${params.length}::text[]`); }
   await q(`UPDATE arb_sites SET ${[...sets, 'updated_at = now()'].join(', ')} WHERE id = $1`, params);
@@ -186,12 +195,15 @@ agencyRouter.put('/sites/:id/status', superAdminOnly, async (req, res) => {
 
 agencyRouter.post('/sites/:id/check', superAdminOnly, async (req, res) => {
   const sid = parse(id, req.params.id);
-  const b = parse(z.object({ only: z.array(z.enum(['wp', 'meta', 'googleAds', 'image'])).optional() }), req.body ?? {});
+  const b = parse(z.object({ only: z.array(z.enum(['wp', 'meta', 'googleAds', 'image', 'claude'])).optional() }), req.body ?? {});
   const site = await loadSite(sid);
-  const { checks, systemUser } = await runChecks(site, b.only);
+  const { checks, systemUser, claudeKey } = await runChecks(site, b.only);
+  const claudeTested = !b.only || b.only.includes('claude');
   await q(`UPDATE arb_sites SET checks = $2,
-             meta_system_user_id = COALESCE(meta_system_user_id, $3), meta_system_user_name = COALESCE(meta_system_user_name, $4), updated_at = now()
-           WHERE id = $1`, [sid, JSON.stringify(checks), systemUser?.id ?? null, systemUser?.name || null]);
+             meta_system_user_id = COALESCE(meta_system_user_id, $3), meta_system_user_name = COALESCE(meta_system_user_name, $4),
+             anthropic_api_key_id = CASE WHEN $5 THEN $6 ELSE anthropic_api_key_id END,
+             anthropic_api_key_name = CASE WHEN $5 THEN $7 ELSE anthropic_api_key_name END, updated_at = now()
+           WHERE id = $1`, [sid, JSON.stringify(checks), systemUser?.id ?? null, systemUser?.name || null, claudeTested, claudeKey?.id ?? null, claudeKey?.name ?? null]);
   res.json(await toApi(await loadSite(sid)));
 });
 
@@ -256,4 +268,38 @@ agencyRouter.post('/skills/:key/restore', superAdminOnly, async (req, res) => {
   if (!old) throw notFound('Versão não encontrada.');
   const version = await addVersion(key, { ...old, note: `Restaurada a partir da versão ${b.version}` }, req.user!.id);
   res.status(201).json({ version });
+});
+
+/* ---------------- 0.18.31 · despesas de API ---------------- */
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'data inválida');
+
+agencyRouter.get('/costs', async (req, res) => {
+  const b = parse(z.object({ from: day.optional(), to: day.optional() }), req.query);
+  const range = await one<{ from: string; to: string }>(`SELECT COALESCE($1::date, date_trunc('month', current_date)::date)::text AS from, COALESCE($2::date, current_date)::text AS to`, [b.from ?? null, b.to ?? null]);
+  if (range!.from > range!.to) throw new HttpError(422, 'invalid_input', 'A data inicial é depois da final.');
+  if ((Date.parse(range!.to) - Date.parse(range!.from)) / 86_400_000 > 400) throw new HttpError(422, 'invalid_input', 'Período máximo: 400 dias.');
+  const p = [range!.from, range!.to];
+  const sites = await q(`
+    SELECT s.id::text, d.hostname, s.status, s.ai_monthly_cap_usd::float AS "capUsd",
+           s.anthropic_api_key_name AS "keyName", (s.anthropic_api_key_id IS NOT NULL) AS "keyLinked", (s.anthropic_api_key_enc IS NOT NULL) AS "hasKey",
+           COALESCE((SELECT sum(c.amount_usd) FROM arb_api_costs c WHERE c.site_id = s.id AND c.date BETWEEN $1 AND $2), 0)::float AS "amountUsd",
+           COALESCE((SELECT sum(c.list_amount_usd) FROM arb_api_costs c WHERE c.site_id = s.id AND c.date BETWEEN $1 AND $2), 0)::float AS "listAmountUsd",
+           COALESCE((SELECT sum(c.requests) FROM arb_api_costs c WHERE c.site_id = s.id AND c.date BETWEEN $1 AND $2), 0)::int AS requests,
+           COALESCE((SELECT sum(c.amount_usd) FROM arb_api_costs c WHERE c.site_id = s.id AND c.date >= date_trunc('month', current_date)), 0)::float AS "monthToDateUsd"
+      FROM arb_sites s JOIN domains d ON d.id = s.domain_id ORDER BY d.hostname`, p);
+  const byModel = await q(`
+    SELECT c.site_id::text AS "siteId", c.provider, NULLIF(c.model, '') AS model, sum(c.amount_usd)::float AS "amountUsd", COALESCE(sum(c.requests), 0)::int AS requests
+      FROM arb_api_costs c WHERE c.date BETWEEN $1 AND $2 AND c.site_id IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 4 DESC`, p);
+  const daily = await q(`
+    SELECT c.date::text, c.site_id::text AS "siteId", sum(c.amount_usd)::float AS "amountUsd"
+      FROM arb_api_costs c WHERE c.date BETWEEN $1 AND $2 AND c.site_id IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 2`, p);
+  const job = await one(`SELECT last_run_at AS "lastRunAt", last_status AS "lastStatus", next_run_at AS "nextRunAt", enabled,
+      (SELECT message FROM sync_jobs j WHERE j.setting_id = s.id ORDER BY j.id DESC LIMIT 1) AS "lastMessage"
+    FROM sync_settings s WHERE s.id = 'agency.costs'`);
+  res.json({ from: range!.from, to: range!.to, adminConfigured: !!adminClient(), sync: job, sites, byModel, daily });
+});
+
+agencyRouter.post('/costs/sync', superAdminOnly, async (_req, res) => {
+  if (!adminClient()) throw new HttpError(503, 'not_configured', 'Configure a ANTHROPIC_ADMIN_KEY no servidor para ler o custo na Anthropic.');
+  res.status(202).json({ status: requestRun('agency.costs') });
 });
