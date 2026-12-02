@@ -11,6 +11,8 @@
  *  google-ads.placements custo por campanha × placement, D-3 → hoje          (placements.ts)
  *  gam.placements       receita por site × campanha × placement              (placements.ts)
  *  google-ads.cleanup / meta.cleanup  remove grupos/anúncios não vistos há X dias (retention_days) (cleanup.ts)
+ *  publeno.revenue       receita, campanhas (key-values) e sessões pela API da Publeno, D-3 → hoje (publeno.ts)
+ *  publeno.close         fechamento da Publeno: reprocessa D-7 → D-4 e marca is_final               (publeno.ts)
  *  fx.rates              câmbio USD → BRL/EUR                                 (../fx.ts)
  *
  * Cada job grava só as linhas da própria origem (daily_metrics.source) e é idempotente:
@@ -26,6 +28,7 @@ import { runGoogleAds } from './googleAds.js';
 import { runMeta } from './meta.js';
 import { runGamPlacements, runGoogleAdsPlacements } from './placements.js';
 import { runCleanup } from './cleanup.js';
+import { runPubleno } from './publeno.js';
 
 export type JobResult = { status: 'success' | 'skipped' | 'failed'; message?: string };
 type Runner = () => Promise<JobResult>;
@@ -45,6 +48,8 @@ const RUNNERS: Record<string, Runner> = {
   },
   'google-ads.placements': async () => runGoogleAdsPlacements(await windowFor('google-ads', 'recent', 'placement_metrics', 'google-ads.placements')),
   'gam.placements': async () => runGamPlacements(await windowFor('gam', 'recent', 'placement_metrics', 'gam.placements')),
+  'publeno.revenue': async () => runPubleno(await windowFor('publeno', 'recent', 'daily_metrics', 'publeno.revenue')),
+  'publeno.close': async () => runPubleno(await windowFor('publeno', 'close', 'daily_metrics', 'publeno.close'), true),
   'google-ads.cleanup': async () => runCleanup('google-ads.cleanup', 'google'),
   'meta.cleanup': async () => runCleanup('meta.cleanup', 'meta'),
 };

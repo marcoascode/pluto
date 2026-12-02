@@ -1,10 +1,13 @@
-<!-- Pluto Mídia · rastreador de UTMs v1.3.1 (0.18) -->
+<!-- Pluto Mídia · rastreador de UTMs v1.4 (0.18) -->
 <!-- Onde: WP Headers and Footers → "Scripts in Header", em TODOS os sites, logo após <head> e acima da tag do GTM. -->
 <!-- Conta visitas (sessões), páginas e impressões renderizadas pelo Google Publisher Tag (GPT), por bloco de anúncios, -->
 <!-- formato (display, rewarded, out-of-page) e tipo de dispositivo, de TODAS as visitas (com e sem UTM), e o funil do -->
-<!-- rewarded (oferecido, exibido, recompensa, fechado). Define só o key-value page_path (caminho da página, para a -->
-<!-- receita por URL); os outros key-values são da Publeno. Não usa cookies, não grava IP nem dados pessoais e ignora -->
-<!-- navegação automatizada (robôs). -->
+<!-- rewarded (oferecido, exibido, recompensa, fechado). Define o key-value page_path (caminho da página, para a -->
+<!-- receita por URL). v1.4: mantém as UTMs da visita em TODAS as páginas dela — leva utm_campaign/utm_content/utm_source -->
+<!-- nos links internos e, se a página não definir, manda esses key-values ao GPT —, para a Publeno (e o Ad Manager) -->
+<!-- ligarem à campanha também a receita das páginas seguintes. Os key-values definidos pela Publeno nunca são trocados. -->
+<!-- Para não levar as UTMs nos links da mesma aba: window.pluto_carry_utm = false antes deste código. -->
+<!-- Não usa cookies, não grava IP nem dados pessoais e ignora navegação automatizada (robôs). -->
 <script>
 window.pluto_utm_tracker = 1;   /* 1ª linha fixa: identifica o código nas exclusões de plugins de otimização */
 (function (w, d) {
@@ -68,6 +71,11 @@ window.pluto_utm_tracker = 1;   /* 1ª linha fixa: identifica o código nas excl
       // v1.3.1: caminho da página para o Ad Manager (receita por URL). Este código fica acima do GTM, então entra na fila
       // do GPT antes do display/refresh da Publeno. Não sobrescreve se o site já definir page_path.
       try { if (!(pa.getTargeting('page_path') || []).length) pa.setTargeting('page_path', w.location.pathname); } catch (e) {}
+      // v1.4: páginas seguintes da visita (sem UTM na URL) levam as UTMs da visita ao GPT. Só preenche o que estiver vazio:
+      // se a Publeno (GTM, logo abaixo) definir o key, o valor dela prevalece.
+      [['utm_campaign', u.c], ['utm_content', u.ct], ['utm_source', u.s]].forEach(function (kv) {
+        try { if (kv[1] && !(pa.getTargeting(kv[0]) || []).join('')) pa.setTargeting(kv[0], kv[1]); } catch (e) {}
+      });
       pa.addEventListener('rewardedSlotReady', function (e) { rew[path(e.slot)] = 1; rw.r++; });   // rewarded oferecido
       pa.addEventListener('rewardedSlotGranted', function () { rw.g++; });                         // recompensa concedida
       pa.addEventListener('rewardedSlotClosed', function () { rw.c++; });                          // fechado
@@ -75,19 +83,23 @@ window.pluto_utm_tracker = 1;   /* 1ª linha fixa: identifica o código nas excl
       try { pa.getSlots().forEach(function (sl) { if (sl.getResponseInformation()) count(sl); }); } catch (e) {}
       pa.addEventListener('slotRenderEnded', function (e) { if (!e.isEmpty) count(e.slot); });
     });
-    // link interno aberto em outra aba (a aba nova não herda a visita): leva as UTMs e a marca de "mesma visita"
+    // link interno: leva as UTMs da visita na URL. Em outra aba (que não herda a visita) vai também a marca de "mesma
+    // visita". v1.4: na mesma aba também, para os scripts da Publeno lerem as UTMs na URL de cada página (as UTMs são
+    // as mesmas da visita, então ela continua a mesma visita aqui). Desliga com window.pluto_carry_utm = false.
     function carry(e) {
       if (!u.c && !u.ct && !u.s) return;
       var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-      if (!a || a.hostname !== w.location.hostname) return;
-      if (!(a.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1)) return;
+      if (!a || a.hostname !== w.location.hostname || a.hasAttribute('download') || !/^https?:$/.test(a.protocol)) return;
+      var newTab = a.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1;
+      if (!newTab && (w.pluto_carry_utm === false || (a.pathname === w.location.pathname && a.search === w.location.search && a.hash))) return;
       try {
         var x = new URL(a.href);
         if (x.searchParams.get('utm_campaign') || x.searchParams.get('utm_content') || x.searchParams.get('utm_source')) return;
         if (u.c) x.searchParams.set('utm_campaign', u.c);
         if (u.ct) x.searchParams.set('utm_content', u.ct);
         if (u.s) x.searchParams.set('utm_source', u.s);
-        x.searchParams.set(NT, '1'); a.href = x.toString();
+        if (newTab) x.searchParams.set(NT, '1');
+        a.href = x.toString();
       } catch (e2) {}
     }
     d.addEventListener('click', carry, true);

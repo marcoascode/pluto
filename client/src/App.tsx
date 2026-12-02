@@ -28,6 +28,7 @@ const UsersSquads = lazy(() => import('@/pages/admin/UsersSquads'));
 const IntegrationGoogle = lazy(() => import('@/pages/admin/IntegrationGoogle'));
 const IntegrationMeta = lazy(() => import('@/pages/admin/IntegrationMeta'));
 const IntegrationGam = lazy(() => import('@/pages/admin/IntegrationGam'));
+const IntegrationPubleno = lazy(() => import('@/pages/admin/IntegrationPubleno'));
 const AdminReports = lazy(() => import('@/pages/admin/AdminReports'));
 const ChangeLog = lazy(() => import('@/pages/admin/ChangeLog'));   // 0.18.22
 const MetaProfiles = lazy(() => import('@/pages/meta/MetaProfiles'));
@@ -135,6 +136,7 @@ export default function App() {
           <Route path="integracoes/google-ads" element={A(<IntegrationGoogle />)} />
           <Route path="integracoes/meta-ads" element={A(<IntegrationMeta />)} />
           <Route path="integracoes/ad-manager" element={A(<IntegrationGam />)} />
+          <Route path="integracoes/publeno" element={A(<IntegrationPubleno />)} />
           {/* 0.18.6 · Relatórios de todas as contas (só Admin/SuperAdmin) */}
           <Route path="relatorios/meta-ads" element={A(<AdminReports key="meta" platform="meta" />)} />
           <Route path="relatorios/google-ads" element={A(<AdminReports key="google-ads" platform="google-ads" />)} />

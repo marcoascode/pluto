@@ -20,7 +20,7 @@
  */
 import { config } from '../../config.js';
 import { one, q } from '../../db.js';
-import { domainResolver, emptyFact, parseUrl, replaceFacts, setAccountStatus, statusFromError, urlCache, type Fact } from './common.js';
+import { domainResolver, emptyFact, parseUrl, replaceFacts, revenueOwner, setAccountStatus, statusFromError, urlCache, type Fact } from './common.js';
 import { requestJson, sleep, SyncError } from './http.js';
 import { retentionChannel } from '../metrics.js';
 import { trackerCarve } from '../tracker.js';
@@ -668,6 +668,7 @@ async function runNetwork(net: { id: string; external_id: string; name: string }
   const facts: Fact[] = [];
   // descartes, agrupados para o aviso final da rede (setAccountStatus): linhas e receita (USD) de cada caso
   const noSite = { rows: 0, revenue: 0 };                                       // SITE vazio/inválido na API
+  const publenoSkip = { rows: 0 };                                               // 0.18.31: domínio × dia com receita pela Publeno
   const unlinked = new Map<string, { rows: number; revenue: number }>();        // domínio sem rede do Ad Manager (gam_account_id nulo)
   const otherNet = new Map<string, { rows: number; revenue: number }>();        // domínio ligado a OUTRA rede
   const bump = (m: Map<string, { rows: number; revenue: number }>, host: string, rev: number) => { const x = m.get(host) ?? { rows: 0, revenue: 0 }; x.rows++; x.revenue += rev; m.set(host, x); };
@@ -685,6 +686,9 @@ async function runNetwork(net: { id: string; external_id: string; name: string }
     // VALIDAÇÃO ESTRITA da rede (fim do claimGam): o domínio só recebe receita da rede ligada a ele manualmente
     // em Domínios (domains.gam_account_id). Nada de UPDATE automático aqui.
     if (domain.gam !== net.id) { if (count) bump(domain.gam ? otherNet : unlinked, domain.hostname, v.revenueUsd); return null; }
+    // 0.18.31: domínio × dia com a receita pela Publeno (Integrações → Publeno): o Ad Manager não grava (nem conta como aviso).
+    // replaceFacts continua apagando as linhas 'gam' desse domínio na janela, então não sobra receita duplicada.
+    if (revenueOwner(domain, day) === 'publeno') { if (count) publenoSkip.rows++; return null; }
     const path = iPath >= 0 ? str(d[iPath]) : iUrl >= 0 ? urlPath(str(d[iUrl])) : '';
     const country = str(d[2]).toUpperCase() || 'ZZ';
     return { d, day, domain, path, country, v, bucket: `${day}|${domain.id}|${country}|${path}` };
@@ -893,7 +897,7 @@ async function runNetwork(net: { id: string; external_id: string; name: string }
   ].filter(Boolean).join(' · ');
   // URL é informativo (não deixa a rede amarela): sem caminho, a tela URLs mostra "(sem URL)"
   const urlNote = !keys.some((k) => k.role === 'path') && !pathKv && !urlDim && config.gamKeys.path
-    ? `URLs: sem o key-value "${config.gamKeys.path}" nos relatórios a receita fica em "(sem URL)". O site manda googletag.pubads().setTargeting('${config.gamKeys.path}', location.pathname) (o rastreador do Pluto v1.3.1 já faz isso) e o key fica marcado como Key-values aprimorados`
+    ? `URLs: sem o key-value "${config.gamKeys.path}" nos relatórios a receita fica em "(sem URL)". O site manda googletag.pubads().setTargeting('${config.gamKeys.path}', location.pathname) (o rastreador do Pluto v1.3.1 ou mais novo já faz isso) e o key fica marcado como Key-values aprimorados`
     : '';
   const modeNote = [
     ekvUsed.length ? `Key-values aprimorados (EKV): ${ekvUsed.map((k) => k.adTagName).join(', ')}`
@@ -903,6 +907,7 @@ async function runNetwork(net: { id: string; external_id: string; name: string }
     shareNote,
     trk.campaigns ? `rastreador do Pluto: ${trk.campaigns} campanhas, ${usd(trk.revenue)} atribuídos por estimativa (impressões × eCPM do site)` : '',
     auxUnit.size ? `${[...auxUnit].map((l) => l.replace('pluto-sync-', '').replace('kv', 'utm_content').replace('source', 'utm_source').replace('path', 'page_path')).join(', ')} por bloco de anúncios → site` : '',
+    publenoSkip.rows ? `${publenoSkip.rows} linhas de domínios com a receita pela Publeno ficaram com a Publeno` : '',
     srcKv ? `retenção por ${srcKv.adTagName} (${retentionRows} linhas de push/whatsapp/outros)`
       : keys.some((k) => k.role === 'source') ? `retenção por ${config.gamKeys.source} (${ekvUsed.some((k) => k.role === 'source') ? 'EKV' : 'dimensão'})`
       : config.gamKeys.source ? `retenção: key "${config.gamKeys.source}" não encontrado nos relatórios do Ad Manager` : '',
