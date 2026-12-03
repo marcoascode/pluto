@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.54
+- **Correção · Criar campanha Meta com conversão personalizada**: o Conjunto de anúncios era recusado pela Meta com "Objeto promovido inválido" (#100/1885014), porque o assistente mandava a conversão no promoted_object pelo ID (custom_conversion_id), que a Meta não aceita na criação. Agora o Pluto lê a conversão escolhida (tipo do evento e regra) com o token do Perfil e envia Pixel + tipo do evento (ou OTHER) + a regra dela (pixel_rule), como o Gestor de mídia da Agência já faz desde a 0.18.43. Conversão cuja regra não pode ser lida pela API é recusada antes de publicar, com o nome dela. Evento padrão e evento personalizado do Pixel seguem como antes.
+
 ## 0.18.53
 - **Correção · "Não foi possível abrir a LP: fetch failed"** (Gerar com IA do bloco rewarded, bloco automático ao publicar a LP e leitura da LP pelo Gestor de mídia): o Pluto se identificava como "Mozilla/5.0 (compatible; PlutoAgency/1.0)", e o anti-bot do servidor de alguns sites derruba a conexão de quem se apresenta assim. Agora se identifica como "PlutoAgency/1.0 (+https://app.plutomidia.com.br)" e tenta uma segunda identificação se a conexão cair. Quando ainda assim falhar, o erro diz o motivo (conexão derrubada, domínio não encontrado, certificado, tempo esgotado) em vez de "fetch failed".
 - O texto da LP lido pela IA decodifica setas e caracteres especiais (ex.: o "&rarr;" do botão do "algo a mais").

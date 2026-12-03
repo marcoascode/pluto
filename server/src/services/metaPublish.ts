@@ -8,8 +8,8 @@
  * - Campanha/Conjunto falharam → nada útil foi criado: desfaz a campanha (DELETE) se rollback estiver ligado.
  *   Um anúncio falhar não derruba os demais: a execução fica "partial" com o detalhe de cada falha.
  * - Dataset (pixel) → promoted_object do Conjunto · Evento de Conversão → tracking_specs dos Anúncios (quando ativado).
- *   O evento pode ser padrão (custom_event_type), conversão personalizada (custom_conversion_id) ou evento personalizado
- *   do Pixel (custom_event_type OTHER + custom_event_str).
+ *   O evento pode ser padrão (custom_event_type), conversão personalizada (custom_event_type + pixel_rule com a regra dela)
+ *   ou evento personalizado do Pixel (custom_event_type OTHER + custom_event_str).
  */
 import { one, q } from '../db.js';
 import { HttpError } from '../lib/http.js';
@@ -60,6 +60,8 @@ export interface PublishPlan {
     /** Evento padrão (custom_event_type) — ou o tipo da conversão personalizada. */
     conversionEvent: string | null;
     customConversionId: string | null;
+    /** Regra da conversão personalizada (JSON em texto, lida da Meta ao validar) — vai como pixel_rule. */
+    customConversionRule: string | null;
     /** Nome do evento personalizado do Pixel (fbq('trackCustom', nome)). */
     customEventName: string | null;
   };
@@ -83,10 +85,19 @@ export async function loadRun(userId: string, runId: string) {
 }
 export const listRuns = (userId: string, limit = 30) => q(`SELECT ${RUN_COLS} FROM meta_campaign_runs WHERE user_id = $1 ORDER BY id DESC LIMIT $2`, [userId, limit]);
 
-/** promoted_object do Conjunto: Pixel + evento padrão, conversão personalizada ou evento personalizado. */
+/**
+ * promoted_object do Conjunto: Pixel + evento padrão, conversão personalizada ou evento personalizado.
+ * Conversão personalizada vai como pixel + tipo do evento dela (ou OTHER) + a regra dela (pixel_rule): com custom_conversion_id
+ * a Meta recusa o conjunto ("Objeto promovido inválido", #100/1885014). Ao ler o conjunto de volta, custom_conversion_id aparece,
+ * mas é derivado da regra.
+ */
 export function promotedObject(t: PublishPlan['tracking']): Record<string, string> {
   const o: Record<string, string> = { pixel_id: t.datasetId! };
-  if (t.customConversionId) { o.custom_conversion_id = t.customConversionId; if (t.conversionEvent) o.custom_event_type = t.conversionEvent; }
+  if (t.customConversionId) {
+    if (!t.customConversionRule) throw new Error(`a conversão personalizada ${t.customConversionId} não tem regra legível pela API`);
+    o.custom_event_type = t.conversionEvent ?? 'OTHER';
+    o.pixel_rule = t.customConversionRule;
+  }
   else if (t.customEventName) { o.custom_event_type = 'OTHER'; o.custom_event_str = t.customEventName; }
   else if (t.conversionEvent) o.custom_event_type = t.conversionEvent;
   return o;
@@ -170,8 +181,11 @@ async function run(plan: PublishPlan) {
     };
     if (a.startTime) body.start_time = a.startTime;
     if (a.endTime) body.end_time = a.endTime;
-    if (t.linkToAdSet && t.datasetId) body.promoted_object = promotedObject(t);
-    const set = await step(1, () => graphPost<{ id: string }>(token, `${act}/adsets`, body));
+    // promoted_object montado dentro da etapa: uma conversão sem regra vira falha registrada do Conjunto, não exceção solta
+    const set = await step(1, async () => {
+      if (t.linkToAdSet && t.datasetId) body.promoted_object = promotedObject(t);
+      return graphPost<{ id: string }>(token, `${act}/adsets`, body);
+    });
     adsetId = set?.id ?? null;
     if (adsetId) await q(`UPDATE meta_campaign_runs SET meta_campaign_id = $2, meta_adset_id = $3 WHERE id = $1`, [runId, campaignId, adsetId]);
   } else { await skipRest(1); }

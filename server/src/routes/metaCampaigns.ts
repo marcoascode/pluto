@@ -248,13 +248,16 @@ metaCampaignsRouter.post('/profiles/:id/campaigns/publish', async (req, res) => 
     throw new HttpError(422, 'invalid_input', 'adset.optimizationGoal OFFSITE_CONVERSIONS exige tracking.datasetId, tracking.linkDatasetToAdSet = true e o evento de conversão.');
   if ((t.customConversionId || t.customEventName) && !t.datasetId) throw new HttpError(422, 'invalid_input', 'tracking.datasetId: obrigatório para usar um evento personalizado.');
 
-  // conversão personalizada: precisa existir, estar ativa e pertencer ao Pixel escolhido; o tipo dela vai no promoted_object
+  // conversão personalizada: precisa existir, estar ativa e pertencer ao Pixel escolhido; o tipo e a regra dela vão no promoted_object
   let conversionEvent: string | null = t.conversionEvent ?? null;
+  let customConversionRule: string | null = null;
   if (t.customConversionId) {
     const cc = await getCustomConversion(p.token, t.customConversionId).catch((e) => { throw toHttpError(e); });
     if (cc.archived) throw new HttpError(422, 'custom_conversion_archived', `A conversão personalizada "${cc.name}" está arquivada na Meta.`);
     if (cc.pixelId && cc.pixelId !== t.datasetId) throw new HttpError(422, 'custom_conversion_pixel', `A conversão personalizada "${cc.name}" pertence a outro Pixel (${cc.pixelId}). Escolha o Dataset dela.`);
-    conversionEvent = cc.eventType;
+    if (!cc.rule) throw new HttpError(422, 'custom_conversion_rule', `A regra da conversão personalizada "${cc.name}" não pôde ser lida pela API da Meta com o token deste Perfil.`);
+    conversionEvent = cc.eventType ?? 'OTHER';
+    customConversionRule = cc.rule;
   }
 
   let budget = b.adset.dailyBudget;
@@ -311,7 +314,7 @@ metaCampaignsRouter.post('/profiles/:id/campaigns/publish', async (req, res) => 
     },
     tracking: {
       datasetId: t.datasetId ?? null, linkToAdSet: t.linkDatasetToAdSet, linkToAds: t.linkPixelToAds,
-      conversionEvent, customConversionId: t.customConversionId ?? null, customEventName: t.customEventName ?? null,
+      conversionEvent, customConversionId: t.customConversionId ?? null, customConversionRule, customEventName: t.customEventName ?? null,
     },
     ads,
   });

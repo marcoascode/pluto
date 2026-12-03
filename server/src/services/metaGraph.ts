@@ -163,15 +163,22 @@ const PIXEL_STANDARD = new Set(['PageView', 'ViewContent', 'Search', 'AddToCart'
   'CompleteRegistration', 'Contact', 'CustomizeProduct', 'Donate', 'FindLocation', 'Schedule', 'StartTrial', 'SubmitApplication', 'Subscribe',
   'Microdata', 'SubscribedButtonClick', 'PageLeave', 'InputData']);
 
-export interface MetaCustomConversion { id: string; name: string; eventType: string | null; pixelId: string | null; archived: boolean }
-const toConversion = (c: any): MetaCustomConversion => ({ id: String(c.id), name: c.name ?? '', eventType: c.custom_event_type ?? null, pixelId: c.pixel?.id ? String(c.pixel.id) : null, archived: !!c.is_archived });
+export interface MetaCustomConversion {
+  id: string; name: string; eventType: string | null; pixelId: string | null; archived: boolean;
+  /** Regra da conversão (JSON em texto), vai como pixel_rule no promoted_object. Só vem em getCustomConversion. */
+  rule: string | null;
+}
+const toConversion = (c: any): MetaCustomConversion => ({
+  id: String(c.id), name: c.name ?? '', eventType: c.custom_event_type ?? null, pixelId: c.pixel?.id ? String(c.pixel.id) : null, archived: !!c.is_archived,
+  rule: typeof c.rule === 'string' && c.rule ? c.rule : null,
+});
 
 /** Conversões personalizadas da conta de anúncios (Gerenciador de Eventos → Conversões personalizadas). */
 export async function listCustomConversions(token: string, accountId: string): Promise<MetaCustomConversion[]> {
   return (await graphList<any>(token, `act_${norm(accountId)}/customconversions`, { fields: 'id,name,custom_event_type,is_archived,pixel{id}' })).map(toConversion);
 }
 export async function getCustomConversion(token: string, id: string): Promise<MetaCustomConversion> {
-  return toConversion(await graphGet<any>(token, id, { fields: 'id,name,custom_event_type,is_archived,pixel{id}' }));
+  return toConversion(await graphGet<any>(token, id, { fields: 'id,name,custom_event_type,rule,is_archived,pixel{id}' }));
 }
 
 /** Eventos personalizados recebidos pelo Pixel nos últimos `days` dias (estatística agregada por evento), mais recebidos primeiro. */
