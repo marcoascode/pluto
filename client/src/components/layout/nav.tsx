@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined';
 import type { Capability } from '@/types/api';
 import SpaceDashboardOutlinedIcon from '@mui/icons-material/SpaceDashboardOutlined';
 import TableChartOutlinedIcon from '@mui/icons-material/TableChartOutlined';
@@ -31,7 +32,7 @@ import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 import RequestQuoteOutlinedIcon from '@mui/icons-material/RequestQuoteOutlined';
 
-export interface NavItem { to: string; label: string; icon: ReactElement; cap?: Capability; manager?: boolean; metaCampaigns?: boolean; /** 0.18.14: só com a flag do Fluxo de caixa */ cashflow?: boolean; /** 0.18.26: só com a flag da Agência Autônoma */ agency?: boolean; /** 0.18.9: só para o Gerente (o Admin acessa pelo menu Administração) */ gerente?: boolean }
+export interface NavItem { to: string; label: string; icon: ReactElement; cap?: Capability; manager?: boolean; metaCampaigns?: boolean; /** 0.18.14: só com a flag do Fluxo de caixa */ cashflow?: boolean; /** 0.18.26: só com a flag da Agência Autônoma */ agency?: boolean; /** 0.18.9: só para o Gerente (o Admin acessa pelo menu Administração) */ gerente?: boolean; /** 0.18.44: contador ao lado do item */ badge?: 'agencyNotifications' }
 export interface NavSub { title: string; items: NavItem[] }
 export interface NavGroup { title: string | null; items: NavItem[]; /** 0.18.37: subgrupos dentro da seção (ex.: Relatórios → Domínios, Monetização) */ subs?: NavSub[] }
 /* 0.18.37 · ordem do menu: Dashboard · Relatórios (com Domínios e Monetização) · Atribuição · Campanhas · Agência Autônoma · Administração */
@@ -60,6 +61,7 @@ export const NAV_MAIN: NavGroup[] = [
     { to: '/criar-campanha-meta', label: 'Criar campanhas Meta', icon: <AutoAwesomeOutlinedIcon />, metaCampaigns: true },
   ] },
   { title: 'Agência Autônoma', items: [
+    { to: '/agencia/avisos', label: 'Central de avisos', icon: <NotificationsNoneOutlinedIcon />, agency: true, badge: 'agencyNotifications' },
     { to: '/agencia/sites', label: 'Sites da Agência', icon: <SmartToyOutlinedIcon />, agency: true },
     { to: '/agencia/skills', label: 'Skills dos agentes', icon: <PsychologyOutlinedIcon />, agency: true },
     { to: '/agencia/testes-rewarded', label: 'Testes de gatilho', icon: <ScienceOutlinedIcon />, agency: true },

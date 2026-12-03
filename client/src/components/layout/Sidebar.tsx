@@ -1,4 +1,5 @@
-import { Avatar, Box, Collapse, IconButton, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Stack, Tooltip, Typography } from '@mui/material';
+import { useAgencyNotifications } from '@/hooks/queries';
+import { Avatar, Badge, Box, Collapse, IconButton, List, ListItemButton, ListItemIcon, ListItemText, ListSubheader, Stack, Tooltip, Typography } from '@mui/material';
 import ChevronLeftRoundedIcon from '@mui/icons-material/ChevronLeftRounded';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded';
@@ -19,6 +20,10 @@ export function Sidebar({ mini, onNavigate }: { mini: boolean; onNavigate?: () =
   const { pathname } = useLocation();
   const { user, isAdmin, canFinance, can, canMetaCampaigns, canCashflow, canAgency } = useAuth();
   const { prefs, update } = usePrefs();
+  // 0.18.44 · avisos não lidos da Agência (atualiza a cada minuto)
+  const { data: notes } = useAgencyNotifications(true, !!canAgency);
+  const badgeOf = (it: NavItem) => (it.badge === 'agencyNotifications' ? notes?.unread ?? 0 : 0);
+  const badgeColor = notes?.unreadCritical ? 'error' : 'warning';
   const [adminOpen, setAdminOpen] = useState(true);
   const open = adminOpen || ['/admin', '/finance', '/fluxo-caixa', '/faturas'].some((p) => pathname.startsWith(p));
   const gestor = user?.role === 'gestor';
@@ -29,7 +34,7 @@ export function Sidebar({ mini, onNavigate }: { mini: boolean; onNavigate?: () =
   const item = (it: NavItem) => (
     <Tooltip key={it.to} title={mini ? it.label : ''} placement="right">
       <ListItemButton component={NavLink} to={it.to} selected={isActive(pathname, it.to)} onClick={onNavigate} sx={{ mb: 0.25, justifyContent: mini ? 'center' : 'flex-start' }}>
-        <ListItemIcon>{it.icon}</ListItemIcon>{!mini && <ListItemText primary={it.label} slotProps={{ primary: { sx: { fontSize: 13.5 } } }} />}
+        <ListItemIcon>{badgeOf(it) ? <Badge badgeContent={badgeOf(it)} color={badgeColor} max={99}>{it.icon}</Badge> : it.icon}</ListItemIcon>{!mini && <ListItemText primary={it.label} slotProps={{ primary: { sx: { fontSize: 13.5 } } }} />}
       </ListItemButton>
     </Tooltip>
   );

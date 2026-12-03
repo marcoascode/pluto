@@ -287,6 +287,9 @@ export const agencyApi = {
   syncCosts: () => api.post<{ status: 'started' | 'queued' }>('/agency/costs/sync', {}),
   /* 0.18.39 · Atividade dos agentes */
   activity: (siteId: string) => api.get<T.ArbActivity>(`/agency/sites/${siteId}/activity`),
+  notifications: (unread = false) => api.get<T.ArbNotifications>('/agency/notifications', unread ? { unread: '1' } : {}),
+  readNotifications: (b: { ids: string[] } | { all: true }) => api.post<{ ok: true }>('/agency/notifications/read', b),
+  releaseRisk: (a: { siteId: string; kind: T.ArbRiskKind }) => api.post<{ ok: true }>(`/agency/sites/${a.siteId}/risk/release`, { kind: a.kind }),
   setTaskStatus: (a: { id: string; status: Exclude<T.ArbTaskStatus, 'failed' | 'review'>; note?: string }) => { const { id, ...b } = a; return api.put<{ ok: true }>(`/agency/tasks/${id}`, b); },
   publishTask: (a: { id: string; approvedIds: string[] }) => api.post<{ metaCampaignId: string; adsetIds: string[]; adIds: string[]; startTime: string }>(`/agency/tasks/${a.id}/publish`, { approvedIds: a.approvedIds }),
   regenerateTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/regenerate`, {}),

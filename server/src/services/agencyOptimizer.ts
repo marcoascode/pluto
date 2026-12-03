@@ -31,7 +31,7 @@ import { decrypt } from '../lib/crypto.js';
 import { today } from '../lib/dates.js';
 import { aggregate } from './metrics.js';
 import { graphGet, graphList, graphPost, toHttpError } from './metaGraph.js';
-import { activeSites, agentEvent, brl, pct, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
+import { activeSites, agentEvent, brl, holdText, notify, pct, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
 import { HttpError } from '../lib/http.js';
 import { SyncError } from './sync/http.js';
 import type { JobResult } from './sync/index.js';
@@ -140,7 +140,8 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
   const roi = camp?.roi ?? null;
   const metrics: Record<string, unknown> = { from, to, spendBrl: spend, revenueBrl: camp?.revenueBrl ?? 0, profitBrl: camp?.profit ?? 0, roiPct: roi, minRoiPct: site.min_roi_pct, activeAds: ads.length, hoursInWindow: Math.round(hours) };
   const roiText = `ROI ${pct(roi)} (mínimo ${pct(site.min_roi_pct)}) com ${brl(spend)} de gasto desde ${from.split('-').reverse().join('/')}`;
-  const scaleOn = p.scaleMinRoiPct != null && p.scaleStepBrl != null && p.scaleMinRoiPct > site.min_roi_pct;
+  // 0.18.44: site travado pelo Guardião de risco não escala (os cortes continuam)
+  const scaleOn = p.scaleMinRoiPct != null && p.scaleStepBrl != null && p.scaleMinRoiPct > site.min_roi_pct && !holdText(site.risk_holds);
 
   // 0 · cópia criada pela escala por duplicação, na primeira análise: o ROI justifica a cópia?
   const origin = await one<{ meta_campaign_id: string }>(`
@@ -314,6 +315,7 @@ async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInp
   } catch (e) {
     const msg = errText(e);
     await record('failed', msg);
+    await notify(site.id, 'optimizer', 'warn', `Otimizador não conseguiu ${verb}: ${site.hostname}`, `${msg}. Decisão: ${x.reason}`, { dedupeKey: `fail:${x.objectId}:${x.action}`, everyHours: 24 }).catch(() => {});
     await agentEvent(site.id, 'optimizer', 'error', `Não consegui ${verb} na Meta (${msg}). Decisão: ${x.reason}`, { dedupeKey: `fail:${x.objectId}:${x.action}`, everyHours: 6, data: x.metrics });
     return 'failed';
   }
@@ -324,6 +326,7 @@ async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInp
     await q(`UPDATE ads SET status = 'ADSET_PAUSED' WHERE ad_group_id IN (SELECT id FROM ad_groups WHERE campaign_id = $1 AND external_id = $2) AND status = 'ACTIVE'`, [x.campaign.id, x.objectId]);
   }
   await record('ok', null);
+  if (x.action !== 'pause_ad') await notify(site.id, 'optimizer', 'info', `${done}: ${site.hostname}`, x.reason).catch(() => {});
   const extra = x.action === 'scale_duplicate' && x.budget?.objectId ? ` Cópia criada: campanha ${x.budget.objectId}.` : '';
   await agentEvent(site.id, 'optimizer', 'action', `${done}: ${x.reason}${extra}`, { data: x.metrics });
   return 'acted';

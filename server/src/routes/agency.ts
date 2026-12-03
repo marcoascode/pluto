@@ -22,6 +22,9 @@
  *  …/rewarded                                   0.18.35 · quiz do rewarded por LP (ver routes/agencyRewarded.ts)
  *  GET    /agency/sites/:id/activity            0.18.39 · Atividade dos agentes: fila de tarefas, eventos, ações do Otimizador e jobs
  *  PUT    /agency/tasks/:tid                    0.18.39 · muda o status de uma tarefa (pending | in_progress | done | cancelled)
+ *  GET    /agency/notifications                 0.18.44 · central de avisos (?unread=1 só os não lidos)
+ *  POST   /agency/notifications/read            0.18.44 · marca avisos como lidos ({ ids } ou { all: true })
+ *  POST   /agency/sites/:id/risk/release        0.18.44 · libera uma trava do Guardião de risco ({ kind })
  *  POST   /agency/agents/run                    0.18.39 · roda agora o Orquestrador, o Otimizador ou o Gestor de mídia
  *  POST   /agency/tasks/:tid/publish            0.18.43 · aprova os anúncios escolhidos de um Novo teste e publica na Meta
  *  POST   /agency/tasks/:tid/regenerate         0.18.43 · reprova os anúncios gerados e devolve a tarefa à fila para gerar de novo
@@ -30,6 +33,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { one, q, tx } from '../db.js';
 import { encrypt } from '../lib/crypto.js';
+import { addDays, today } from '../lib/dates.js';
 import { conflict, HttpError, notFound, parse } from '../lib/http.js';
 import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
 import { publishTask } from '../services/agencyMediaBuyer.js';
@@ -102,10 +106,10 @@ const SITE_SQL = `
          s.publeno_confirmed, s.wp_url, s.wp_username, s.wp_app_password_enc, s.meta_business_id, s.meta_system_user_id, s.meta_system_user_name,
          s.meta_token_enc, s.meta_ad_account_id, s.meta_page_id, s.meta_pixel_id, s.meta_domain_verified, s.google_ads_customer_id,
          s.image_provider, s.image_api_key_enc, s.anthropic_api_key_enc, s.anthropic_api_key_id, s.anthropic_api_key_name, s.ai_monthly_cap_usd, s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time,
-         s.min_roi_pct, s.test_budget_brl, s.status, s.notes, s.checks, s.created_at, s.updated_at,
+         s.min_roi_pct, s.test_budget_brl, s.status, s.notes, s.checks, s.risk_holds, s.created_at, s.updated_at,
          (SELECT x.rev_share FROM domain_rev_shares x WHERE x.domain_id = s.domain_id AND x.valid_from <= current_date ORDER BY x.valid_from DESC LIMIT 1) AS rev_share
     FROM arb_sites s JOIN domains d ON d.id = s.domain_id LEFT JOIN integration_accounts ga ON ga.id = s.gam_account_id`;
-type Row = SiteRow & { gam_account_name: string | null; campaign_start_time: string; min_roi_pct: number; test_budget_brl: number; status: string; notes: string | null; created_at: Date; updated_at: Date; rev_share: number | null };
+type Row = SiteRow & { risk_holds: Record<string, unknown> | null; gam_account_name: string | null; campaign_start_time: string; min_roi_pct: number; test_budget_brl: number; status: string; notes: string | null; created_at: Date; updated_at: Date; rev_share: number | null };
 
 async function loadSite(siteId: string): Promise<Row> {
   const r = await one<Row>(`${SITE_SQL} WHERE s.id = $1`, [siteId]);
@@ -126,6 +130,7 @@ async function toApi(r: Row) {
     hasAnthropicApiKey: !!r.anthropic_api_key_enc, anthropicKeyId: r.anthropic_api_key_id, anthropicKeyName: r.anthropic_api_key_name,
     aiMonthlyCapUsd: r.ai_monthly_cap_usd, operationStartDate: r.operation_start_date, campaignStartTime: r.campaign_start_time,
     minRoiPct: r.min_roi_pct, testBudgetBrl: r.test_budget_brl, status: r.status, notes: r.notes,
+    riskHolds: r.risk_holds ?? {},
     checks: r.checks ?? {}, checklist: items, ready: items.every((i) => i.status === 'ok'),
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
@@ -356,7 +361,7 @@ agencyRouter.post('/costs/sync', superAdminOnly, async (_req, res) => {
 });
 
 /* ---------------- 0.18.39 · Atividade dos agentes ---------------- */
-const AGENT_JOBS = ['agency.orchestrator', 'agency.optimizer', 'agency.media-buyer'] as const;
+const AGENT_JOBS = ['agency.orchestrator', 'agency.optimizer', 'agency.media-buyer', 'agency.risk-guardian'] as const;
 
 agencyRouter.get('/sites/:id/activity', async (req, res) => {
   const sid = parse(id, req.params.id);
@@ -415,6 +420,37 @@ agencyRouter.post('/tasks/:tid/regenerate', superAdminOnly, async (req, res) => 
   if (!t) throw conflict('task_not_review', 'A tarefa não está aguardando revisão.');
   await q(`UPDATE arb_ad_drafts SET status = 'rejected' WHERE task_id = $1`, [tid]);
   requestRun('agency.media-buyer');
+  res.json({ ok: true });
+});
+
+agencyRouter.get('/notifications', async (req, res) => {
+  const unread = req.query.unread === '1';
+  const items = await q(`
+    SELECT n.id::text, n.site_id::text AS "siteId", d.hostname, n.source, n.severity, n.title, n.message, n.link, n.created_at AS "createdAt",
+           n.read_at AS "readAt", u.name AS "readByName"
+      FROM arb_notifications n LEFT JOIN arb_sites s ON s.id = n.site_id LEFT JOIN domains d ON d.id = s.domain_id LEFT JOIN users u ON u.id = n.read_by
+     ${unread ? 'WHERE n.read_at IS NULL' : ''} ORDER BY n.created_at DESC, n.id DESC LIMIT 200`);
+  const c = await one<{ n: number; critical: number }>(`SELECT count(*)::int AS n, (count(*) FILTER (WHERE severity = 'critical'))::int AS critical FROM arb_notifications WHERE read_at IS NULL`);
+  res.json({ items, unread: c?.n ?? 0, unreadCritical: c?.critical ?? 0 });
+});
+
+agencyRouter.post('/notifications/read', async (req, res) => {
+  const b = parse(z.union([z.object({ ids: z.array(id).min(1).max(500) }), z.object({ all: z.literal(true) })]), req.body);
+  if ('all' in b) await q(`UPDATE arb_notifications SET read_at = now(), read_by = $1 WHERE read_at IS NULL`, [req.user!.id]);
+  else await q(`UPDATE arb_notifications SET read_at = now(), read_by = $1 WHERE read_at IS NULL AND id = ANY($2::bigint[])`, [req.user!.id, b.ids]);
+  res.json({ ok: true });
+});
+
+/** 0.18.44 · Libera uma trava do Guardião de risco. Na trava do GAM, os sinais até ontem ficam dados como conferidos. */
+agencyRouter.post('/sites/:id/risk/release', superAdminOnly, async (req, res) => {
+  const sid = parse(id, req.params.id);
+  const b = parse(z.object({ kind: z.enum(['account', 'spend', 'gam']) }), req.body);
+  await loadSite(sid);
+  await q(`UPDATE arb_sites SET risk_holds = risk_holds - $2::text,
+             risk_gam_released_through = CASE WHEN $2 = 'gam' THEN $3::date ELSE risk_gam_released_through END
+           WHERE id = $1`, [sid, b.kind, addDays(today(), -1)]);
+  await q(`INSERT INTO arb_agent_events (site_id, agent, level, message) VALUES ($1, 'risk-guardian', 'info', $2)`,
+    [sid, `Trava "${b.kind === 'gam' ? 'sinal do GAM' : b.kind === 'spend' ? 'teto de gasto' : 'conta de anúncio'}" liberada por ${req.user!.name ?? 'um SuperAdmin'}.`]);
   res.json({ ok: true });
 });
 

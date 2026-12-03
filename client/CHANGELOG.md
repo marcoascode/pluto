@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.44
+- **Agência Autônoma · Guardião de risco** (job `agency.risk-guardian`, a cada 30 min): confere cada site em operação e **trava** o site quando preciso. Com trava, nenhum teste novo, nenhuma publicação e nenhuma escala; os cortes do Otimizador continuam. As travas aparecem no topo da tela do site.
+  - **Conta de anúncio** desativada, com pagamento pendente, em análise de risco ou encerrando: trava, que sai sozinha quando a conta volta ao normal. Período de carência só gera aviso.
+  - **Anúncios reprovados ou com problema** nas campanhas do site: aviso crítico com o motivo dado pela Meta (uma vez por anúncio).
+  - **Teto de gasto diário por site** (`maxDailySpendBrlPerSite`, desligado por padrão), pelo gasto de hoje na Meta: trava até virar o dia na conta; com `onSpendCap: "pause"`, também pausa as campanhas ativas do site.
+  - **Sinais do GAM** (dia anterior contra a média dos 7 dias antes): eCPM `ecpmDropPct` % abaixo (padrão 40) ou CTR dos anúncios do site `ctrSpikeFactor` × a média (padrão 3, cliques anormais, possível tráfego inválido), com `minImpressions` por dia (padrão 5000). Essa trava só sai quando um SuperAdmin clica **Conferi, liberar** na tela do site.
+- **Central de avisos** (Agência Autônoma → Central de avisos), com contador de não lidos no menu (vermelho quando há aviso crítico): avisos do Guardião de risco, anúncios aguardando revisão, teste que falhou, campanha criada, ações do Otimizador (encerrar, escalar, voltar orçamento) e falhas dele na Meta. Marcar como lido, um a um ou todos.
+- Validado contra a conta 12 (só leitura): situação da conta, anúncios reprovados e gasto do dia. Rotas novas: `GET /agency/notifications`, `POST /agency/notifications/read`, `POST /agency/sites/:id/risk/release`. Migration `045_agencia_guardiao_risco.sql`.
+
 ## 0.18.43
 - **Agência Autônoma · Gestor de mídia executa os testes novos** (job `agency.media-buyer`, a cada 15 min): pega uma tarefa **Novo teste** por site e
   1. **Copywriter** (Claude, chave do site): lê a LP e escreve os anúncios (ângulo, texto principal, título, descrição, botão) no idioma do site, seguindo as Skills Copywriter, Criativos e Revisor de política; no nicho Vagas, sem atributos pessoais nem promessa de emprego. Quantidade = `adsPerAdSet` (padrão 3).

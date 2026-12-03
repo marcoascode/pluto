@@ -13,7 +13,19 @@ export type AgentSite = SiteRow & {
   campaign_start_time: string;   // HH:MM (fuso da conta de anúncio)
   min_roi_pct: number;
   test_budget_brl: number;
+  /** 0.18.44 · travas do Guardião de risco (vazio = sem trava) */
+  risk_holds: RiskHolds;
+  risk_gam_released_through: string | null;
 };
+
+export interface RiskHold { reason: string; at: string; until?: string }
+export type RiskHolds = Partial<Record<'account' | 'spend' | 'gam', RiskHold>>;
+const HOLD_LABEL: Record<string, string> = { account: 'conta de anúncio', spend: 'teto de gasto', gam: 'sinal do GAM' };
+/** Texto das travas ativas do site, ou null sem trava. */
+export function holdText(h: RiskHolds | null | undefined): string | null {
+  const e = Object.entries(h ?? {}).filter(([, v]) => v);
+  return e.length ? e.map(([k, v]) => `${HOLD_LABEL[k] ?? k}: ${v!.reason}`).join('; ') : null;
+}
 
 const SITE_COLS = `
   s.id::text, s.domain_id::text, d.hostname, s.gam_account_id::text, s.niche, s.languages, s.target_geos, s.publeno_confirmed,
@@ -21,7 +33,7 @@ const SITE_COLS = `
   s.meta_ad_account_id, s.meta_page_id, s.meta_pixel_id, s.meta_domain_verified, s.google_ads_customer_id, s.image_provider, s.image_api_key_enc,
   s.anthropic_api_key_enc, s.anthropic_api_key_id, s.anthropic_api_key_name, s.ai_monthly_cap_usd::float AS ai_monthly_cap_usd,
   s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time, s.min_roi_pct::float AS min_roi_pct,
-  s.test_budget_brl::float AS test_budget_brl, s.status, s.checks`;
+  s.test_budget_brl::float AS test_budget_brl, s.status, s.checks, s.risk_holds, s.risk_gam_released_through::text`;
 
 /** Sites com status "Em operação" (a data de início é conferida por cada agente). */
 export function activeSites(): Promise<AgentSite[]> {
@@ -41,6 +53,7 @@ export async function skillParams<T extends object>(key: string): Promise<{ para
   return { params: invalid.length ? {} : (v.params as Partial<T>), version: v.version, invalid };
 }
 
+export type AgentName = 'orchestrator' | 'optimizer' | 'media-buyer' | 'risk-guardian';
 export type EventLevel = 'info' | 'action' | 'warn' | 'error';
 export interface EventOpts {
   /** Mesmo aviso (mesma chave) não é gravado de novo dentro da janela. */
@@ -50,7 +63,7 @@ export interface EventOpts {
 }
 
 /** Grava uma atividade do agente. Devolve false quando o aviso foi suprimido por já ter sido dado na janela. */
-export async function agentEvent(siteId: string | null, agent: 'orchestrator' | 'optimizer' | 'media-buyer', level: EventLevel, message: string, o: EventOpts = {}): Promise<boolean> {
+export async function agentEvent(siteId: string | null, agent: AgentName, level: EventLevel, message: string, o: EventOpts = {}): Promise<boolean> {
   if (o.dedupeKey) {
     const recent = await one<{ id: string }>(
       `SELECT id::text FROM arb_agent_events WHERE site_id IS NOT DISTINCT FROM $1::bigint AND dedupe_key = $2 AND message = $3
@@ -60,6 +73,22 @@ export async function agentEvent(siteId: string | null, agent: 'orchestrator' | 
   }
   await q(`INSERT INTO arb_agent_events (site_id, agent, level, message, data, dedupe_key) VALUES ($1, $2, $3, $4, $5, $6)`,
     [siteId, agent, level, message.slice(0, 2000), o.data == null ? null : JSON.stringify(o.data), o.dedupeKey ?? null]);
+  return true;
+}
+
+/**
+ * 0.18.44 · Aviso na central de avisos da Agência (Skill Notificador). Mesmo aviso (mesma chave) não se repete dentro
+ * da janela. Devolve false quando foi suprimido.
+ */
+export async function notify(siteId: string | null, source: AgentName, severity: 'info' | 'warn' | 'critical', title: string, message: string,
+  o: { link?: string; dedupeKey?: string; everyHours?: number } = {}): Promise<boolean> {
+  if (o.dedupeKey) {
+    const recent = await one(`SELECT 1 FROM arb_notifications WHERE site_id IS NOT DISTINCT FROM $1::bigint AND dedupe_key = $2 AND created_at > now() - make_interval(hours => $3) LIMIT 1`,
+      [siteId, o.dedupeKey, o.everyHours ?? 24]);
+    if (recent) return false;
+  }
+  await q(`INSERT INTO arb_notifications (site_id, source, severity, title, message, link, dedupe_key) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [siteId, source, severity, title.slice(0, 200), message.slice(0, 2000), o.link ?? (siteId ? `/agencia/sites/${siteId}` : null), o.dedupeKey ?? null]);
   return true;
 }
 
