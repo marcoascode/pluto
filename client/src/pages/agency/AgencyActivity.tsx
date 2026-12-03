@@ -37,6 +37,11 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
   const inv = [qk.agencyActivity(siteId)];
   const run = useAdminMutation(agencyApi.runAgent, inv);
   const setTask = useAdminMutation(agencyApi.setTaskStatus, inv);
+  const topic = useAdminMutation(agencyApi.requestTopic, inv);
+  const doTopic = () => topic.mutate({ siteId, needed: 1 }, {
+    onSuccess: (r) => { setMsg(`Pesquisa de pauta pedida (tarefa #${r.taskId}). A cadeia de conteúdo já começou: a pauta escolhida e a LP aparecem na fila em alguns minutos.`); setTimeout(() => refetch(), 5000); },
+    onError: (e) => setMsg(errMsg(e, 'Não foi possível pedir a pauta.')),
+  });
 
   const doRun = (job: ArbAgentJob['id']) => run.mutate(job, {
     onSuccess: () => { setMsg('Execução iniciada. A atividade atualiza em instantes.'); setTimeout(() => refetch(), 5000); },
@@ -66,6 +71,7 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
                   {!j.enabled ? 'Desligado no agendador.' : `A cada ${j.everyMinutes} min · última execução ${j.lastRunAt ? relTime(j.lastRunAt) : 'ainda não houve'}${j.lastStatus === 'failed' ? ' (falhou)' : ''}`}
                 </Typography>
                 {j.lastMessage && <Typography variant="caption" component="div" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{j.lastMessage}</Typography>}
+                {j.id === 'agency.content' && isSuperAdmin && siteActive && <Button size="small" variant="outlined" sx={{ mt: 0.75 }} disabled={topic.isPending || !j.enabled} onClick={doTopic}>{topic.isPending ? 'Pedindo…' : 'Pedir pauta agora'}</Button>}
               </Box>
             ))}
           </Stack>

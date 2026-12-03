@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.48
+- **Agência Autônoma · "Pedir pauta agora"** (Atividade dos agentes → Cadeia de conteúdo, SuperAdmin): abre a tarefa Nova pauta do site e roda a cadeia na hora, sem esperar o Orquestrador perceber falta de LP. Recusa se já houver pesquisa de pauta na fila. Rota nova `POST /agency/sites/:id/topics/request`.
+- A cadeia de conteúdo passa a rodar em todo site "Em operação", mesmo antes da data de início da operação: pauta e LP não gastam mídia, e assim as LPs ficam prontas antes das campanhas.
+
 ## 0.18.47
 - **Rewarded das LPs · aba "Copiar para a Publeno" em cards**: o painel da Publeno não importa JSON, então o botão "Copiar JSON do bloco" saiu. Agora há um card por seção da tela Configurar Rewarded Video, com cada campo na ordem do painel: campos de texto com o valor e o botão de copiar (o que já foi copiado fica marcado, para saber onde parou) e seletores com a opção a escolher. No quiz, cada resposta mostra para onde leva no fluxograma.
 - A Frequência do bloco segue o parâmetro `frequency` da Skill Configurador do rewarded (intervalo para o bloco voltar ao mesmo visitante), definido uma vez por LP na geração do bloco.

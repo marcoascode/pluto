@@ -16,7 +16,6 @@ import { config } from '../config.js';
 import { one, q } from '../db.js';
 import { decrypt } from '../lib/crypto.js';
 import { HttpError } from '../lib/http.js';
-import { today } from '../lib/dates.js';
 import { logClaudeCall } from './apiCallLog.js';
 import { GEO, LANG_ID, wpBase } from './agencyChecks.js';
 import { activeSites, agentEvent, aiSpendThisMonth, holdText, notify, skillParams, type AgentSite } from './agencyAgents.js';
@@ -37,8 +36,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 interface Task { id: string; kind: 'new_topic' | 'new_lp'; title: string; payload: Record<string, any> }
 
 export async function runAgencyContent(): Promise<JobResult> {
-  const day = today();
-  const sites = (await activeSites()).filter((s) => s.operation_start_date && s.operation_start_date <= day);
+  // 0.18.48: conteúdo é preparação (sem gasto de mídia): roda em todo site com status "Em operação", mesmo antes da data de início
+  const sites = await activeSites();
   if (!sites.length) return { status: 'skipped', message: 'nenhum site da Agência em operação' };
   const notes: string[] = [];
   let failed = 0;
