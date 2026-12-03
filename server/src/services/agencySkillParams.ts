@@ -61,7 +61,17 @@ const optimizer = z.object({
   minHoursBeforeAction: int(6, 168),
   minSpendBrl: z.number().positive('use um valor maior que zero').max(100_000, 'máximo 100000'),
   hoursBetweenActions: int(1, 168),
-}).partial().strict();
+  /** 0.18.40 · escala: liga quando scaleMinRoiPct e scaleStepBrl estão preenchidos */
+  scaleMinRoiPct: z.number().min(0, 'mínimo 0').max(10_000, 'máximo 10000'),
+  scaleStepBrl: z.number().positive('use um valor maior que zero').max(100_000, 'máximo 100000'),
+  scaleMaxBudgetBrl: z.number().positive('use um valor maior que zero').max(1_000_000, 'máximo 1000000'),
+  onScaleDecline: z.enum(['revert', 'pause']),
+  scaleCooldownHours: int(1, 720),
+}).partial().strict().superRefine((p, ctx) => {
+  const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+  if ((p.scaleMinRoiPct == null) !== (p.scaleStepBrl == null)) add(p.scaleMinRoiPct == null ? 'scaleMinRoiPct' : 'scaleStepBrl', 'a escala precisa dos dois: scaleMinRoiPct (ROI que libera o aumento) e scaleStepBrl (quanto aumentar, em R$)');
+  if (p.scaleMaxBudgetBrl != null && p.scaleStepBrl != null && p.scaleMaxBudgetBrl < p.scaleStepBrl) add('scaleMaxBudgetBrl', 'o teto do orçamento é menor que o passo de aumento');
+});
 
 /** 0.18.39 · Orquestrador no agendador: tamanho do portfólio de testes por site. */
 const orchestrator = z.object({
@@ -146,6 +156,11 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'minHoursBeforeAction', type: '6 a 168', description: 'Horas mínimas de dados (desde o início da campanha ou da última ação) antes de decidir (padrão 24).' },
     { key: 'minSpendBrl', type: 'número (R$)', description: 'Gasto mínimo dos anúncios ativos na janela antes de decidir (padrão = orçamento de teste do site).' },
     { key: 'hoursBetweenActions', type: '1 a 168', description: 'Intervalo mínimo entre duas ações na mesma campanha (padrão 12).' },
+    { key: 'scaleMinRoiPct', type: 'número (%)', description: 'Escala: ROI a partir do qual o orçamento é aumentado. Precisa ser maior que o ROI mínimo do site. Em branco = escala desligada.' },
+    { key: 'scaleStepBrl', type: 'número (R$)', description: 'Escala: quanto somar ao orçamento diário a cada aumento (ex.: 25). A Meta reinicia o aprendizado com aumentos acima de ~20% do orçamento.' },
+    { key: 'scaleMaxBudgetBrl', type: 'número (R$)', description: 'Escala: teto do orçamento diário de uma campanha/conjunto (padrão 10 × orçamento de teste do site).' },
+    { key: 'onScaleDecline', type: '"revert" | "pause"', description: 'Se, na análise seguinte a um aumento, o ROI ficar abaixo de scaleMinRoiPct: revert = volta ao orçamento anterior; pause = pausa o conjunto (ou a campanha, em CBO) escalado (padrão revert).' },
+    { key: 'scaleCooldownHours', type: '1 a 720', description: 'Depois de voltar o orçamento, espera estas horas antes de tentar escalar de novo (padrão 72).' },
   ],
   orchestrator: [
     { key: 'targetActiveTests', type: '1 a 50', description: 'Campanhas ativas (mais testes já abertos na fila) que o site deve manter (padrão 3).' },
