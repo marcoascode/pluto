@@ -11,6 +11,8 @@ import { ROLE_LABEL } from '@/lib/roles';
 import { Logo } from '@/components/ui/Logo';
 import { NAV_ADMIN, NAV_MAIN, isActive, type NavItem } from './nav';
 
+const subHead = { px: 1.25, mt: 1, mb: 0.25, fontSize: 10, letterSpacing: '.06em', textTransform: 'uppercase', opacity: 0.75 } as const;
+
 const Head = ({ children, mini }: { children: string; mini: boolean }) => (mini ? null : <ListSubheader disableSticky sx={{ bgcolor: 'transparent', lineHeight: '28px', mt: 1.5, fontSize: 10.5, letterSpacing: '.09em', textTransform: 'uppercase', fontWeight: 600, color: 'text.disabled', px: 1.25 }}>{children}</ListSubheader>);
 
 export function Sidebar({ mini, onNavigate }: { mini: boolean; onNavigate?: () => void }) {
@@ -18,9 +20,12 @@ export function Sidebar({ mini, onNavigate }: { mini: boolean; onNavigate?: () =
   const { user, isAdmin, canFinance, can, canMetaCampaigns, canCashflow, canAgency } = useAuth();
   const { prefs, update } = usePrefs();
   const [adminOpen, setAdminOpen] = useState(true);
-  const open = adminOpen || pathname.startsWith('/admin') || pathname.startsWith('/finance');
+  const open = adminOpen || ['/admin', '/finance', '/fluxo-caixa', '/faturas'].some((p) => pathname.startsWith(p));
   const gestor = user?.role === 'gestor';
-  const admGroups = NAV_ADMIN.map((g) => ({ ...g, items: g.finance ? g.items.filter((it) => isAdmin || canFinance || (gestor && it.manager)) : isAdmin ? g.items : [] })).filter((g) => g.items.length);
+  const admGroups = NAV_ADMIN.map((g) => ({ ...g, items: g.finance ? g.items.filter((it) => isAdmin || canFinance || (gestor && it.manager)) : g.cashflow ? (canCashflow ? g.items : []) : isAdmin ? g.items : [] })).filter((g) => g.items.length);
+  const visible = (it: NavItem) => (!it.cap || can(it.cap)) && (!it.metaCampaigns || canMetaCampaigns) && (!it.cashflow || canCashflow) && (!it.agency || canAgency) && (!it.gerente || user?.role === 'gerente');
+  const mainGroups = NAV_MAIN.map((g) => ({ ...g, items: g.items.filter(visible), subs: (g.subs ?? []).map((sg) => ({ ...sg, items: sg.items.filter(visible) })).filter((sg) => sg.items.length) }))
+    .filter((g) => g.items.length || g.subs.length);
   const item = (it: NavItem) => (
     <Tooltip key={it.to} title={mini ? it.label : ''} placement="right">
       <ListItemButton component={NavLink} to={it.to} selected={isActive(pathname, it.to)} onClick={onNavigate} sx={{ mb: 0.25, justifyContent: mini ? 'center' : 'flex-start' }}>
@@ -36,7 +41,13 @@ export function Sidebar({ mini, onNavigate }: { mini: boolean; onNavigate?: () =
         {!mini && <Box><Typography sx={{ fontFamily: 'Sora', fontWeight: 700, fontSize: 16.5, lineHeight: 1.2 }}>Pluto Mídia</Typography><Typography variant="caption" sx={{ fontSize: 10.5 }}>Media Intelligence<Box component="span" aria-label={`Versão do painel: ${__APP_VERSION__}`}> · v{__APP_VERSION__}</Box></Typography></Box>}
       </Stack>
       <List sx={{ flex: 1, overflowY: 'auto', px: 1.25, pt: 0 }}>
-        {NAV_MAIN.map((g) => ({ ...g, items: g.items.filter((it) => (!it.cap || can(it.cap)) && (!it.metaCampaigns || canMetaCampaigns) && (!it.cashflow || canCashflow) && (!it.agency || canAgency) && (!it.gerente || user?.role === 'gerente')) })).filter((g) => g.items.length).map((g, i) => <Box key={i}>{g.title && <Head mini={mini}>{g.title}</Head>}{g.items.map(item)}</Box>)}
+        {mainGroups.map((g, i) => (
+          <Box key={i}>
+            {g.title && <Head mini={mini}>{g.title}</Head>}
+            {g.items.map(item)}
+            {g.subs.map((sg) => <Box key={sg.title}>{!mini && <Typography variant="caption" component="div" sx={subHead}>{sg.title}</Typography>}{sg.items.map(item)}</Box>)}
+          </Box>
+        ))}
         {/* 0.18.12: Finanças fica dentro de Administração (sócios e gestores veem só o que podem abrir) */}
         {admGroups.length > 0 && (
           <>
@@ -44,7 +55,7 @@ export function Sidebar({ mini, onNavigate }: { mini: boolean; onNavigate?: () =
               {!mini && <Typography sx={{ fontSize: 10.5, letterSpacing: '.09em', textTransform: 'uppercase', fontWeight: 600, color: 'text.disabled' }}>Administração</Typography>}
               <ExpandMoreRoundedIcon fontSize="small" sx={{ transform: open ? 'none' : 'rotate(-90deg)', transition: '.15s', color: 'text.disabled' }} />
             </ListItemButton>
-            <Collapse in={open}>{admGroups.map((g) => <Box key={g.title}>{!mini && <Typography variant="caption" component="div" sx={{ px: 1.25, mt: 1, mb: 0.25, fontSize: 10, letterSpacing: '.06em', textTransform: 'uppercase', opacity: 0.75 }}>{g.title}</Typography>}{g.items.map(item)}</Box>)}</Collapse>
+            <Collapse in={open}>{admGroups.map((g) => <Box key={g.title}>{!mini && <Typography variant="caption" component="div" sx={subHead}>{g.title}</Typography>}{g.items.map(item)}</Box>)}</Collapse>
           </>
         )}
       </List>

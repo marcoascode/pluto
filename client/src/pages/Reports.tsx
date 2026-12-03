@@ -187,7 +187,7 @@ export default function ReportsPage() {
   const loading = <Box sx={{ p: 2 }}><Skeleton variant="rounded" height={260} /></Box>;
   return (
     <>
-      <PageHead title="Relatórios" sub={`${f.domain || 'Todos os domínios'} · receita em US$ · despesas e ROI em R$`} right={<MetricPicker screen="reports" />} />
+      <PageHead title="Resultados" sub={`${f.domain || 'Todos os domínios'} · receita em US$ · despesas e ROI em R$`} right={<MetricPicker screen="reports" />} />
       <Card ref={top} sx={{ scrollMarginTop: 80 }}>
         <CardHeader title="Resultados diários" subheader={`${daily.data ? `${monthLabel(month)} · ${daily.data.days.length} ${daily.data.days.length === 1 ? 'dia' : 'dias'}` : monthLabel(month)}${dailyFx ? ` · cotação do ROI ${rate4(dailyFx.rate)}${dailyFx.locked ? ' (travada)' : ' (atual c/ deságio)'}` : ''}`}
           action={

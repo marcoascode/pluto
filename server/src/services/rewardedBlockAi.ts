@@ -11,6 +11,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from '../config.js';
 import { one } from '../db.js';
+import { logClaudeCall } from './apiCallLog.js';
 import { decrypt } from '../lib/crypto.js';
 import { HttpError } from '../lib/http.js';
 import { ensureSkills } from './agencySkills.js';
@@ -116,7 +117,7 @@ export async function rewardedSkill() {
   return { ...skill, params: skill.params ?? {} };
 }
 
-export async function generateBlock(siteId: string, lp: { url: string; rawPath: string }, trigger: Trigger, notes?: string): Promise<GeneratedBlock> {
+export async function generateBlock(siteId: string, lp: { url: string; rawPath: string }, trigger: Trigger, notes?: string, userId?: string | null): Promise<GeneratedBlock> {
   const site = await one<{ hostname: string; languages: string[]; niche: string; anthropic_api_key_enc: Buffer | null; cap: number | null; mtd: number }>(`
     SELECT d.hostname, s.languages, s.niche, s.anthropic_api_key_enc, s.ai_monthly_cap_usd::float AS cap,
            COALESCE((SELECT sum(c.amount_usd) FROM arb_api_costs c WHERE c.site_id = s.id AND c.date >= date_trunc('month', current_date)), 0)::float AS mtd
@@ -162,6 +163,8 @@ export async function generateBlock(siteId: string, lp: { url: string; rawPath: 
     if (e instanceof Anthropic.APIError) { console.error('[anthropic rewarded]', e.status, e.message); throw new HttpError(502, 'ai_error', 'Falha ao gerar o bloco. Tente de novo.'); }
     throw e;
   }
+  // 0.18.37: registra a chamada (Despesas de API → detalhamento), mesmo quando a resposta é recusada ou cortada
+  await logClaudeCall({ siteId, agent: 'Configurador do rewarded', task: `Gerar bloco rewarded (${TRIGGER_LABEL[trigger]}) · ${lp.rawPath || lp.url}`, userId }, msg);
   if (msg.stop_reason === 'refusal') throw new HttpError(422, 'ai_refused', 'A IA recusou gerar o bloco para esta LP.');
   if (msg.stop_reason === 'max_tokens') throw new HttpError(502, 'ai_truncated', 'A resposta da IA foi cortada. Tente de novo.');
   const text = msg.content.find((b): b is Anthropic.TextBlock => b.type === 'text')?.text ?? '';

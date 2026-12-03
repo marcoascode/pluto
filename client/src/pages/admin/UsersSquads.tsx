@@ -94,7 +94,7 @@ function UsersTab() {
         <Typography variant="caption">O convite com a senha temporária é enviado pelo servidor.</Typography>
       </Stack>
       <TableContainer component={Card}><Table>
-        <TableHead><TableRow>{[...['Nome', 'E-mail', 'Permissão', 'Acesso', 'Sócio de', 'Status'], ...(isSuperAdmin ? ['Criação Automatizada de Campanhas Meta', 'Fluxo de caixa', 'Editar Google Ads', 'Agência Autônoma'] : []), '2FA', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{[...['Nome', 'E-mail', 'Permissão', 'Acesso', 'Sócio de', 'Status'], ...(isSuperAdmin ? ['Criar Campanha Meta', 'Fluxo de caixa', 'Editar Google Ads', 'Agência Autônoma'] : []), '2FA', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
         <TableBody>{data.users.map((u) => (
           <TableRow key={u.id}>
             <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Avatar sx={avatarSx}>{initials(u.name)}</Avatar><span>{u.name}</span></Stack></TableCell>
@@ -107,7 +107,7 @@ function UsersTab() {
               <TableCell>
                 <Tooltip title={u.status === 'disabled' && !u.canCreateMetaCampaigns ? 'Usuário desativado não pode receber essa permissão' : 'Libera as telas “Criar campanhas Meta” e “Perfis & BMs” para este usuário'}>
                   <span><Switch size="small" checked={!!u.canCreateMetaCampaigns} disabled={metaFlag.isPending || (u.status === 'disabled' && !u.canCreateMetaCampaigns)}
-                    onChange={(_, v) => toggleMeta(u, v)} slotProps={{ input: { 'aria-label': `Criação Automatizada de Campanhas Meta para ${u.name}` } }} /></span>
+                    onChange={(_, v) => toggleMeta(u, v)} slotProps={{ input: { 'aria-label': `Criar Campanha Meta para ${u.name}` } }} /></span>
                 </Tooltip>
               </TableCell>
             )}

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.37
+- **Agência Autônoma · Despesas de API com duas tabelas**:
+  - **Sites**: a despesa de cada site no período escolhido (valor faturado pela Anthropic), com requisições, mês atual e teto mensal. Clicar numa linha abre o detalhamento daquele site. A tabela "Por modelo" saiu (o modelo agora aparece em cada chamada).
+  - **Detalhamento das despesas**: escolha o site (ou todos) e veja cada chamada de API feita pelos agentes no período: **data/hora, site, agente, tarefa realizada, API usada (com o modelo), tokens de entrada/saída e despesa estimada em US$**. Paginação de 10/20/50/100 linhas por página, feita no servidor. A despesa é estimada pela tabela de preços do Pluto (`services/apiCallLog.ts`); o valor faturado continua sendo o da tabela Sites.
+  - As chamadas passam a ser registradas a partir desta versão (hoje: o Configurador do rewarded ao gerar um bloco com IA, inclusive quando a IA recusa ou corta a resposta). Chamadas anteriores não têm detalhamento.
+  - Rota nova: `GET /agency/costs/calls?siteId&from&to&limit&offset`. Migration `040_agencia_chamadas_api.sql` (tabela `arb_api_calls`).
+- **Usuários & Squads**: a coluna "Criação Automatizada de Campanhas Meta" passa a se chamar **Criar Campanha Meta**.
+- **Menu reorganizado**: Dashboard · **Relatórios** (Resultados, Google Ads, Placements, Meta Ads, e os subgrupos Domínios e Monetização) · Atribuição · Campanhas (Perfis & BMs, Criar campanhas Meta) · Agência Autônoma · Administração. A página "Relatórios" passa a se chamar **Resultados** (mesma rota `/relatorios`). O grupo "Fluxo de caixa" vai para dentro de Administração com o nome **Leitor de faturas** (Fluxo de caixa e Faturas (PDF)); continua visível só para quem tem a flag do Fluxo de caixa.
+
 ## 0.18.36
 - **Agência Autônoma · rewarded com os três gatilhos e teste por nicho**: a Skill passa a se chamar **Configurador do rewarded** e monta qualquer um dos três gatilhos da Publeno: **Quiz**, **Card** (Elemento Customizado) e **Elemento próprio** (botão com a classe `swp-run-rewarded` na LP). A tela do site vira **Rewarded das LPs**.
   - **Novo bloco**: escolha a URL da LP e o gatilho (já vem o padrão do nicho). **Gerar com IA** lê a LP e preenche o gatilho escolhido: perguntas do quiz; título, descrição, botão, emoji e textos do card; texto, posição e link do botão do elemento próprio (o link só é aceito se já existir na LP).
