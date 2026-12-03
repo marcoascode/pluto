@@ -21,7 +21,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { one, q, tx } from '../db.js';
 import { conflict, HttpError, notFound, parse } from '../lib/http.js';
-import { blankConfig, blockConfigSchema, checkBlock, lpOf, normPath, ownElementHtml, parseConfig, pasteSheet, QUIZ_LIMITS, toPublenoPayload, TRIGGERS, type Trigger } from '../services/rewardedBlock.js';
+import { blankConfig, blockConfigSchema, checkBlock, lpOf, normPath, ownElementHtml, parseConfig, pasteSheet, QUIZ_LIMITS, TRIGGERS, type Trigger } from '../services/rewardedBlock.js';
 import { generateBlock, modalDefaults } from '../services/rewardedBlockAi.js';
 import { defaultTrigger, evaluateTest, testDefaults, type TestRow } from '../services/rewardedTests.js';
 import { fetchPublenoDomains, publenoToken } from '../services/sync/publeno.js';
@@ -52,7 +52,7 @@ function view(r: Row) {
   const cfg = parseConfig(r.config);
   return {
     id: r.id, siteId: r.site_id, lpUrl: r.lp_url, lpPath: r.lp_path, trigger: r.trigger, status: r.status, source: r.source,
-    config: cfg, check: checkBlock(cfg), sheet: pasteSheet(cfg, rawPath(r.lp_url)), publenoPayload: toPublenoPayload(cfg, rawPath(r.lp_url)),
+    config: cfg, check: checkBlock(cfg), sheet: pasteSheet(cfg, rawPath(r.lp_url)),
     ownElementHtml: cfg.trigger === 'element_custom_user' ? ownElementHtml(cfg) : null,
     skillVersion: r.skill_version, aiModel: r.ai_model, aiRationale: r.ai_rationale,
     metrics: r.metrics, metricsAt: r.metrics_at, activatedAt: r.activated_at, activatedBy: r.activated_by_name, createdAt: r.created_at, updatedAt: r.updated_at,

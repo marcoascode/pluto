@@ -1,6 +1,7 @@
 import { Alert, Box, Button, Card, CardContent, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Snackbar, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
@@ -254,25 +255,12 @@ function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewa
         ) : (
           <Stack spacing={1.5}>
             <Typography variant="body2" color="text.secondary">
-              No painel da Publeno: Domínio → <b>Configurar Rewarded Video</b> → adicionar bloco. Preencha os campos abaixo, na ordem da tela; o que não aparece aqui fica como o painel traz.
+              No painel da Publeno: Domínio → <b>Configurar Rewarded Video</b> → adicionar bloco. Siga os cards abaixo, na ordem da tela: copie cada texto para o campo de mesmo nome e escolha as opções indicadas nos seletores. O que não aparece aqui fica como o painel traz.
               {block.trigger === 'quiz' && ' Perguntas, respostas e destino padrão vão em “Abrir fluxograma”.'}
               {block.trigger === 'element_custom_user' && ' O botão da seção “Na LP” vai na página, no WordPress.'}
               {' '}Depois de salvar lá, volte aqui e use <b>Confirmar ativo na Publeno</b>.
             </Typography>
-            <Box sx={{ overflowX: 'auto' }}><Table size="small">
-              <TableHead><TableRow><TableCell>Seção</TableCell><TableCell>Campo</TableCell><TableCell>Valor</TableCell><TableCell /></TableRow></TableHead>
-              <TableBody>
-                {block.sheet.map((r, i) => (
-                  <TableRow key={i}>
-                    <TableCell sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>{r.section}</TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.field}</TableCell>
-                    <TableCell sx={{ wordBreak: 'break-word', fontFamily: r.key === 'pluto_html' ? 'monospace' : undefined }}>{r.value || <Typography variant="caption" color="text.secondary">(vazio)</Typography>}</TableCell>
-                    <TableCell padding="checkbox">{r.value && <IconButton size="small" aria-label="Copiar" onClick={() => copy(r.value.replace(/ {3}→ .*$/, ''))}><ContentCopyRoundedIcon fontSize="small" /></IconButton>}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table></Box>
-            <Box><Button size="small" startIcon={<ContentCopyRoundedIcon />} onClick={() => copy(JSON.stringify(block.publenoPayload, null, 2))}>Copiar JSON do bloco (formato da Publeno)</Button></Box>
+            <SheetCards key={block.id + block.updatedAt} rows={block.sheet} copy={copy} />
           </Stack>
         )}
       </DialogContent>
@@ -462,4 +450,60 @@ function StatusButtons({ status, busy, hasErrors, go }: { status: ArbQuizStatus;
     case 'active': return <Button color="warning" disabled={busy} onClick={() => go('archived', 'Bloco arquivado. Lembre de desativar o bloco no painel da Publeno.')}>Arquivar</Button>;
     case 'archived': return <Button disabled={busy} onClick={() => go('draft', 'Voltou para rascunho.')}>Voltar para rascunho</Button>;
   }
+}
+
+/** Campos que no painel da Publeno são seletores (escolher a opção, não colar texto). */
+const SELECT_KEYS = new Set(['trigger', 'quiz_wait_ad_ready', 'segmentation_pages', 'page_type', 'device', 'element_custom_lock_scroll', 'status', 'frequency',
+  'button_size', 'button_shape', 'button_border', 'show_modal_close_button', 'show_policy_links', 'quiz_lead', 'icon_type', 'quiz_destination_mode', 'pluto_placement']);
+
+/**
+ * 0.18.46 · Roteiro em cards, um por seção da tela Configurar Rewarded Video: cada campo com o valor e o botão de copiar
+ * (texto) ou a opção a escolher (seletor). O que já foi copiado fica marcado para a pessoa saber onde parou.
+ */
+function SheetCards({ rows, copy }: { rows: ArbRewardedBlock['sheet']; copy: (v: string) => void }) {
+  const [done, setDone] = useState<Set<number>>(new Set());
+  const mark = (i: number) => setDone((d) => new Set(d).add(i));
+  const sections: { name: string; items: { r: ArbRewardedBlock['sheet'][number]; i: number }[] }[] = [];
+  rows.forEach((r, i) => {
+    const last = sections[sections.length - 1];
+    if (last && last.name === r.section) last.items.push({ r, i }); else sections.push({ name: r.section, items: [{ r, i }] });
+  });
+  return (
+    <Stack spacing={1.25}>
+      {sections.map((sec) => (
+        <Card key={sec.name + sec.items[0].i} variant="outlined">
+          <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
+            <Typography variant="subtitle2" sx={{ mb: 0.75 }}>{sec.name}</Typography>
+            <Stack spacing={0.75}>
+              {sec.items.map(({ r, i }) => {
+                const isSelect = SELECT_KEYS.has(r.key);
+                const value = r.value.replace(/ {3}→ .*$/, '');
+                const route = r.value.match(/ {3}(→ .*)$/)?.[1];
+                return (
+                  <Stack key={i} direction="row" spacing={1} sx={{ alignItems: 'flex-start', opacity: done.has(i) ? 0.55 : 1 }}>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography variant="caption" color="text.secondary" component="div">{r.field}</Typography>
+                      {isSelect
+                        ? <Typography variant="body2">Escolha: <b>{r.value}</b></Typography>
+                        : <Box sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: 'action.hover', wordBreak: 'break-word', fontFamily: r.key === 'pluto_html' ? 'monospace' : undefined, fontSize: 14 }}>
+                            {value || <Typography variant="caption" color="text.secondary">(deixe vazio)</Typography>}
+                          </Box>}
+                      {route && <Typography variant="caption" color="text.secondary">No fluxograma, esta resposta leva {route.replace(/^→ /, 'para ')}</Typography>}
+                    </Box>
+                    {!isSelect && value && (
+                      <Tooltip title={done.has(i) ? 'Copiado' : 'Copiar'}>
+                        <IconButton size="small" aria-label={`Copiar ${r.field}`} onClick={() => { copy(value); mark(i); }}>
+                          {done.has(i) ? <CheckRoundedIcon fontSize="small" color="success" /> : <ContentCopyRoundedIcon fontSize="small" />}
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </Stack>
+                );
+              })}
+            </Stack>
+          </CardContent>
+        </Card>
+      ))}
+    </Stack>
+  );
 }

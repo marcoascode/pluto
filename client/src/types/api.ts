@@ -993,7 +993,7 @@ export interface ArbQuizMetrics {
 export interface ArbRewardedBlock {
   id: string; siteId: string; lpUrl: string; lpPath: string; trigger: ArbTrigger; status: ArbQuizStatus; source: 'manual' | 'ai';
   config: ArbBlockConfig; check: { errors: string[]; warnings: string[] };
-  sheet: { section: string; field: string; key: string; value: string }[]; publenoPayload: Record<string, unknown>; ownElementHtml: string | null;
+  sheet: { section: string; field: string; key: string; value: string }[]; ownElementHtml: string | null;
   skillVersion: number | null; aiModel: string | null; aiRationale: string | null;
   metrics: ArbQuizMetrics | null; metricsAt: string | null; activatedAt: string | null; activatedBy: string | null; createdAt: string; updatedAt: string;
 }

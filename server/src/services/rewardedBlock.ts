@@ -50,7 +50,6 @@ const modal = {
   terms_link_text: z.string().max(80).default(''),
   footer_text: z.string().max(300).default(''),
 };
-export const MODAL_KEYS = ['show_policy_links', 'privacy_link_text', 'terms_link_text', 'footer_text'] as const;
 /** Textos padrão dos links de política e termos por idioma. */
 export const POLICY_TEXT: Record<string, { privacy: string; terms: string }> = {
   en: { privacy: 'Privacy Policy', terms: 'Terms of Use' },
@@ -277,33 +276,11 @@ export function blankConfig(t: Trigger, rawPath: string): BlockConfig {
   return blockConfigSchema.parse({ trigger: t, config_name });
 }
 
-/* ---------------- exportação para a Publeno ---------------- */
-/** quiz_manual no formato que o painel da Publeno grava (perguntas com alternativas em texto e as rotas à parte). */
-export function toPublenoQuizManual(qs: QuizQuestion[]) {
-  return qs.map((q) => ({
-    id: q.id, question: q.question.trim(),
-    alternatives: q.alternatives.map((a) => a.text.trim()),
-    routes: q.alternatives.map((a) => (a.goto === 'url' ? { id: a.id, url: a.url.trim() } : { id: a.id, goto: a.goto })),
-  }));
-}
-
+/* ---------------- roteiro para a Publeno (o painel não importa JSON: os campos são copiados um a um) ---------------- */
 const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** HTML do botão do Elemento próprio (vai na LP; a Publeno abre o anúncio no clique de qualquer elemento com a classe). */
 export const ownElementHtml = (c: OwnConfig) =>
   `<a class="swp-run-rewarded" href="${escHtml(c.pluto_href.trim() || '#')}">${escHtml(c.pluto_label.trim())}</a>`;
-
-/** Corpo do bloco como o painel envia para config-ad-unit-store (sem os ids internos da Publeno e sem os campos pluto_*). */
-export function toPublenoPayload(c: BlockConfig, lpRawPath: string) {
-  const seg = { segmentation_pages: 'only', only_pages: [lpRawPath] };
-  if (c.trigger !== 'element_custom_user') {
-    const { show_policy_links: _a, privacy_link_text: _b, terms_link_text: _c, footer_text: _d, ...rest } = c;
-    c = rest as BlockConfig;
-  }
-  if (c.trigger === 'quiz') { const { questions, ...rest } = c; return { ...rest, quiz_manual: toPublenoQuizManual(questions), ...seg }; }
-  if (c.trigger === 'element_custom') return { ...c, ...seg };
-  const { pluto_label: _l, pluto_placement: _p, pluto_href: _h, ...rest } = c;
-  return { ...rest, ...seg };
-}
 
 export interface SheetRow { section: string; field: string; key: string; value: string }
 const FREQ_LABEL: Record<string, string> = { '0': 'A cada atualização', '1': '1 minuto', '5': '5 minutos', '10': '10 minutos', '30': '30 minutos', '60': '1 hora' };
@@ -337,7 +314,7 @@ export function pasteSheet(c: BlockConfig, lpRawPath: string): SheetRow[] {
       add(fx, 'Trecho a buscar na URL', 'quiz_url_search', c.quiz_url_search);
       add(fx, 'Substituir por', 'quiz_url_replace', c.quiz_url_replace);
     } else {
-      add(fx, 'Destino padrão', 'quiz_destination_link', c.quiz_destination_link.trim() || '(nenhum: o visitante continua na LP)');
+      add(fx, c.quiz_destination_link.trim() ? 'Destino padrão' : 'Destino padrão (vazio: o visitante continua na LP)', 'quiz_destination_link', c.quiz_destination_link.trim());
     }
     add('Perguntas do quiz', 'Mensagem de Carregamento', 'message_loading', c.message_loading);
     add('Perguntas do quiz', 'Quando Exibir o Quiz', 'quiz_wait_ad_ready', c.quiz_wait_ad_ready === '1' ? 'Só com o anúncio pronto' : 'Na hora (recomendado)');
@@ -354,7 +331,7 @@ export function pasteSheet(c: BlockConfig, lpRawPath: string): SheetRow[] {
     if (c.icon_type === 'emoji') add(tr, 'Ícone', 'icon', c.icon);
     add(tr, 'Mensagem do Anúncio', 'message_view_ad', c.message_view_ad);
   } else {
-    add('Bloco', 'Classe no HTML da LP', 'pluto_class', 'swp-run-rewarded (o botão da seção “Na LP” já vem com ela)');
+    add('Bloco', 'Classe CSS no HTML da LP (o botão da seção “Na LP” já vem com ela)', 'pluto_class', 'swp-run-rewarded');
   }
   add(where, 'Segmentação de páginas', 'segmentation_pages', 'Apenas');
   add(where, 'Apenas Páginas', 'only_pages', lpRawPath);

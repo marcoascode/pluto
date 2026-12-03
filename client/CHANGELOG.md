@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.47
+- **Rewarded das LPs · aba "Copiar para a Publeno" em cards**: o painel da Publeno não importa JSON, então o botão "Copiar JSON do bloco" saiu. Agora há um card por seção da tela Configurar Rewarded Video, com cada campo na ordem do painel: campos de texto com o valor e o botão de copiar (o que já foi copiado fica marcado, para saber onde parou) e seletores com a opção a escolher. No quiz, cada resposta mostra para onde leva no fluxograma.
+- A Frequência do bloco segue o parâmetro `frequency` da Skill Configurador do rewarded (intervalo para o bloco voltar ao mesmo visitante), definido uma vez por LP na geração do bloco.
+
 ## 0.18.46
 - **Agência Autônoma · bloco rewarded de cada LP nova, pronto para a Publeno**: ao publicar uma LP, a cadeia de conteúdo gera o bloco rewarded dela (gatilho padrão do site) e, se a conferência não acusar erro, ele já chega em **Configurar na Publeno**. **Quem cadastrou o site na Agência** recebe o aviso "Nova LP: adicione o bloco rewarded na Publeno", que abre direto o roteiro do bloco. Na Publeno, em **Configurar Rewarded Video**, a pessoa adiciona o bloco com "Apenas Páginas" = caminho da LP (vale só para a LP; o bloco padrão segue no resto do site) e depois confirma **Ativo na Publeno** no Pluto. Com o bloco ativo, o Orquestrador abre o teste da LP.
   - **Lembrete diário** para quem cadastrou o site enquanto o bloco de uma LP publicada há mais de 24 h não for confirmado. Confirmar ou arquivar o bloco marca os avisos dele como lidos.
