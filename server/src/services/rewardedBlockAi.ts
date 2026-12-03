@@ -31,16 +31,40 @@ const LANG: Record<string, string> = { en: 'English', es: 'Spanish (Español)', 
 
 export interface LpPage { title: string; text: string; links: { href: string; text: string }[] }
 
+const LP_USER_AGENTS = ['PlutoAgency/1.0 (+https://app.plutomidia.com.br)', 'Pluto/1.0'];
+
+/** Motivo legível de uma falha de rede do fetch (o "fetch failed" do Node esconde a causa em error.cause). */
+export function netReason(e: unknown): string {
+  const err = e as (Error & { cause?: { code?: string; message?: string } }) | null;
+  if (!err) return 'sem resposta';
+  if (err.name === 'TimeoutError') return 'a página não respondeu em 20 segundos';
+  const code = err.cause?.code ?? '';
+  const known: Record<string, string> = {
+    ENOTFOUND: 'domínio não encontrado', ECONNREFUSED: 'conexão recusada', ECONNRESET: 'o servidor do site derrubou a conexão',
+    UND_ERR_SOCKET: 'o servidor do site fechou a conexão sem responder', UND_ERR_CONNECT_TIMEOUT: 'o servidor do site não aceitou a conexão a tempo',
+    CERT_HAS_EXPIRED: 'certificado SSL vencido', DEPTH_ZERO_SELF_SIGNED_CERT: 'certificado SSL inválido', ERR_TLS_CERT_ALTNAME_INVALID: 'certificado SSL de outro domínio',
+  };
+  return known[code] ?? ([code, err.cause?.message ?? err.message].filter(Boolean).join(': ') || 'erro de rede');
+}
+
 /** Texto útil da LP: título, meta descrição, headings, primeiros parágrafos (até ~6 mil caracteres) e links internos. */
 export async function readLp(url: string, hostname: string): Promise<LpPage> {
-  let r: Response;
-  try {
-    r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PlutoAgency/1.0)', Accept: 'text/html' }, signal: AbortSignal.timeout(20_000), redirect: 'follow' });
-  } catch (e) { throw new HttpError(502, 'lp_unreachable', `Não foi possível abrir a LP: ${(e as Error).message}`); }
+  // 0.18.53: identificação honesta. Firewalls de hospedagem (ex.: o anti-bot do nginx do site) derrubam a conexão de
+  // quem se diz "Mozilla/5.0 (compatible; …)" ou imita um Chrome sem ser navegador, e o fetch só dizia "fetch failed".
+  let r: Response | null = null;
+  let last: unknown = null;
+  for (const ua of LP_USER_AGENTS) {
+    try {
+      r = await fetch(url, { headers: { 'User-Agent': ua, Accept: 'text/html' }, signal: AbortSignal.timeout(20_000), redirect: 'follow' });
+      break;
+    } catch (e) { last = e; if ((e as Error).name === 'TimeoutError') break; }
+  }
+  if (!r) throw new HttpError(502, 'lp_unreachable', `Não foi possível abrir a LP (${netReason(last)}). Confira se a URL abre no navegador; se abrir, o servidor do site pode estar bloqueando o Pluto.`);
   lpOf(r.url || url, hostname);   // redirecionou para fora do site → recusa
   if (!r.ok) throw new HttpError(502, 'lp_unreachable', `A LP respondeu HTTP ${r.status}. Publique a página antes de gerar o bloco.`);
   const html = (await r.text()).slice(0, 2_000_000);
-  const clean = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+  const clean = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&rarr;/g, '→')
+    .replace(/&#(\d{2,5});/g, (_m, n) => String.fromCharCode(Number(n))).replace(/\s+/g, ' ').trim();
   const body = html.replace(/<(script|style|noscript|svg|nav|footer|header|form)[\s\S]*?<\/\1>/gi, ' ');
   const title = clean(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '');
   const desc = clean(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)/i.exec(html)?.[1] ?? '');
