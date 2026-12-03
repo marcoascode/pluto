@@ -15,6 +15,8 @@ export const qk = {
   agencySkillVersions: (key: string) => ['agency', 'skillVersions', key] as const,
   agencyRewarded: (siteId: string) => ['agency', 'rewarded', siteId] as const,
   agencyRewardedTests: ['agency', 'rewardedTests'] as const,
+  /** 0.18.39 · Atividade dos agentes do site */
+  agencyActivity: (siteId: string) => ['agency', 'activity', siteId] as const,
   cashflowCards: ['cashflow', 'cards'] as const,
   cashflowEntries: (month: string, card: string) => ['cashflow', 'entries', month, card] as const,
   cashflowMonths: (to: string) => ['cashflow', 'months', to] as const,

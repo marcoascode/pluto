@@ -56,6 +56,17 @@ const mediaBuyer = z.object({
 
 const optimizer = z.object({
   minCreativesLeft: int(1, 10),
+  /** 0.18.39 · executor do Otimizador no agendador */
+  mode: z.enum(['auto', 'suggest']),
+  minHoursBeforeAction: int(6, 168),
+  minSpendBrl: z.number().positive('use um valor maior que zero').max(100_000, 'máximo 100000'),
+  hoursBetweenActions: int(1, 168),
+}).partial().strict();
+
+/** 0.18.39 · Orquestrador no agendador: tamanho do portfólio de testes por site. */
+const orchestrator = z.object({
+  targetActiveTests: int(1, 50),
+  maxNewTestsPerDay: int(0, 20),
 }).partial().strict();
 
 /** 0.18.35 · 0.18.36 · Configurador do rewarded: três gatilhos e travas do teste por nicho (limites do painel da Publeno). */
@@ -90,7 +101,7 @@ const rewardedQuiz = z.object({
   }).partial().strict(),
 }).partial().strict();
 
-const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, 'rewarded-quiz': rewardedQuiz };
+const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, orchestrator, 'rewarded-quiz': rewardedQuiz };
 
 export interface ParamDoc { key: string; type: string; description: string }
 /** Lista mostrada na tela das Skills (um item por parâmetro aceito). */
@@ -130,7 +141,15 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct" }', description: 'Padrões dos testes de gatilho por nicho: versões e travas para decidir o vencedor.' },
   ],
   optimizer: [
-    { key: 'minCreativesLeft', type: '1 a 10', description: 'Quantos criativos sobram ao desativar os de maior custo.' },
+    { key: 'minCreativesLeft', type: '1 a 10', description: 'Quantos criativos sobram ao desativar os de maior custo (padrão 1).' },
+    { key: 'mode', type: '"auto" | "suggest"', description: 'auto = pausa anúncios e encerra campanhas na Meta; suggest = só registra a recomendação na Atividade dos agentes (padrão auto).' },
+    { key: 'minHoursBeforeAction', type: '6 a 168', description: 'Horas mínimas de dados (desde o início da campanha ou da última ação) antes de decidir (padrão 24).' },
+    { key: 'minSpendBrl', type: 'número (R$)', description: 'Gasto mínimo dos anúncios ativos na janela antes de decidir (padrão = orçamento de teste do site).' },
+    { key: 'hoursBetweenActions', type: '1 a 168', description: 'Intervalo mínimo entre duas ações na mesma campanha (padrão 12).' },
+  ],
+  orchestrator: [
+    { key: 'targetActiveTests', type: '1 a 50', description: 'Campanhas ativas (mais testes já abertos na fila) que o site deve manter (padrão 3).' },
+    { key: 'maxNewTestsPerDay', type: '0 a 20', description: 'Máximo de testes novos abertos por dia no site (padrão 2; 0 = não abre testes).' },
   ],
 };
 

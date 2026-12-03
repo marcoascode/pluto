@@ -20,12 +20,13 @@ import { ApiError } from '@/lib/api/client';
 import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton, Tag } from '@/components/ui/States';
 import { TECH_DOMAIN } from '@/lib/format';
 import { META_COPY_LIMITS, META_CONVERSION_EVENTS, META_CTAS, META_DEVICES, META_OBJECTIVES, META_OPT_GOALS, META_PLATFORM_POSITIONS, META_PLATFORMS } from '@/types/api';
-import type { MetaCopy, MetaPlatform, MetaDraft, MetaDraftStatus, MetaPublishRequest, MetaRun, MetaSuggestion } from '@/types/api';
+import type { MetaCopy, MetaPlatform, MetaDraft, MetaDraftStatus, MetaPublishRequest, MetaRun, MetaSpecialCategory, MetaSuggestion } from '@/types/api';
 import { getDefaultPage, profileLabel, profileUsable } from './shared';
 
 const STEPS = ['Site e conta', 'Criativos e copies', 'Configuração', 'Revisão e disparo'];
 const MAX_FILES = 20, MAX_BYTES = 10 * 1024 * 1024, MAX_ADS = 50;
 const OK_TYPES = ['image/jpeg', 'image/png', 'image/gif'];
+const SPECIAL_CAT_LABEL: Record<MetaSpecialCategory, string> = { EMPLOYMENT: 'Emprego', HOUSING: 'Moradia', CREDIT: 'Crédito', ISSUES_ELECTIONS_POLITICS: 'Temas sociais, eleições ou política' };
 const OBJ_LABEL: Record<string, string> = { OUTCOME_TRAFFIC: 'Tráfego', OUTCOME_SALES: 'Vendas', OUTCOME_LEADS: 'Cadastros', OUTCOME_ENGAGEMENT: 'Engajamento' };
 const GOAL_LABEL: Record<string, string> = { LANDING_PAGE_VIEWS: 'Visualizações da página de destino', LINK_CLICKS: 'Cliques no link', OFFSITE_CONVERSIONS: 'Conversões (pixel)', IMPRESSIONS: 'Impressões', REACH: 'Alcance' };
 const CTA_LABEL: Record<string, string> = { LEARN_MORE: 'Saiba mais', SHOP_NOW: 'Comprar', SIGN_UP: 'Cadastre-se', DOWNLOAD: 'Baixar', WATCH_MORE: 'Assistir mais', GET_OFFER: 'Ver oferta', APPLY_NOW: 'Candidate-se', SUBSCRIBE: 'Assinar' };
@@ -91,6 +92,9 @@ export default function MetaCampaignWizardPage() {
   const [ageMin, setAgeMin] = useState('18');
   const [ageMax, setAgeMax] = useState('65');
   const [gender, setGender] = useState<'all' | 'male' | 'female'>('all');
+  /** 0.18.39 · categoria especial do anúncio (Emprego, Moradia, Crédito travam idade 18–65+ e todos os gêneros) */
+  const [specialCat, setSpecialCat] = useState<MetaSpecialCategory | ''>('');
+  const restrictedCat = specialCat === 'EMPLOYMENT' || specialCat === 'HOUSING' || specialCat === 'CREDIT';
   const [active, setActive] = useState(false);
   const [datasetId, setDatasetId] = useState('');
   const [linkDataset, setLinkDataset] = useState(false);
@@ -175,7 +179,7 @@ export default function MetaCampaignWizardPage() {
     : !devices.length ? 'Posicionamentos manuais: selecione ao menos um dispositivo.' : '';
   const placementLabel = placeMode === 'auto' ? 'Posicionamentos automáticos (Advantage+)'
     : `${pickedPlatforms.map((pf) => `${PLATFORM_LABEL[pf]}${positions[pf].length < META_PLATFORM_POSITIONS[pf].length ? ` (${positions[pf].length}/${META_PLATFORM_POSITIONS[pf].length})` : ''}`).join(', ')}${devices.length === 1 ? ` · só ${DEVICE_LABEL[devices[0]].toLowerCase()}` : ''}`;
-  const budgetN = num(budget), minN = num(ageMin), maxN = num(ageMax);
+  const budgetN = num(budget), minN = restrictedCat ? 18 : num(ageMin), maxN = restrictedCat ? 65 : num(ageMax);
   const err3 = !tracked.data ? (tracked.error ? errMsg(tracked.error, 'URL de destino inválida.') : 'Informe a URL de destino (https) do site.')
     : !(budgetN > 0) ? `Informe o orçamento diário${account?.currency ? ` (${account.currency})` : ''}.`
     : !countryList.length || countryList.some((c) => !/^[A-Z]{2}$/.test(c)) ? 'Informe países com o código de 2 letras (ex.: BR, PT).'
@@ -230,7 +234,7 @@ export default function MetaCampaignWizardPage() {
   /* ---------------- campanhas pendentes (rascunhos) ---------------- */
   /** Estado do assistente que vai para o rascunho. Imagens: só as que já estão na Meta (hash/URL); arquivos locais não vão. */
   const snapshot = (copiesOverride?: MetaCopy[]) => ({
-    v: 1, site, profileId, accountId, pageId, offer, language, tone, count, mode, url, campName, objective, goal, budget, countries, ageMin, ageMax, gender, active,
+    v: 1, site, profileId, accountId, pageId, offer, language, tone, count, mode, url, campName, objective, goal, budget, countries, ageMin, ageMax, gender, specialCat, active,
     datasetId, linkDataset, linkPixel, event, typedEvent, placeMode, positions, devices, copies: copiesOverride ?? copies, layout, pairing,
     images: [...savedImages, ...creatives.map((c) => hashes.current.get(c.id)).filter((x): x is SavedImage => !!x)],
   });
@@ -268,6 +272,7 @@ export default function MetaCampaignWizardPage() {
       if ((META_OPT_GOALS as readonly string[]).includes(st.goal)) setGoal(st.goal);
       setBudget(str('budget')); setCountries(str('countries')); setAgeMin(str('ageMin', '18')); setAgeMax(str('ageMax', '65'));
       setGender(['all', 'male', 'female'].includes(st.gender) ? st.gender : 'all'); setActive(!!st.active);
+      setSpecialCat((Object.keys(SPECIAL_CAT_LABEL) as string[]).includes(st.specialCat) ? st.specialCat : '');
       setDatasetId(str('datasetId')); setLinkDataset(!!st.linkDataset); setLinkPixel(!!st.linkPixel); setEvent(str('event')); setTypedEvent(str('typedEvent'));
       setPlaceMode(st.placeMode === 'manual' ? 'manual' : 'auto'); setPositions(parsePositions(st.positions));
       setDevices(Array.isArray(st.devices) ? META_DEVICES.filter((d) => st.devices.includes(d)) : [...META_DEVICES]);
@@ -285,8 +290,8 @@ export default function MetaCampaignWizardPage() {
     return {
       adAccountId: accountId, pageId, site, url: url.trim(), source: mode,
       ...(mode === 'ai' && s ? { suggestion: { objective: { value: s.objective.value, optimizationGoal: s.objective.optimizationGoal }, dailyBudget: { usd: s.dailyBudget.usd, brl: s.dailyBudget.brl }, audience: { countries: s.audience.countries.slice(0, 50).map((c) => ({ code: c.code })), ageMin: s.audience.ageMin, ageMax: s.audience.ageMax, genders: s.audience.genders } } } : {}),
-      campaign: { ...(name ? { name } : {}), objective, status: active ? 'ACTIVE' : 'PAUSED' },
-      adset: { dailyBudget: budgetN, optimizationGoal: goal, countries: countryList, ageMin: minN, ageMax: maxN, genders: gender,
+      campaign: { ...(name ? { name } : {}), objective, status: active ? 'ACTIVE' : 'PAUSED', specialAdCategories: specialCat ? [specialCat] : [] },
+      adset: { dailyBudget: budgetN, optimizationGoal: goal, countries: countryList, ageMin: restrictedCat ? 18 : minN, ageMax: restrictedCat ? 65 : maxN, genders: restrictedCat ? 'all' : gender,
         ...(placeMode === 'manual' ? { publisherPlatforms: pickedPlatforms, positions: Object.fromEntries(pickedPlatforms.map((pf) => [pf, positions[pf]])), devicePlatforms: devices } : {}) },
       tracking: { ...(datasetId ? { datasetId } : {}), linkDatasetToAdSet: linkDataset || offsite, ...eventFields(), linkPixelToAds: linkPixel },
       imageHashes, pairing: layout === 'single' ? pairing : 'zip', rollbackOnFailure: true,
@@ -474,9 +479,16 @@ export default function MetaCampaignWizardPage() {
             <Grid size={{ xs: 12, sm: 6, md: 3 }}><TextField select label="Otimização" fullWidth value={goal} onChange={(e) => setGoal(e.target.value as typeof goal)}>{META_OPT_GOALS.map((o) => <MenuItem key={o} value={o}>{GOAL_LABEL[o]}</MenuItem>)}</TextField></Grid>
             <Grid size={{ xs: 12, sm: 4, md: 3 }}><TextField label={`Orçamento diário${account?.currency ? ` (${account.currency})` : ''}`} fullWidth value={budget} onChange={(e) => setBudget(e.target.value)} slotProps={{ htmlInput: { inputMode: 'decimal' } }} /></Grid>
             <Grid size={{ xs: 12, sm: 8, md: 5 }}><TextField label="Países (código de 2 letras)" fullWidth value={countries} onChange={(e) => setCountries(e.target.value)} placeholder="BR, PT, US" /></Grid>
-            <Grid size={{ xs: 4, md: 1.5 }}><TextField label="Idade mín." fullWidth value={ageMin} onChange={(e) => setAgeMin(e.target.value)} slotProps={{ htmlInput: { inputMode: 'numeric' } }} /></Grid>
-            <Grid size={{ xs: 4, md: 1.5 }}><TextField label="Idade máx." fullWidth value={ageMax} onChange={(e) => setAgeMax(e.target.value)} slotProps={{ htmlInput: { inputMode: 'numeric' } }} /></Grid>
-            <Grid size={{ xs: 4, md: 1 }}><TextField select label="Gênero" fullWidth value={gender} onChange={(e) => setGender(e.target.value as typeof gender)}><MenuItem value="all">Todos</MenuItem><MenuItem value="male">Homens</MenuItem><MenuItem value="female">Mulheres</MenuItem></TextField></Grid>
+            <Grid size={{ xs: 4, md: 1.5 }}><TextField label="Idade mín." fullWidth value={restrictedCat ? '18' : ageMin} disabled={restrictedCat} onChange={(e) => setAgeMin(e.target.value)} slotProps={{ htmlInput: { inputMode: 'numeric' } }} /></Grid>
+            <Grid size={{ xs: 4, md: 1.5 }}><TextField label="Idade máx." fullWidth value={restrictedCat ? '65' : ageMax} disabled={restrictedCat} onChange={(e) => setAgeMax(e.target.value)} slotProps={{ htmlInput: { inputMode: 'numeric' } }} /></Grid>
+            <Grid size={{ xs: 4, md: 1 }}><TextField select label="Gênero" fullWidth value={restrictedCat ? 'all' : gender} disabled={restrictedCat} onChange={(e) => setGender(e.target.value as typeof gender)}><MenuItem value="all">Todos</MenuItem><MenuItem value="male">Homens</MenuItem><MenuItem value="female">Mulheres</MenuItem></TextField></Grid>
+            <Grid size={{ xs: 12, md: 6 }}>
+              <TextField select label="Categoria especial do anúncio" fullWidth value={specialCat} onChange={(e) => setSpecialCat(e.target.value as MetaSpecialCategory | '')}
+                helperText={restrictedCat ? 'A Meta exige idade 18–65+ e todos os gêneros nesta categoria: os campos acima ficam travados.' : 'Anúncios de vagas de emprego precisam declarar "Emprego".'}>
+                <MenuItem value="">Nenhuma</MenuItem>
+                {(Object.keys(SPECIAL_CAT_LABEL) as MetaSpecialCategory[]).map((c) => <MenuItem key={c} value={c}>{SPECIAL_CAT_LABEL[c]}</MenuItem>)}
+              </TextField>
+            </Grid>
           </Grid></CardContent></Card>
 
           <PlacementsCard mode={placeMode} onMode={setPlaceMode} positions={positions} onPositions={setPositions} devices={devices} onDevices={setDevices} error={placementErr} />

@@ -15,6 +15,8 @@
  *  publeno.close         fechamento da Publeno: reprocessa D-7 → D-4 e marca is_final               (publeno.ts)
  *  fx.rates              câmbio USD → BRL/EUR                                 (../fx.ts)
  *  agency.costs          despesas de API da Agência (Claude) por site         (../agencyCosts.ts)
+ *  agency.orchestrator   0.18.39 · portfólio de testes dos sites em operação, a cada 15 min (../agencyOrchestrator.ts)
+ *  agency.optimizer      0.18.39 · pausa anúncios / encerra campanhas abaixo do ROI mínimo, a cada hora (../agencyOptimizer.ts)
  *
  * Cada job grava só as linhas da própria origem (daily_metrics.source) e é idempotente:
  * rodar de novo a mesma janela substitui os valores, não duplica.
@@ -24,6 +26,8 @@
 import { one, q } from '../../db.js';
 import { refreshRates } from '../fx.js';
 import { runAgencyCosts } from '../agencyCosts.js';
+import { runAgencyOptimizer } from '../agencyOptimizer.js';
+import { runAgencyOrchestrator } from '../agencyOrchestrator.js';
 import { windowFor } from './common.js';
 import { runGam } from './gam.js';
 import { runGoogleAds } from './googleAds.js';
@@ -55,6 +59,8 @@ const RUNNERS: Record<string, Runner> = {
   'google-ads.cleanup': async () => runCleanup('google-ads.cleanup', 'google'),
   'meta.cleanup': async () => runCleanup('meta.cleanup', 'meta'),
   'agency.costs': runAgencyCosts,
+  'agency.orchestrator': runAgencyOrchestrator,
+  'agency.optimizer': runAgencyOptimizer,
 };
 
 /** Evita o mesmo job rodando duas vezes ao mesmo tempo neste processo. */

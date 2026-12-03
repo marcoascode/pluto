@@ -285,6 +285,10 @@ export const agencyApi = {
   costs: (p: { from?: string; to?: string }) => api.get<T.ArbCosts>('/agency/costs', p),
   costCalls: (p: { siteId?: string; from: string; to: string; limit: number; offset: number }) => api.get<T.ArbApiCalls>('/agency/costs/calls', p),
   syncCosts: () => api.post<{ status: 'started' | 'queued' }>('/agency/costs/sync', {}),
+  /* 0.18.39 · Atividade dos agentes */
+  activity: (siteId: string) => api.get<T.ArbActivity>(`/agency/sites/${siteId}/activity`),
+  setTaskStatus: (a: { id: string; status: Exclude<T.ArbTaskStatus, 'failed'>; note?: string }) => { const { id, ...b } = a; return api.put<{ ok: true }>(`/agency/tasks/${id}`, b); },
+  runAgent: (job: T.ArbAgentJob['id']) => api.post<{ status: 'started' | 'queued' }>('/agency/agents/run', { job }),
   /* 0.18.35 · 0.18.36 · rewarded por LP e testes de gatilho por nicho */
   rewarded: (siteId: string) => api.get<T.ArbRewardedList>(`/agency/sites/${siteId}/rewarded`),
   createBlock: (a: { siteId: string; lpUrl: string; trigger?: T.ArbTrigger }) => { const { siteId, ...b } = a; return api.post<T.ArbRewardedBlock>(`/agency/sites/${siteId}/rewarded`, b); },

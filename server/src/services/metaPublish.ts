@@ -66,6 +66,10 @@ export interface PublishPlan {
   ads: AdSpec[];
 }
 
+/** 0.18.39 · Categorias especiais que travam idade em 18–65+ e proíbem segmentação por gênero. */
+export const RESTRICTED_AD_CATEGORIES = ['EMPLOYMENT', 'HOUSING', 'CREDIT'] as const;
+export const hasRestrictedCategory = (cats: readonly string[]) => cats.some((c) => (RESTRICTED_AD_CATEGORIES as readonly string[]).includes(c));
+
 type Kind = 'campaign' | 'adset' | 'creative' | 'ad' | 'rollback';
 interface StepRow { id: string; seq: number; kind: Kind; label: string; status: string; metaId: string | null; attempts: number; rateLimited: boolean; errorHttp: number | null; errorMessage: string | null; startedAt: string | null; finishedAt: string | null }
 
@@ -139,18 +143,24 @@ async function run(plan: PublishPlan) {
   let campaignId: string | null = null, adsetId: string | null = null, okAds = 0;
   const failMsg: string[] = [];
 
+  /* 0.18.39 · Categorias especiais (Emprego, Moradia, Crédito): a Meta recusa idade diferente de 18–65+ e segmentação
+     por gênero, e pede os países da categoria. Ajustado aqui para valer em qualquer origem (tela ou agente). */
+  const restricted = hasRestrictedCategory(plan.campaign.specialAdCategories);
+  const cats = plan.campaign.specialAdCategories;
+
   /* 1 · Campanha (orçamento no Conjunto) */
   const camp = await step(0, () => graphPost<{ id: string }>(token, `${act}/campaigns`, {
     name: plan.campaign.name, objective: plan.campaign.objective, status: plan.campaign.status, buying_type: 'AUCTION',
-    special_ad_categories: plan.campaign.specialAdCategories, is_adset_budget_sharing_enabled: false,
+    special_ad_categories: cats, is_adset_budget_sharing_enabled: false,
+    ...(cats.length ? { special_ad_category_country: [...new Set(plan.adset.countries)] } : {}),
   }));
   campaignId = camp?.id ?? null;
 
   /* 2 · Conjunto de anúncios (+ Dataset quando ativado) */
   if (campaignId) {
     const a = plan.adset, t = plan.tracking;
-    const targeting: Record<string, unknown> = { geo_locations: { countries: a.countries }, age_min: a.ageMin, age_max: a.ageMax };
-    if (a.genders) targeting.genders = a.genders;
+    const targeting: Record<string, unknown> = { geo_locations: { countries: a.countries }, age_min: restricted ? 18 : a.ageMin, age_max: restricted ? 65 : a.ageMax };
+    if (a.genders && !restricted) targeting.genders = a.genders;
     if (a.publisherPlatforms) targeting.publisher_platforms = a.publisherPlatforms;
     for (const [pf, pos] of Object.entries(a.positions ?? {})) if (pos?.length) targeting[`${pf}_positions`] = pos;
     if (a.devicePlatforms) targeting.device_platforms = a.devicePlatforms;
