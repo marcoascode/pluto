@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.18.43
+- **Agência Autônoma · Gestor de mídia executa os testes novos** (job `agency.media-buyer`, a cada 15 min): pega uma tarefa **Novo teste** por site e
+  1. **Copywriter** (Claude, chave do site): lê a LP e escreve os anúncios (ângulo, texto principal, título, descrição, botão) no idioma do site, seguindo as Skills Copywriter, Criativos e Revisor de política; no nicho Vagas, sem atributos pessoais nem promessa de emprego. Quantidade = `adsPerAdSet` (padrão 3).
+  2. **Criativos**: o provedor de imagem do site (OpenAI ou Google) gera uma imagem por anúncio, sem texto; a imagem vai da memória direto para a biblioteca da conta de anúncio (nada em disco). Cada imagem e cada chamada ao Claude entram em Despesas de API.
+  3. **Revisão humana** (`requireReview`, padrão ligado): a tarefa fica **Aguardando revisão** na Atividade dos agentes, com a prévia de cada anúncio. O SuperAdmin escolhe quais entram e clica **Publicar**, ou **Descartar e gerar de novo**. Com `requireReview: false`, publica direto.
+  4. **Campanha na Meta** com os parâmetros da Skill Gestor de mídia: objetivo (padrão Vendas), CBO ou ABO, estratégia de lance, conjuntos, público Advantage+, posicionamentos (manual = só Facebook, celular e computador), janela de atribuição, categoria especial da tarefa (Emprego: 18–65+, todos os gêneros) e orçamento de teste. Tudo **ativo com início** na data e hora da tarefa no fuso da conta (se já passou, mesmo horário do próximo dia), sem data de término, com as UTMs padrão. Sem `optimizationEvent` na Skill, otimiza para a conversão personalizada **AdImpression** do pixel do site no domínio. Se qualquer etapa falhar, a campanha é apagada e a tarefa mostra o motivo (na revisão, volta para revisão).
+  - Validado contra a Meta (conta 12, modo de validação, nada criado): campanha, conjunto com a conversão personalizada, criativos com a Página do cadastro e anúncios. A conversão personalizada vai como pixel + evento + regra (`pixel_rule`): por ID a Meta recusa o conjunto.
+  - Orquestrador: teste publicado conta como aberto até a campanha chegar na sincronização da Meta, para não abrir outro teste da mesma LP nesse intervalo.
+  - Parâmetro novo da Skill Gestor de mídia: `requireReview`. Rotas novas: `POST /agency/tasks/:tid/publish` e `POST /agency/tasks/:tid/regenerate`. Migration `044_agencia_gestor_midia.sql` (status "Aguardando revisão", tabela `arb_ad_drafts`, job novo).
+
+## 0.18.42
+- **Agência Autônoma · escala por duplicação corrigida (testada contra a Meta)**: a Meta recusa cópia síncrona com 3 objetos ou mais (campanha + conjunto + anúncio já são 3), então a duplicação da 0.18.41 falharia sempre. Agora a cópia é montada nível a nível: campanha (pausada) → cada conjunto ativo → cada anúncio ativo (os criativos pausados da original ficam de fora). O orçamento novo é aplicado e só então a cópia é ativada, e só se a original estiver ativa. Se algo falhar no caminho, a cópia fica pausada e o erro aparece na Atividade dos agentes.
+  - Escala por orçamento: o conjunto a escalar agora é escolhido pelo status do próprio conjunto (antes usava o status efetivo, que muda enquanto a Meta analisa uma edição e bloquearia a escala).
+  - Conferido na Meta: aumento de orçamento do conjunto, volta ao orçamento anterior e pausa do conjunto. A Meta aceita 1 mudança de orçamento ou status por conjunto a cada 30 s, sem impacto no Otimizador (no máximo 1 mudança por hora).
+  - Para copiar anúncios (e para criar anúncios), o System User precisa ter a Página do anúncio atribuída no Gerenciador de Negócios, com permissão para anunciar.
+
 ## 0.18.41
 - **Agência Autônoma · escala por duplicação**: nova opção na Skill Otimizador, `scaleMethod`: `budget` (padrão, aumenta o orçamento como na 0.18.40) ou `duplicate`. Com `duplicate`, quando o ROI passa do ROI de escala, o Otimizador **copia a campanha vencedora na Meta** (cópia completa: conjuntos e anúncios, cada um com o status da original, então criativos já pausados seguem pausados; nome com o sufixo " · Escala") e dá à cópia o orçamento atual + `scaleStepBrl` (respeitando `scaleMaxBudgetBrl`). A original segue com o orçamento de antes.
   - Se o orçamento da cópia não puder ser ajustado (ex.: vários conjuntos com orçamento próprio), a cópia é pausada e fica um erro na Atividade dos agentes.

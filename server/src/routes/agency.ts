@@ -22,7 +22,9 @@
  *  …/rewarded                                   0.18.35 · quiz do rewarded por LP (ver routes/agencyRewarded.ts)
  *  GET    /agency/sites/:id/activity            0.18.39 · Atividade dos agentes: fila de tarefas, eventos, ações do Otimizador e jobs
  *  PUT    /agency/tasks/:tid                    0.18.39 · muda o status de uma tarefa (pending | in_progress | done | cancelled)
- *  POST   /agency/agents/run                    0.18.39 · roda agora o Orquestrador ou o Otimizador
+ *  POST   /agency/agents/run                    0.18.39 · roda agora o Orquestrador, o Otimizador ou o Gestor de mídia
+ *  POST   /agency/tasks/:tid/publish            0.18.43 · aprova os anúncios escolhidos de um Novo teste e publica na Meta
+ *  POST   /agency/tasks/:tid/regenerate         0.18.43 · reprova os anúncios gerados e devolve a tarefa à fila para gerar de novo
  */
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -30,6 +32,7 @@ import { one, q, tx } from '../db.js';
 import { encrypt } from '../lib/crypto.js';
 import { conflict, HttpError, notFound, parse } from '../lib/http.js';
 import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
+import { publishTask } from '../services/agencyMediaBuyer.js';
 import { ensureSkills } from '../services/agencySkills.js';
 import { adminClient } from '../services/agencyCosts.js';
 import { PARAM_DOCS, validateSkillParams } from '../services/agencySkillParams.js';
@@ -353,17 +356,22 @@ agencyRouter.post('/costs/sync', superAdminOnly, async (_req, res) => {
 });
 
 /* ---------------- 0.18.39 · Atividade dos agentes ---------------- */
-const AGENT_JOBS = ['agency.orchestrator', 'agency.optimizer'] as const;
+const AGENT_JOBS = ['agency.orchestrator', 'agency.optimizer', 'agency.media-buyer'] as const;
 
 agencyRouter.get('/sites/:id/activity', async (req, res) => {
   const sid = parse(id, req.params.id);
   await loadSite(sid);
   const tasks = await q(`
-    SELECT t.id::text, t.agent, t.kind, t.status, t.title, t.payload, t.error, t.created_by AS "createdBy", u.name AS "updatedByName",
+    SELECT t.id::text, t.agent, t.kind, t.status, t.title, t.payload, t.result, t.error, t.created_by AS "createdBy", u.name AS "updatedByName",
            t.created_at AS "createdAt", t.updated_at AS "updatedAt", t.finished_at AS "finishedAt"
       FROM arb_tasks t LEFT JOIN users u ON u.id = t.updated_by
      WHERE t.site_id = $1
-     ORDER BY (t.status IN ('pending', 'in_progress')) DESC, t.created_at DESC LIMIT 50`, [sid]);
+     ORDER BY (t.status IN ('pending', 'in_progress', 'review')) DESC, t.created_at DESC LIMIT 50`, [sid]);
+  const drafts = await q<{ taskId: string }>(`
+    SELECT d.id::text, d.task_id::text AS "taskId", d.seq, d.angle, d.headline, d.primary_text AS "primaryText", d.description, d.cta,
+           d.image_url AS "imageUrl", d.status, d.meta_ad_ids AS "metaAdIds"
+      FROM arb_ad_drafts d WHERE d.task_id = ANY($1::bigint[]) ORDER BY d.task_id, d.seq`, [tasks.map((t) => t.id)]);
+  for (const t of tasks as Record<string, unknown>[]) t.drafts = drafts.filter((d) => d.taskId === t.id);
   const events = await q(`
     SELECT e.id::text, e.agent, e.level, e.message, e.created_at AS "createdAt"
       FROM arb_agent_events e WHERE e.site_id = $1 OR (e.site_id IS NULL AND e.created_at > now() - interval '7 days')
@@ -390,6 +398,23 @@ agencyRouter.put('/tasks/:tid', superAdminOnly, async (req, res) => {
              finished_at = CASE WHEN $2 IN ('done', 'cancelled') THEN now() ELSE NULL END,
              result = CASE WHEN $4::text IS NULL THEN result ELSE jsonb_build_object('note', $4::text) END
            WHERE id = $1`, [tid, b.status, req.user!.id, b.note ?? null]);
+  res.json({ ok: true });
+});
+
+agencyRouter.post('/tasks/:tid/publish', superAdminOnly, async (req, res) => {
+  const tid = parse(id, req.params.tid);
+  const b = parse(z.object({ approvedIds: z.array(id).min(1, 'aprove ao menos um anúncio').max(50) }), req.body);
+  const own = await one<{ n: number }>(`SELECT count(*)::int AS n FROM arb_ad_drafts WHERE task_id = $1 AND id = ANY($2::bigint[])`, [tid, b.approvedIds]);
+  if ((own?.n ?? 0) !== new Set(b.approvedIds).size) throw notFound('Anúncio não encontrado nesta tarefa.');
+  res.json(await publishTask(String(tid), b.approvedIds.map(String), req.user!.id));
+});
+
+agencyRouter.post('/tasks/:tid/regenerate', superAdminOnly, async (req, res) => {
+  const tid = parse(id, req.params.tid);
+  const t = await one(`UPDATE arb_tasks SET status = 'pending', error = NULL, updated_by = $2, updated_at = now() WHERE id = $1 AND kind = 'new_test' AND status = 'review' RETURNING id`, [tid, req.user!.id]);
+  if (!t) throw conflict('task_not_review', 'A tarefa não está aguardando revisão.');
+  await q(`UPDATE arb_ad_drafts SET status = 'rejected' WHERE task_id = $1`, [tid]);
+  requestRun('agency.media-buyer');
   res.json({ ok: true });
 });
 
