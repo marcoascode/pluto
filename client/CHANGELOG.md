@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.53
+- **Correção · "Não foi possível abrir a LP: fetch failed"** (Gerar com IA do bloco rewarded, bloco automático ao publicar a LP e leitura da LP pelo Gestor de mídia): o Pluto se identificava como "Mozilla/5.0 (compatible; PlutoAgency/1.0)", e o anti-bot do servidor de alguns sites derruba a conexão de quem se apresenta assim. Agora se identifica como "PlutoAgency/1.0 (+https://app.plutomidia.com.br)" e tenta uma segunda identificação se a conexão cair. Quando ainda assim falhar, o erro diz o motivo (conexão derrubada, domínio não encontrado, certificado, tempo esgotado) em vez de "fetch failed".
+- O texto da LP lido pela IA decodifica setas e caracteres especiais (ex.: o "&rarr;" do botão do "algo a mais").
+
 ## 0.18.52
 - **Agência Autônoma · botão do "algo a mais"** (cadastro do site → Botão do algo a mais): em vez de um link comum, as LPs novas e reescritas terminam com um botão para a página de vagas escolhida pelo Estrategista. Modelos: **borda pulsante** (padrão), **brilho passando**, sólido, contorno ou o link simples de antes. Cores prontas (verde, verde-petróleo, laranja, vermelho, azul, roxo, amarelo, preto) ou qualquer #RRGGBB; largura total ou automática; opção de repetir o botão no meio da LP. Prévia ao vivo no cadastro.
 - O botão é posto pelo Pluto depois da revisão (Redator e Editor/QA sabem disso e não escrevem o próprio botão); um parágrafo que seja só o link do "algo a mais" é trocado pelo botão. As cores funcionam em qualquer WordPress; a animação depende de o usuário do Pluto no site poder publicar HTML sem filtro (Editor ou Administrador). Quem prefere menos movimento no sistema vê o botão parado. LPs já publicadas não mudam.
