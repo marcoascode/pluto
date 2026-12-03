@@ -32,13 +32,30 @@ import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 import RequestQuoteOutlinedIcon from '@mui/icons-material/RequestQuoteOutlined';
 
 export interface NavItem { to: string; label: string; icon: ReactElement; cap?: Capability; manager?: boolean; metaCampaigns?: boolean; /** 0.18.14: só com a flag do Fluxo de caixa */ cashflow?: boolean; /** 0.18.26: só com a flag da Agência Autônoma */ agency?: boolean; /** 0.18.9: só para o Gerente (o Admin acessa pelo menu Administração) */ gerente?: boolean }
-/* 0.18.12 · ordem do menu: Dashboard, Relatórios · Campanhas · Domínios · Monetização · Atribuição · Administração */
-export const NAV_MAIN: { title: string | null; items: NavItem[] }[] = [
-  { title: null, items: [{ to: '/', label: 'Dashboard', icon: <SpaceDashboardOutlinedIcon /> }, { to: '/relatorios', label: 'Relatórios', icon: <TableChartOutlinedIcon />, cap: 'reports.view' }] },
-  { title: 'Campanhas', items: [
+export interface NavSub { title: string; items: NavItem[] }
+export interface NavGroup { title: string | null; items: NavItem[]; /** 0.18.37: subgrupos dentro da seção (ex.: Relatórios → Domínios, Monetização) */ subs?: NavSub[] }
+/* 0.18.37 · ordem do menu: Dashboard · Relatórios (com Domínios e Monetização) · Atribuição · Campanhas · Agência Autônoma · Administração */
+export const NAV_MAIN: NavGroup[] = [
+  { title: null, items: [{ to: '/', label: 'Dashboard', icon: <SpaceDashboardOutlinedIcon /> }] },
+  { title: 'Relatórios', items: [
+    { to: '/relatorios', label: 'Resultados', icon: <TableChartOutlinedIcon />, cap: 'reports.view' },
     { to: '/google-ads', label: 'Google Ads', icon: <GoogleIcon />, cap: 'campaigns.google.view' },
     { to: '/placements', label: 'Placements', icon: <TrackChangesRoundedIcon />, cap: 'campaigns.google.view' },
     { to: '/meta-ads', label: 'Meta Ads', icon: <FacebookRoundedIcon />, cap: 'campaigns.meta.view' },
+  ], subs: [
+    { title: 'Domínios', items: [
+      { to: '/dominios', label: 'Domínios / Sites', icon: <LanguageOutlinedIcon /> },
+      { to: '/vinculos', label: 'Contas × Sites', icon: <HubOutlinedIcon /> },
+      { to: '/urls', label: 'URLs', icon: <LinkRoundedIcon />, cap: 'urls.view' },
+      { to: '/admin/usuarios', label: 'Gestores', icon: <GroupsOutlinedIcon />, gerente: true },
+    ] },
+    { title: 'Monetização', items: [{ to: '/ad-manager', label: 'Google Ad Manager', icon: <PaidOutlinedIcon />, cap: 'gam.view' }] },
+  ] },
+  { title: 'Atribuição', items: [
+    { to: '/atribuicao', label: 'Diagnóstico da atribuição', icon: <MonitorHeartOutlinedIcon />, cap: 'attribution.view' },
+    { to: '/utm-debugger', label: 'UTM Debugger', icon: <BugReportOutlinedIcon />, cap: 'utm.debug' },
+  ] },
+  { title: 'Campanhas', items: [
     { to: '/perfis-meta', label: 'Perfis & BMs', icon: <ManageAccountsOutlinedIcon />, metaCampaigns: true },
     { to: '/criar-campanha-meta', label: 'Criar campanhas Meta', icon: <AutoAwesomeOutlinedIcon />, metaCampaigns: true },
   ] },
@@ -48,31 +65,21 @@ export const NAV_MAIN: { title: string | null; items: NavItem[] }[] = [
     { to: '/agencia/testes-rewarded', label: 'Testes de gatilho', icon: <ScienceOutlinedIcon />, agency: true },
     { to: '/agencia/despesas', label: 'Despesas de API', icon: <RequestQuoteOutlinedIcon />, agency: true },
   ] },
-  { title: 'Domínios', items: [
-    { to: '/dominios', label: 'Domínios / Sites', icon: <LanguageOutlinedIcon /> },
-    { to: '/vinculos', label: 'Contas × Sites', icon: <HubOutlinedIcon /> },
-    { to: '/urls', label: 'URLs', icon: <LinkRoundedIcon />, cap: 'urls.view' },
-    { to: '/admin/usuarios', label: 'Gestores', icon: <GroupsOutlinedIcon />, gerente: true },
-  ] },
-  { title: 'Monetização', items: [{ to: '/ad-manager', label: 'Google Ad Manager', icon: <PaidOutlinedIcon />, cap: 'gam.view' }] },
-  { title: 'Fluxo de caixa', items: [
-    { to: '/fluxo-caixa', label: 'Fluxo de caixa', icon: <CreditCardOutlinedIcon />, cashflow: true },
-    { to: '/faturas', label: 'Faturas (PDF)', icon: <UploadFileOutlinedIcon />, cashflow: true },
-  ] },
-  { title: 'Atribuição', items: [
-    { to: '/atribuicao', label: 'Diagnóstico da atribuição', icon: <MonitorHeartOutlinedIcon />, cap: 'attribution.view' },
-    { to: '/utm-debugger', label: 'UTM Debugger', icon: <BugReportOutlinedIcon />, cap: 'utm.debug' },
-  ] },
 ];
 /**
  * Administração. `finance`: grupo Finanças — Admin/SuperAdmin e sócios das Empresas (`manager`: também o Gestor com
- * site vinculado, só a própria comissão). Os demais grupos: só Admin e SuperAdmin (o servidor também bloqueia /admin/* com 403).
+ * site vinculado, só a própria comissão). `cashflow`: Leitor de faturas — quem tem a flag do Fluxo de caixa (0.18.37: saiu do menu
+ * principal). Os demais grupos: só Admin e SuperAdmin (o servidor também bloqueia /admin/* com 403).
  */
-export const NAV_ADMIN: { title: string; finance?: boolean; items: NavItem[] }[] = [
+export const NAV_ADMIN: { title: string; finance?: boolean; cashflow?: boolean; items: NavItem[] }[] = [
   { title: 'Finanças', finance: true, items: [
     { to: '/finance/caixa', label: 'Caixa Empresa', icon: <AccountBalanceOutlinedIcon /> },
     { to: '/finance/custos', label: 'Custos', icon: <ReceiptLongOutlinedIcon /> },
     { to: '/finance/comissoes', label: 'Comissões', icon: <EmojiEventsOutlinedIcon />, manager: true },
+  ] },
+  { title: 'Leitor de faturas', cashflow: true, items: [
+    { to: '/fluxo-caixa', label: 'Fluxo de caixa', icon: <CreditCardOutlinedIcon />, cashflow: true },
+    { to: '/faturas', label: 'Faturas (PDF)', icon: <UploadFileOutlinedIcon />, cashflow: true },
   ] },
   { title: 'Relatórios', items: [
     { to: '/admin/relatorios/google-ads', label: 'Google Ads', icon: <AssessmentOutlinedIcon /> },

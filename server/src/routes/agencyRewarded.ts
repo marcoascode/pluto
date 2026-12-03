@@ -119,7 +119,7 @@ rewardedRouter.post('/sites/:id/rewarded/generate', superAdminOnly, async (req, 
   const t = existing?.trigger ?? b.trigger ?? (await defaultTrigger(site.id, site.niche)).trigger;
   const lp = lpOrThrow(lpUrl, site.hostname);
   if (!existing) await assertFreeLp(site.id, lp.path, t);
-  const g = await generateBlock(site.id, lp, t, b.notes);
+  const g = await generateBlock(site.id, lp, t, b.notes, req.user!.id);
   let qid: string;
   if (existing) {
     // refazer um bloco ativo muda o que está na Publeno: volta para "review"

@@ -283,6 +283,7 @@ export const agencyApi = {
   validateSkillParams: (a: { key: string; params: Record<string, unknown> }) => api.post<{ errors: string[] }>(`/agency/skills/${a.key}/params/validate`, { params: a.params }),
   restoreSkill: (a: { key: string; version: number }) => api.post<{ version: number }>(`/agency/skills/${a.key}/restore`, { version: a.version }),
   costs: (p: { from?: string; to?: string }) => api.get<T.ArbCosts>('/agency/costs', p),
+  costCalls: (p: { siteId?: string; from: string; to: string; limit: number; offset: number }) => api.get<T.ArbApiCalls>('/agency/costs/calls', p),
   syncCosts: () => api.post<{ status: 'started' | 'queued' }>('/agency/costs/sync', {}),
   /* 0.18.35 · 0.18.36 · rewarded por LP e testes de gatilho por nicho */
   rewarded: (siteId: string) => api.get<T.ArbRewardedList>(`/agency/sites/${siteId}/rewarded`),

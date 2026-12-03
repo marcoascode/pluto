@@ -11,6 +11,7 @@ export const qk = {
   agencySite: (id: string) => ['agency', 'site', id] as const,
   agencySkills: ['agency', 'skills'] as const,
   agencyCosts: (from: string, to: string) => ['agency', 'costs', from, to] as const,
+  agencyCostCalls: (p: { siteId?: string; from: string; to: string; limit: number; offset: number }) => ['agency', 'costs', 'calls', p] as const,
   agencySkillVersions: (key: string) => ['agency', 'skillVersions', key] as const,
   agencyRewarded: (siteId: string) => ['agency', 'rewarded', siteId] as const,
   agencyRewardedTests: ['agency', 'rewardedTests'] as const,

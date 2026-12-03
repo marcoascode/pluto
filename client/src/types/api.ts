@@ -943,6 +943,12 @@ export interface ArbCosts {
   byModel: { siteId: string; provider: string; model: string | null; amountUsd: number; requests: number }[];
   daily: { date: string; siteId: string; amountUsd: number }[];
 }
+/** 0.18.37 · Despesas de API → detalhamento: uma chamada de API de um agente da Agência. estCostUsd é estimativa do Pluto. */
+export interface ArbApiCall {
+  id: string; createdAt: string; siteId: string | null; hostname: string | null; agent: string; task: string; provider: string; api: string; model: string | null;
+  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; estCostUsd: number; userName: string | null;
+}
+export interface ArbApiCalls { total: number; inputTokens: number; outputTokens: number; estCostUsd: number; limit: number; offset: number; rows: ArbApiCall[] }
 export interface ArbSkillVersion { version: number; base: string; guidelines: string; params: Record<string, unknown>; note: string | null; createdAt: string; createdBy: string | null }
 /** 0.18.33: paramsDoc = parâmetros aceitos pela Skill (null = qualquer objeto JSON) */
 export interface ArbSkillParamDoc { key: string; type: string; description: string }

@@ -1,9 +1,9 @@
-import { Alert, Box, Button, Card, CardContent, CardHeader, CircularProgress, Grid, LinearProgress, MenuItem, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, CardHeader, CircularProgress, Grid, LinearProgress, MenuItem, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow, TextField, Tooltip, Typography } from '@mui/material';
 import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import { useMemo, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
-import { useAdminMutation, useAgencyCosts } from '@/hooks/queries';
+import { useAdminMutation, useAgencyCostCalls, useAgencyCosts } from '@/hooks/queries';
 import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { ddmm, int, money, relTime } from '@/lib/format';
@@ -16,6 +16,8 @@ import { errMsg, StatusTag } from './shared';
  * 0.18.31 · Agência Autônoma → Despesas de API (/agencia/despesas).
  * Custo do Claude por site, lido na Anthropic pela chave exclusiva de cada site (job agency.costs, a cada 6 h).
  * Valores em USD, dias em UTC. O mês atual é comparado com o teto mensal de IA do cadastro do site.
+ * 0.18.37: duas tabelas — Sites (despesa por site no período) e Detalhamento das despesas (cada chamada de API do site
+ * escolhido, paginada em 10/20/50/100 linhas).
  */
 type Range = 'month' | 'prev' | '30d';
 const RANGES: [Range, string][] = [['month', 'Mês atual'], ['prev', 'Mês anterior'], ['30d', 'Últimos 30 dias']];
@@ -28,6 +30,10 @@ function period(r: Range): { from: string; to: string } {
   return { from: iso(new Date(Date.UTC(y, m, 1))), to: iso(n) };
 }
 const usd = (v: number | null | undefined) => money(v, 'USD');
+/** chamadas isoladas custam frações de centavo: 4 casas abaixo de US$ 1 */
+const usd4 = (v: number | null | undefined) => money(v, 'USD', v != null && Math.abs(v) < 1 ? 4 : 2);
+const PAGE_SIZES = [10, 20, 50, 100];
+const dateTime = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 export default function AgencyCosts() {
   const [range, setRange] = useState<Range>('month');
@@ -58,6 +64,7 @@ export default function AgencyCosts() {
 
 function Body({ data }: { data: ArbCosts }) {
   const h = useChartHeight(220);
+  const [siteId, setSiteId] = useState('');   // '' = todos os sites
   const total = data.sites.reduce((t, s) => t + s.amountUsd, 0);
   const list = data.sites.reduce((t, s) => t + s.listAmountUsd, 0);
   const requests = data.sites.reduce((t, s) => t + s.requests, 0);
@@ -110,7 +117,7 @@ function Body({ data }: { data: ArbCosts }) {
       </Card>
 
       <Card>
-        <CardHeader title="Por site" subheader="O mês atual é comparado com o teto mensal de IA do cadastro (texto + imagens; aqui entra só o Claude)" />
+        <CardHeader title="Sites" subheader="Despesa de cada site no período (valor faturado pela Anthropic). O mês atual é comparado com o teto mensal de IA do cadastro (texto + imagens; aqui entra só o Claude). Clique numa linha para ver o detalhamento." />
         <TableContainer><Table size="small">
           <TableHead><TableRow>
             <TableCell>Site</TableCell><TableCell>Chave do Claude</TableCell><TableCell align="right">No período</TableCell><TableCell align="right">Requisições</TableCell>
@@ -119,10 +126,10 @@ function Body({ data }: { data: ArbCosts }) {
           <TableBody>{data.sites.map((s) => {
             const used = s.capUsd ? (s.monthToDateUsd / s.capUsd) * 100 : null;
             return (
-              <TableRow key={s.id} hover>
+              <TableRow key={s.id} hover selected={siteId === s.id} onClick={() => setSiteId(s.id)} sx={{ cursor: 'pointer' }}>
                 <TableCell>
                   <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                    <Box component={RouterLink} to={`/agencia/sites/${s.id}`} sx={{ fontWeight: 600, color: 'primary.main', textDecoration: 'none' }}>{s.hostname}</Box>
+                    <Box component={RouterLink} to={`/agencia/sites/${s.id}`} onClick={(e: React.MouseEvent) => e.stopPropagation()} sx={{ fontWeight: 600, color: 'primary.main', textDecoration: 'none' }}>{s.hostname}</Box>
                     <StatusTag status={s.status} />
                   </Stack>
                 </TableCell>
@@ -145,24 +152,70 @@ function Body({ data }: { data: ArbCosts }) {
         </Table></TableContainer>
       </Card>
 
-      {data.byModel.length > 0 && <Card>
-        <CardHeader title="Por modelo" subheader="Custo de cada modelo do Claude em cada site, no período" />
-        <TableContainer><Table size="small">
-          <TableHead><TableRow><TableCell>Site</TableCell><TableCell>Modelo</TableCell><TableCell align="right">Custo</TableCell><TableCell align="right">Requisições</TableCell></TableRow></TableHead>
-          <TableBody>{data.byModel.map((m) => (
-            <TableRow key={`${m.siteId}-${m.model}`}>
-              <TableCell>{host.get(m.siteId) ?? '—'}</TableCell>
-              <TableCell sx={{ fontFamily: 'IBM Plex Mono', fontSize: 12 }}>{m.model ?? 'outros (ferramentas, execução de código)'}</TableCell>
-              <TableCell align="right">{usd(m.amountUsd)}</TableCell>
-              <TableCell align="right">{int(m.requests)}</TableCell>
-            </TableRow>
-          ))}</TableBody>
-        </Table></TableContainer>
-      </Card>}
+      <CallsCard data={data} siteId={siteId} setSiteId={setSiteId} />
 
       <Typography variant="caption" component="div">
         Ainda não entram aqui: o custo dos provedores de imagem (OpenAI, Google, FLUX, Ideogram). As APIs da Meta, do Google Ads e do Ad Manager não cobram por uso.
       </Typography>
     </Stack>
+  );
+}
+
+/** Tabela 2 · Detalhamento das despesas: cada chamada de API do site escolhido no período, paginada no servidor. */
+function CallsCard({ data, siteId, setSiteId }: { data: ArbCosts; siteId: string; setSiteId: (id: string) => void }) {
+  const [limit, setLimit] = useState(20);
+  const [page, setPage] = useState(0);
+  const [prev, setPrev] = useState({ siteId, from: data.from, to: data.to });
+  if (prev.siteId !== siteId || prev.from !== data.from || prev.to !== data.to) { setPrev({ siteId, from: data.from, to: data.to }); setPage(0); }
+  const params = { siteId: siteId || undefined, from: data.from, to: data.to, limit, offset: page * limit };
+  const { data: calls, error, refetch, isFetching } = useAgencyCostCalls(params);
+  const rows = calls?.rows ?? [];
+
+  return (
+    <Card>
+      <CardHeader title="Detalhamento das despesas" subheader="Cada chamada de API feita pelos agentes no período. A despesa é estimada pelo Pluto com a tabela de preços do modelo; o valor faturado é o da tabela Sites."
+        action={<TextField select size="small" value={siteId} onChange={(e) => setSiteId(e.target.value)} sx={{ minWidth: 220, mt: 0.5 }} slotProps={{ htmlInput: { 'aria-label': 'Site do detalhamento' } }}>
+          <MenuItem value="">Todos os sites</MenuItem>
+          {data.sites.map((s) => <MenuItem key={s.id} value={s.id}>{s.hostname}</MenuItem>)}
+        </TextField>} />
+      {error ? <CardContent><ErrorBox error={error} retry={() => refetch()} /></CardContent> : <>
+        {calls && calls.total > 0 && <Typography variant="caption" component="div" sx={{ px: 2, pb: 1 }}>
+          {int(calls.total)} chamada(s) · {int(calls.inputTokens)} tokens de entrada · {int(calls.outputTokens)} de saída · despesa estimada {usd4(calls.estCostUsd)}
+        </Typography>}
+        {isFetching && <LinearProgress sx={{ height: 2 }} />}
+        <TableContainer><Table size="small">
+          <TableHead><TableRow>
+            <TableCell>Data / hora</TableCell><TableCell>Site</TableCell><TableCell>Agente</TableCell><TableCell>Tarefa realizada</TableCell><TableCell>API usada</TableCell>
+            <TableCell align="right">Tokens (input / output)</TableCell><TableCell align="right">Despesa estimada (US$)</TableCell>
+          </TableRow></TableHead>
+          <TableBody>
+            {rows.map((r) => {
+              const cached = r.cacheReadTokens + r.cacheWriteTokens;
+              return (
+                <TableRow key={r.id}>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{dateTime(r.createdAt)}</TableCell>
+                  <TableCell>{r.hostname ?? '—'}</TableCell>
+                  <TableCell>{r.agent}{r.userName && <Typography variant="caption" component="div" color="text.secondary">por {r.userName}</Typography>}</TableCell>
+                  <TableCell sx={{ maxWidth: 360, wordBreak: 'break-word' }}>{r.task}</TableCell>
+                  <TableCell>{r.api}{r.model && <Typography variant="caption" component="div" sx={{ fontFamily: 'IBM Plex Mono', fontSize: 11.5 }}>{r.model}</Typography>}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    <Tooltip title={cached ? `Entrada inclui ${int(r.cacheReadTokens)} lidos do cache e ${int(r.cacheWriteTokens)} gravados no cache` : ''}>
+                      <span>{int(r.inputTokens + cached)} / {int(r.outputTokens)}</span>
+                    </Tooltip>
+                  </TableCell>
+                  <TableCell align="right">{usd4(r.estCostUsd)}</TableCell>
+                </TableRow>
+              );
+            })}
+            {calls && !rows.length && <TableRow><TableCell colSpan={7} sx={{ color: 'text.disabled' }}>Nenhuma chamada registrada {siteId ? 'para este site ' : ''}no período. O registro por chamada começou na versão 0.18.37.</TableCell></TableRow>}
+            {!calls && <TableRow><TableCell colSpan={7}><CircularProgress size={18} /></TableCell></TableRow>}
+          </TableBody>
+        </Table></TableContainer>
+        <TablePagination component="div" count={calls?.total ?? 0} page={page} onPageChange={(_, p) => setPage(p)}
+          rowsPerPage={limit} rowsPerPageOptions={PAGE_SIZES} onRowsPerPageChange={(e) => { setLimit(Number(e.target.value)); setPage(0); }}
+          labelRowsPerPage="Linhas por página" labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}
+          getItemAriaLabel={(t) => (t === 'next' ? 'Próxima página' : t === 'previous' ? 'Página anterior' : t === 'first' ? 'Primeira página' : 'Última página')} />
+      </>}
+    </Card>
   );
 }

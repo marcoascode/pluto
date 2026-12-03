@@ -142,6 +142,7 @@ export function useAgencyOptions() { return useQuery({ queryKey: qk.agencyOption
 export function useAgencySites() { return useQuery({ queryKey: qk.agencySites, queryFn: agencyApi.sites, staleTime: 30_000 }); }
 export function useAgencySite(id: string | null) { return useQuery({ queryKey: qk.agencySite(id ?? ''), queryFn: () => agencyApi.site(id!), enabled: !!id, staleTime: 0 }); }
 export function useAgencyCosts(from: string, to: string) { return useQuery({ queryKey: qk.agencyCosts(from, to), queryFn: () => agencyApi.costs({ from, to }), staleTime: 60_000 }); }
+export function useAgencyCostCalls(p: { siteId?: string; from: string; to: string; limit: number; offset: number }) { return useQuery({ queryKey: qk.agencyCostCalls(p), queryFn: () => agencyApi.costCalls(p), staleTime: 30_000, placeholderData: keepPreviousData }); }
 export function useAgencySkills() { return useQuery({ queryKey: qk.agencySkills, queryFn: agencyApi.skills, staleTime: 60_000 }); }
 export function useAgencyRewarded(siteId: string) { return useQuery({ queryKey: qk.agencyRewarded(siteId), queryFn: () => agencyApi.rewarded(siteId), enabled: !!siteId, staleTime: 0 }); }
 export function useAgencyRewardedTests() { return useQuery({ queryKey: qk.agencyRewardedTests, queryFn: agencyApi.rewardedTests, staleTime: 0 }); }

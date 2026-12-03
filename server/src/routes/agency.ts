@@ -17,6 +17,7 @@
  *  POST   /agency/skills/:key/restore           restaura uma versão antiga (vira a versão mais nova)
  *  POST   /agency/skills/:key/params/validate   0.18.33 · confere os Parâmetros (JSON) sem salvar → { errors }
  *  GET    /agency/costs?from&to                 0.18.31 · despesas de API por site (Claude), dia a dia e no mês contra o teto
+ *  GET    /agency/costs/calls?siteId&from&to&limit&offset  0.18.37 · detalhamento: cada chamada de API dos agentes (paginado)
  *  POST   /agency/costs/sync                    0.18.31 · lê de novo o custo na Anthropic (job agency.costs)
  *  …/rewarded                                   0.18.35 · quiz do rewarded por LP (ver routes/agencyRewarded.ts)
  */
@@ -316,6 +317,31 @@ agencyRouter.get('/costs', async (req, res) => {
       (SELECT message FROM sync_jobs j WHERE j.setting_id = s.id ORDER BY j.id DESC LIMIT 1) AS "lastMessage"
     FROM sync_settings s WHERE s.id = 'agency.costs'`);
   res.json({ from: range!.from, to: range!.to, adminConfigured: !!adminClient(), sync: job, sites, byModel, daily });
+});
+
+/** 0.18.37 · Detalhamento das despesas: uma linha por chamada de API (arb_api_calls), do mais recente para o mais antigo. */
+agencyRouter.get('/costs/calls', async (req, res) => {
+  const b = parse(z.object({
+    siteId: z.string().regex(/^\d+$/).optional(), from: day, to: day,
+    limit: z.coerce.number().int().refine((n) => [10, 20, 50, 100].includes(n), 'limite inválido').default(20),
+    offset: z.coerce.number().int().min(0).default(0),
+  }), req.query);
+  if (b.from > b.to) throw new HttpError(422, 'invalid_input', 'A data inicial é depois da final.');
+  // dias em UTC, como o relatório da Anthropic
+  const where = `c.created_at >= $1::date AND c.created_at < $2::date + 1 AND ($3::bigint IS NULL OR c.site_id = $3::bigint)`;
+  const p = [b.from, b.to, b.siteId ?? null];
+  const tot = await one<{ total: number; inputTokens: number; outputTokens: number; estCostUsd: number }>(`
+    SELECT count(*)::int AS total, COALESCE(sum(c.input_tokens + c.cache_read_tokens + c.cache_write_tokens), 0)::float AS "inputTokens",
+           COALESCE(sum(c.output_tokens), 0)::float AS "outputTokens", COALESCE(sum(c.est_cost_usd), 0)::float AS "estCostUsd"
+      FROM arb_api_calls c WHERE ${where}`, p);
+  const rows = await q(`
+    SELECT c.id::text, c.created_at AS "createdAt", c.site_id::text AS "siteId", d.hostname, c.agent, c.task, c.provider, c.api, c.model,
+           c.input_tokens AS "inputTokens", c.output_tokens AS "outputTokens", c.cache_read_tokens AS "cacheReadTokens", c.cache_write_tokens AS "cacheWriteTokens",
+           c.est_cost_usd::float AS "estCostUsd", u.name AS "userName"
+      FROM arb_api_calls c
+      LEFT JOIN arb_sites s ON s.id = c.site_id LEFT JOIN domains d ON d.id = s.domain_id LEFT JOIN users u ON u.id = c.user_id
+     WHERE ${where} ORDER BY c.created_at DESC, c.id DESC LIMIT $4 OFFSET $5`, [...p, b.limit, b.offset]);
+  res.json({ ...tot!, limit: b.limit, offset: b.offset, rows });
 });
 
 agencyRouter.post('/costs/sync', superAdminOnly, async (_req, res) => {
