@@ -117,8 +117,8 @@ async function checkMeta(site: SiteRow): Promise<{ result: CheckResult; systemUs
 }
 
 /* ---------------- Google Ads (Keyword Planner) ---------------- */
-const GEO: Record<string, number> = { US: 2840, CA: 2124, GB: 2826, IE: 2372, ES: 2724, MX: 2484, DE: 2276, FR: 2250, IT: 2380, PT: 2620, AU: 2036, AR: 2032, CO: 2170, CL: 2152 };
-const LANG: Record<string, number> = { en: 1000, es: 1003, pt: 1014, fr: 1002, de: 1001, it: 1004 };
+export const GEO: Record<string, number> = { US: 2840, CA: 2124, GB: 2826, IE: 2372, ES: 2724, MX: 2484, DE: 2276, FR: 2250, IT: 2380, PT: 2620, AU: 2036, AR: 2032, CO: 2170, CL: 2152 };
+export const LANG_ID: Record<string, number> = { en: 1000, es: 1003, pt: 1014, fr: 1002, de: 1001, it: 1004 };
 const SEED: Record<string, Record<string, string>> = {
   jobs: { en: 'remote jobs', es: 'ofertas de empleo' }, courses: { en: 'online courses', es: 'cursos online' },
   games: { en: 'online games', es: 'juegos online' }, other: { en: 'how to', es: 'como' },
@@ -137,7 +137,7 @@ async function checkGoogleAds(site: SiteRow): Promise<CheckResult> {
     const url = `${config.api.googleAds}/${config.oauth.googleAdsApiVersion}/customers/${cid}:generateKeywordIdeas`;
     const headers = { Authorization: `Bearer ${c.token}`, 'developer-token': config.oauth.googleAdsDeveloperToken!, 'login-customer-id': c.mcc };
     const j = await requestJson<{ results?: any[] }>(url, { method: 'POST', headers, retries: 1, timeoutMs: 60_000, body: {
-      language: `languageConstants/${LANG[lang] ?? 1000}`, geoTargetConstants: [`geoTargetConstants/${GEO[geo]}`],
+      language: `languageConstants/${LANG_ID[lang] ?? 1000}`, geoTargetConstants: [`geoTargetConstants/${GEO[geo]}`],
       keywordPlanNetwork: 'GOOGLE_SEARCH', keywordSeed: { keywords: [seed] }, pageSize: 20,
     } });
     const micros = (v: unknown) => (v == null ? null : Math.round(Number(v) / 10_000) / 100);

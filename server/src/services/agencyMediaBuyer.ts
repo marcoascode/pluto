@@ -185,14 +185,15 @@ async function generateDrafts(site: AgentSite, task: Task, p: MediaBuyerParams):
 const IMAGE_COST: Record<string, number> = { 'gpt-image-1': 0.063, 'gemini-2.5-flash-image': 0.039 };
 
 /** Gera uma imagem e devolve o arquivo em memória (Buffer). */
-async function generateImage(site: AgentSite, prompt: string, format: '1:1' | '4:5', task: string): Promise<Buffer> {
+/** 0.18.45: exportada (imagem destacada das LPs, 16:9) e com o nome do agente no registro de despesas. */
+export async function generateImage(site: AgentSite, prompt: string, format: '1:1' | '4:5' | '16:9', task: string, agent = 'Criativos'): Promise<Buffer> {
   const key = decrypt(site.image_api_key_enc!);
   let b64: string | undefined, model: string, provider: string;
   if (site.image_provider === 'openai') {
     model = 'gpt-image-1'; provider = 'openai';
     const r = await requestJson<{ data?: { b64_json?: string }[] }>('https://api.openai.com/v1/images/generations', {
       method: 'POST', headers: { Authorization: `Bearer ${key}` }, retries: 1, timeoutMs: 180_000,
-      body: { model, prompt, n: 1, quality: 'medium', size: format === '4:5' ? '1024x1536' : '1024x1024' },
+      body: { model, prompt, n: 1, quality: 'medium', size: format === '4:5' ? '1024x1536' : format === '16:9' ? '1536x1024' : '1024x1024' },
     });
     b64 = r.data?.[0]?.b64_json;
   } else if (site.image_provider === 'google') {
@@ -204,10 +205,10 @@ async function generateImage(site: AgentSite, prompt: string, format: '1:1' | '4
       });
     b64 = r.candidates?.[0]?.content?.parts?.find((x) => x.inlineData?.data)?.inlineData?.data;
   } else {
-    throw new Error(`o provedor de imagem "${site.image_provider}" ainda não é suportado pelo Gestor de mídia (use OpenAI ou Google)`);
+    throw new Error(`o provedor de imagem "${site.image_provider}" ainda não é suportado pelos agentes (use OpenAI ou Google)`);
   }
   await q(`INSERT INTO arb_api_calls (site_id, agent, task, provider, api, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, est_cost_usd)
-           VALUES ($1, 'Criativos', $2, $3, 'Geração de imagem', $4, 0, 0, 0, 0, $5)`, [site.id, task.slice(0, 300), provider, model, IMAGE_COST[model] ?? 0])
+           VALUES ($1, $6, $2, $3, 'Geração de imagem', $4, 0, 0, 0, 0, $5)`, [site.id, task.slice(0, 300), provider, model, IMAGE_COST[model] ?? 0, agent])
     .catch((e) => console.error('[api-call-log]', (e as Error).message));
   if (!b64) throw new Error(`o provedor de imagem (${provider}) não devolveu a imagem`);
   return Buffer.from(b64, 'base64');

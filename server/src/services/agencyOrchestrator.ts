@@ -143,15 +143,27 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
     }
   }
 
-  // 4 · sem LP suficiente: pede pauta nova
+  // 4 · sem LP suficiente: pede pauta nova. 0.18.45: LPs já a caminho (sendo escritas, em revisão, ou publicadas há
+  //     até 14 dias esperando o bloco rewarded ficar ativo) contam como vindo, para não pedir pauta de novo
   const missing = allowed - lps.length;
   if (missing > 0) {
-    await one<{ id: string }>(`
-      INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'keyword-research', 'new_topic', $2, $3, 'topic')
-      ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
-      [site.id, `Nova pauta para ${site.hostname}`, JSON.stringify({ niche: site.niche, languages: site.languages, countries: site.target_geos, needed: missing })]);
+    const pipe = await one<{ n: number }>(`
+      SELECT count(*)::int AS n FROM arb_tasks t
+       WHERE t.site_id = $1 AND t.kind = 'new_lp'
+         AND (t.status IN ('pending', 'in_progress', 'review')
+              OR (t.status = 'done' AND t.finished_at > now() - interval '14 days'
+                  AND NOT EXISTS (SELECT 1 FROM arb_rewarded_blocks b WHERE b.site_id = t.site_id AND b.status = 'active'
+                                   AND b.lp_url = t.result->>'url')))`, [site.id]);
+    const coming = pipe?.n ?? 0;
+    const ask = missing - coming;
+    if (ask > 0) {
+      await one<{ id: string }>(`
+        INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'keyword-research', 'new_topic', $2, $3, 'topic')
+        ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
+        [site.id, `Nova pauta para ${site.hostname}`, JSON.stringify({ niche: site.niche, languages: site.languages, countries: site.target_geos, needed: ask })]);
+    }
     await agentEvent(site.id, 'orchestrator', 'warn',
-      `Faltam ${missing} LP(s) pronta(s) para completar o portfólio. LP pronta = LP com bloco rewarded ativo (Rewarded das LPs) e sem campanha ativa. Pedido de pauta nova na fila da Pesquisa de palavras-chave.`,
+      `Faltam ${missing} LP(s) pronta(s) para completar o portfólio (LP pronta = bloco rewarded ativo e sem campanha ativa). ${coming} LP(s) a caminho na cadeia de conteúdo${ask > 0 ? `; pedido de ${ask} pauta(s) nova(s) para a Pesquisa de palavras-chave` : ''}.`,
       { dedupeKey: 'no-lp', everyHours: 12 });
   }
   return `${summary}: ${lps.length} teste(s) aberto(s)${missing > 0 ? `, faltam ${missing} LP(s)` : ''}`;

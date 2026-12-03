@@ -125,7 +125,12 @@ const riskGuardian = z.object({
   minImpressions: int(100, 10_000_000),
 }).partial().strict();
 
-const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, orchestrator, 'risk-guardian': riskGuardian, 'rewarded-quiz': rewardedQuiz };
+/** 0.18.45 · cadeia de conteúdo */
+const keywordResearch = z.object({ minMonthlySearches: int(10, 1_000_000), seedsPerRequest: int(1, 20) }).partial().strict();
+const writer = z.object({ minWords: int(300, 5000), maxWords: int(400, 8000), requireReview: z.boolean() }).partial().strict()
+  .superRefine((p, ctx) => { if (p.minWords != null && p.maxWords != null && p.minWords > p.maxWords) ctx.addIssue({ code: 'custom', path: ['minWords'], message: 'maior que maxWords' }); });
+
+const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, orchestrator, 'risk-guardian': riskGuardian, 'keyword-research': keywordResearch, writer, 'rewarded-quiz': rewardedQuiz };
 
 export interface ParamDoc { key: string; type: string; description: string }
 /** Lista mostrada na tela das Skills (um item por parâmetro aceito). */
@@ -151,6 +156,14 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização. Vazio: o Gestor de mídia usa a conversão personalizada do pixel do site para o domínio (de preferência a de AdImpression).' },
     { key: 'alternativeEvent', type: 'evento, ID ou null', description: 'Evento alternativo para testes (ex.: "AdImpression").' },
     { key: 'requireReview', type: 'true | false', description: 'Padrão true: os anúncios gerados (texto e imagem) esperam a aprovação de um SuperAdmin na Atividade dos agentes antes de ir para a Meta. false: o Gestor de mídia publica sozinho.' },
+  ],
+  'keyword-research': [
+    { key: 'minMonthlySearches', type: 'número', description: 'Buscas mensais mínimas (Keyword Planner) para uma palavra-chave virar pauta. Padrão 500.' },
+    { key: 'seedsPerRequest', type: '1 a 20', description: 'Quantos temas-semente a IA propõe ao Keyword Planner a cada pesquisa. Padrão 8.' },
+  ],
+  writer: [
+    { key: 'minWords / maxWords', type: 'número', description: 'Tamanho da LP em palavras. Padrão 900 a 1600.' },
+    { key: 'requireReview', type: 'true | false', description: 'Padrão true: a LP escrita espera a aprovação de um SuperAdmin antes de ir para o WordPress. false: publica sozinha depois do Editor/QA.' },
   ],
   'risk-guardian': [
     { key: 'maxDailySpendBrlPerSite', type: 'R$ ou null', description: 'Teto de gasto diário por site (soma das campanhas Meta do site, hoje, no fuso da conta). Padrão null: desligado.' },

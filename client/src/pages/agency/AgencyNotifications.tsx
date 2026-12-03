@@ -16,7 +16,7 @@ import { errMsg } from './shared';
 const SEV: Record<ArbNotification['severity'], { label: string; color: 'default' | 'warning' | 'error' }> = {
   info: { label: 'info', color: 'default' }, warn: { label: 'atenção', color: 'warning' }, critical: { label: 'crítico', color: 'error' },
 };
-const SOURCE: Record<string, string> = { 'risk-guardian': 'Guardião de risco', 'media-buyer': 'Gestor de mídia', optimizer: 'Otimizador', orchestrator: 'Orquestrador' };
+const SOURCE: Record<string, string> = { 'risk-guardian': 'Guardião de risco', 'media-buyer': 'Gestor de mídia', optimizer: 'Otimizador', orchestrator: 'Orquestrador', content: 'Cadeia de conteúdo' };
 
 export default function AgencyNotifications() {
   const [unreadOnly, setUnreadOnly] = useState(true);

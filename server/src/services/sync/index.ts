@@ -18,6 +18,7 @@
  *  agency.orchestrator   0.18.39 · portfólio de testes dos sites em operação, a cada 15 min (../agencyOrchestrator.ts)
  *  agency.media-buyer  0.18.43 · executa os testes novos: copies, imagens, revisão e campanha na Meta (../agencyMediaBuyer.ts)
  *  agency.risk-guardian 0.18.44 · trava sites (conta, gasto, GAM) e avisa anúncios reprovados, a cada 30 min (../agencyRiskGuardian.ts)
+ *  agency.content      0.18.45 · pautas (Keyword Planner) e LPs (estratégia, redação, revisão, WordPress) (../agencyContent.ts)
  *  agency.optimizer      0.18.39 · pausa anúncios / encerra campanhas abaixo do ROI mínimo, a cada hora (../agencyOptimizer.ts)
  *
  * Cada job grava só as linhas da própria origem (daily_metrics.source) e é idempotente:
@@ -28,6 +29,7 @@
 import { one, q } from '../../db.js';
 import { refreshRates } from '../fx.js';
 import { runAgencyCosts } from '../agencyCosts.js';
+import { runAgencyContent } from '../agencyContent.js';
 import { runAgencyMediaBuyer } from '../agencyMediaBuyer.js';
 import { runAgencyOptimizer } from '../agencyOptimizer.js';
 import { runAgencyRiskGuardian } from '../agencyRiskGuardian.js';
@@ -66,6 +68,7 @@ const RUNNERS: Record<string, Runner> = {
   'agency.orchestrator': runAgencyOrchestrator,
   'agency.optimizer': runAgencyOptimizer,
   'agency.media-buyer': runAgencyMediaBuyer,
+  'agency.content': runAgencyContent,
   'agency.risk-guardian': runAgencyRiskGuardian,
 };
 

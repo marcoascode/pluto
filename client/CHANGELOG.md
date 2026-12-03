@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.45
+- **Agência Autônoma · Cadeia de conteúdo** (job `agency.content`, a cada 15 min): da pauta à LP publicada com bloco rewarded.
+  1. **Pesquisa de palavras-chave** (tarefa **Nova pauta**, aberta pelo Orquestrador): o Claude propõe temas-semente no idioma e nicho do site (`seedsPerRequest`, padrão 8) e o **Keyword Planner** do Google Ads (conta do site no MCC) devolve buscas mensais e lance de topo de página no país do site. Ficam as palavras com `minMonthlySearches` (padrão 500) e lance > 0 que ainda não têm post, página ou pauta no site; a nota é lance × log(buscas) e entra uma palavra por família. As 30 melhores ficam guardadas como pautas e as necessárias viram tarefas **Nova LP**.
+  2. **Estrategista** (oferta da LP): promessa, título, slug, meta description, categoria do WordPress, "algo a mais" (link extra) e ângulos para os anúncios. **Redator**: escreve a LP em HTML no idioma do site (`minWords`/`maxWords`, padrão 900 a 1600). **Editor/QA**: confere promessa cumprida, política (nicho Vagas sem promessa de emprego), fatos e tamanho, e corrige.
+  3. **Revisão humana** (`requireReview` da Skill Redator, padrão ligado): a LP fica **Aguardando revisão** na Atividade dos agentes com a prévia, a checagem do Editor e os ângulos. **Publicar no WordPress** ou **Reescrever** (com observações opcionais para o Redator).
+  4. **Publicação**: a imagem destacada (16:9, provedor de imagem do site) vai da memória para a Mídia do WordPress, o post é publicado na categoria escolhida e o **Configurador do rewarded** gera o bloco da LP em rascunho (configure na Publeno e ative em Rewarded das LPs). Depois disso o Orquestrador abre o teste da LP normalmente.
+- Orquestrador: LPs já em produção (Nova LP aberta, ou publicada há menos de 14 dias e ainda sem bloco rewarded ativo) contam na hora de pedir pautas, para não pedir pauta repetida.
+- Pré-requisitos por site: ID de cliente do Google Ads (Keyword Planner), senha de aplicativo do WordPress e provedor de imagem. Parâmetros novos: Skill Pesquisa de palavras-chave (`minMonthlySearches`, `seedsPerRequest`) e Skill Redator (`minWords`, `maxWords`, `requireReview`). Rotas novas: `POST /agency/tasks/:tid/publish-lp` e `POST /agency/tasks/:tid/rewrite`. Migration `046_agencia_cadeia_conteudo.sql`.
+
 ## 0.18.44
 - **Agência Autônoma · Guardião de risco** (job `agency.risk-guardian`, a cada 30 min): confere cada site em operação e **trava** o site quando preciso. Com trava, nenhum teste novo, nenhuma publicação e nenhuma escala; os cortes do Otimizador continuam. As travas aparecem no topo da tela do site.
   - **Conta de anúncio** desativada, com pagamento pendente, em análise de risco ou encerrando: trava, que sai sozinha quando a conta volta ao normal. Período de carência só gera aviso.
