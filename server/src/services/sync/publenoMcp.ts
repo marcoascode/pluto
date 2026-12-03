@@ -1,0 +1,68 @@
+/**
+ * 0.18.35 · Cliente mínimo do servidor MCP da Publeno (https://publeno.com/api/mcp, HTTP "streamable").
+ *
+ * O MCP aceita o mesmo token da API (Integrações → Publeno) no header Authorization: Bearer. O Pluto só usa ferramentas
+ * de LEITURA daqui (Journey 360: funil do rewarded/quiz por página). As ferramentas que gravam (push, regras de preço,
+ * Publeno Ads) não são chamadas pelo servidor.
+ *
+ * Fluxo JSON-RPC: initialize → notifications/initialized → tools/call. A resposta pode vir como JSON ou como SSE
+ * ("data: {...}"); as duas formas são aceitas.
+ */
+import { config } from '../../config.js';
+import { publenoToken } from './publeno.js';
+import { SyncError } from './http.js';
+
+const url = () => `${config.api.publeno}/api/mcp`;
+const READ_ONLY = new Set(['journey_domains', 'journey_overview', 'journey_articles', 'journey_article', 'list_domains']);
+
+function parseBody(text: string): any {
+  const t = text.trim();
+  if (t.startsWith('{')) return JSON.parse(t);
+  // SSE: pega a última mensagem "data:" que for JSON-RPC
+  const datas = t.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);
+  for (let i = datas.length - 1; i >= 0; i--) { try { const j = JSON.parse(datas[i]); if (j && (j.result !== undefined || j.error)) return j; } catch { /* próxima */ } }
+  throw new SyncError('api', 'Publeno (MCP): resposta em formato inesperado.');
+}
+
+async function rpc(token: string, body: unknown, session?: string): Promise<{ json: any; session?: string }> {
+  const r = await fetch(url(), {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+      ...(session ? { 'Mcp-Session-Id': session } : {}),
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(60_000),
+  });
+  const text = await r.text();
+  if (r.status === 401) throw new SyncError('token', 'A Publeno recusou o token no MCP (401). Gere um novo em Publeno → API e cole em Integrações → Publeno.', 401);
+  if (!r.ok) throw new SyncError('api', `Publeno (MCP): HTTP ${r.status}`, r.status, text.slice(0, 300));
+  return { json: text ? parseBody(text) : {}, session: r.headers.get('mcp-session-id') ?? session };
+}
+
+/** Chama uma ferramenta de leitura do MCP da Publeno e devolve o conteúdo estruturado. */
+export async function publenoTool<T = unknown>(name: string, args: Record<string, unknown>): Promise<T> {
+  if (!READ_ONLY.has(name)) throw new Error(`Ferramenta da Publeno não liberada para o servidor: ${name}`);
+  const token = await publenoToken();
+  const init = await rpc(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'pluto', version: '1' } } });
+  if (init.json?.error) throw new SyncError('api', `Publeno (MCP): ${init.json.error.message ?? 'falha ao iniciar'}`);
+  await rpc(token, { jsonrpc: '2.0', method: 'notifications/initialized' }, init.session).catch(() => undefined);
+  const { json } = await rpc(token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }, init.session);
+  if (json?.error) throw new SyncError('api', `Publeno (MCP ${name}): ${json.error.message ?? 'erro'}`);
+  const res = json?.result ?? {};
+  const text = Array.isArray(res.content) ? res.content.find((c: any) => c?.type === 'text')?.text : undefined;
+  if (res.isError) throw new SyncError('api', `Publeno (MCP ${name}): ${String(text ?? 'erro').slice(0, 300)}`);
+  if (res.structuredContent !== undefined) return res.structuredContent as T;
+  try { return JSON.parse(text ?? 'null') as T; } catch { throw new SyncError('api', `Publeno (MCP ${name}): resposta sem JSON.`); }
+}
+
+export interface JourneyArticle {
+  id_domain_article: number; path: string; title: string | null; visitors: number; page_views: number; pages_per_session: number | null;
+  impressions_per_pv: number | null; rewarded_completion_pct: number | null; avg_scroll_pct: number | null; revenue: number | null; alerts: unknown[];
+}
+
+/** Journey 360 por página (no máximo 500, as mais visitadas primeiro). Dados dos últimos 90 dias. */
+export async function journeyArticles(idDomain: number, start: string, end: string): Promise<{ articles: JourneyArticle[]; truncated: boolean }> {
+  const r = await publenoTool<{ articles?: JourneyArticle[]; truncated?: boolean }>('journey_articles', { id_domain: idDomain, start, end, limit: 500 });
+  return { articles: Array.isArray(r?.articles) ? r.articles : [], truncated: !!r?.truncated };
+}

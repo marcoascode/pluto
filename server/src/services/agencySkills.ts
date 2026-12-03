@@ -100,6 +100,37 @@ ${COMMON}`,
 ${COMMON}`,
   },
   {
+    key: 'rewarded-quiz', name: 'Configurador do rewarded (quiz)', description: 'Monta o quiz que abre o rewarded de cada LP e acompanha o funil dele.',
+    base: `# Quiz do rewarded
+## Papel do quiz
+O rewarded é o primeiro bloco que o visitante vê, antes do conteúdo da LP. O gatilho é um quiz curto da Publeno:
+perguntas → tela final → anúncio premiado que libera o conteúdo (o visitante pode recusar o anúncio).
+É o bloco mais importante do site: um quiz que ninguém termina não gera impressão.
+## Como montar
+- 2 a 4 perguntas leves, sobre o tema da LP, que deixam o visitante mais interessado no conteúdo prometido.
+- Alternativas curtas (até ~40 caracteres) e perguntas de até ~90 caracteres, legíveis no celular.
+- Nada de pergunta "certa ou errada": toda alternativa leva adiante; o resultado é sempre o conteúdo da LP.
+- Tela final: uma frase que confirma que o conteúdo está pronto e um botão claro (ex.: "See the full guide").
+- Mensagem do anúncio: dizer com honestidade que um anúncio curto libera o conteúdo.
+- Escrever no idioma da LP, de forma natural, sem tradução literal.
+## Proibido
+- Perguntas sobre atributos pessoais ou dados sensíveis (idade, saúde, renda, situação de emprego do visitante, etnia,
+  religião, orientação, deficiência) e qualquer pergunta que pareça triagem ou candidatura.
+- Prometer o que a LP não entrega (emprego garantido, aprovação, dinheiro, prêmio, resultado personalizado inexistente).
+- Imitar marca, órgão público ou empresa de recrutamento; urgência falsa; esconder que há um anúncio.
+- Captura de e-mail: fica desligada até o Auditor legal liberar o site para isso.
+## Configuração na Publeno
+- Um bloco por LP, gatilho "Quiz", nome "pluto-{slug}", segmentação "Somente" com o caminho da LP, status Ativo.
+- Destino padrão vazio (o visitante continua na LP e o conteúdo é liberado).
+- A Publeno ainda não aceita gravar o rewarded pela API: o Pluto gera o roteiro e um humano configura no painel.
+  A campanha da LP só é criada depois que o quiz estiver confirmado como ativo.
+## Acompanhamento
+- Funil pelo Journey 360 da Publeno: "rewarded concluído" (recompensa ÷ quiz exibido) por página.
+- Quiz com conclusão baixa: reescrever perguntas mais leves ou com menos passos e testar contra o atual (teste A/B da Publeno).
+${COMMON}`,
+    params: { questions: 3, alternativesPerQuestion: 3, frequency: 0, device: 'all', waitAdReady: false },
+  },
+  {
     key: 'legal-auditor', name: 'Auditor legal do site', description: 'Audita política de privacidade, termos e conformidade antes das campanhas.',
     base: `# Auditoria legal do site
 ## Verificar antes de liberar campanhas

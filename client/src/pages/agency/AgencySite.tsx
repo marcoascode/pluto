@@ -3,6 +3,7 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import NetworkCheckRoundedIcon from '@mui/icons-material/NetworkCheckRounded';
 import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import QuizOutlinedIcon from '@mui/icons-material/QuizOutlined';
 import { useState, type ReactNode } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
@@ -94,14 +95,17 @@ function SiteEditor({ site }: { site: ArbSite }) {
     <>
       <PageHead crumb={<Box component={RouterLink} to="/agencia/sites" sx={{ color: 'inherit' }}>Sites da Agência</Box>} title={site.hostname}
         sub={<Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><StatusTag status={site.status} /><span>{p.done} de {p.total} itens do checklist</span></Stack>}
-        right={isSuperAdmin ? <>
+        right={<>
+          <Button component={RouterLink} to={`/agencia/sites/${site.id}/rewarded`} startIcon={<QuizOutlinedIcon />}>Quiz do rewarded</Button>
+          {isSuperAdmin && <>
           <Button variant="outlined" startIcon={check.isPending ? <CircularProgress size={16} /> : <NetworkCheckRoundedIcon />} disabled={busy} onClick={() => doCheck()}>Testar conexões</Button>
           {site.status === 'active'
             ? <Button variant="outlined" color="warning" startIcon={<PauseRoundedIcon />} disabled={busy} onClick={() => doStatus('paused')}>Pausar</Button>
             : <Button variant="contained" color="success" startIcon={<PlayArrowRoundedIcon />} disabled={busy || !site.ready || dirty} onClick={() => doStatus('active')}
                 title={!site.ready ? 'Complete o checklist para colocar o site em operação' : dirty ? 'Salve as alterações antes' : ''}>Colocar em operação</Button>}
           <Button variant="contained" disabled={!dirty || busy} onClick={() => doSave()}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>
-        </> : undefined} />
+          </>}
+        </>} />
 
       <Grid container spacing={1.75}>
         <Grid size={{ xs: 12, lg: 8 }}>

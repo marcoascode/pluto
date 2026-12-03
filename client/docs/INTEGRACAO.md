@@ -158,6 +158,8 @@ A **origem** vem do `utm_source` (`GAM_KEY_SOURCE`, também como dimensão perso
 - Placements continuam pelo Ad Manager (a Publeno não tem o key `placement`). O relatório Admin → Relatórios → Ad Manager lê só a origem `gam`.
 - Voltar um domínio para o Ad Manager vale dali em diante: os dias que ficaram com a Publeno mantêm os valores dela (o Ad Manager só regrava a própria janela).
 
+**Publeno · MCP e quiz do rewarded (0.18.35, `services/sync/publenoMcp.ts`, `services/rewardedQuiz.ts`):** o servidor MCP da Publeno (`https://publeno.com/api/mcp`) aceita o mesmo token Bearer da API. O Pluto chama só ferramentas de leitura (`journey_articles` e afins: funil do rewarded/quiz por página, últimos 90 dias); as que gravam (push, regras de preço, Publeno Ads) não são usadas pelo servidor. A configuração do bloco rewarded (`POST /api/dashboard/domain/config-ad-unit-store` no painel) **não** aceita o token da API (401 sem a sessão do painel) e não existe no MCP: por isso o quiz é gerado e guardado no Pluto (`arb_rewarded_quizzes`, com os nomes de campo do painel: `trigger`, `quiz_manual`, `segmentation_pages`, `only_pages`…) e configurado na Publeno por uma pessoa, até a Publeno liberar a gravação pela API.
+
 ## Checklist para o back-end
 
 1. Criar os apps OAuth (Google Cloud e Meta) e preencher o `.env` (Google Ads: `GOOGLE_ADS_DEVELOPER_TOKEN` e `GOOGLE_ADS_LOGIN_CUSTOMER_ID`).

@@ -284,4 +284,12 @@ export const agencyApi = {
   restoreSkill: (a: { key: string; version: number }) => api.post<{ version: number }>(`/agency/skills/${a.key}/restore`, { version: a.version }),
   costs: (p: { from?: string; to?: string }) => api.get<T.ArbCosts>('/agency/costs', p),
   syncCosts: () => api.post<{ status: 'started' | 'queued' }>('/agency/costs/sync', {}),
+  /* 0.18.35 · quiz do rewarded por LP */
+  quizzes: (siteId: string) => api.get<T.ArbQuizList>(`/agency/sites/${siteId}/rewarded`),
+  createQuiz: (a: { siteId: string; lpUrl: string }) => api.post<T.ArbQuiz>(`/agency/sites/${a.siteId}/rewarded`, { lpUrl: a.lpUrl }),
+  generateQuiz: (a: { siteId: string; lpUrl?: string; notes?: string; quizId?: string }) => { const { siteId, ...b } = a; return api.post<T.ArbQuiz>(`/agency/sites/${siteId}/rewarded/generate`, b, { timeoutMs: 180_000 }); },
+  quizMetrics: (siteId: string) => api.post<{ updated: number; found: number; articles: number; truncated: boolean }>(`/agency/sites/${siteId}/rewarded/metrics`, {}, { timeoutMs: 120_000 }),
+  saveQuiz: (a: { id: string; config: T.ArbQuizConfig }) => api.put<T.ArbQuiz>(`/agency/rewarded/${a.id}`, { config: a.config }),
+  setQuizStatus: (a: { id: string; status: T.ArbQuizStatus }) => api.put<T.ArbQuiz>(`/agency/rewarded/${a.id}/status`, { status: a.status }),
+  deleteQuiz: (id: string) => api.del<void>(`/agency/rewarded/${id}`),
 };

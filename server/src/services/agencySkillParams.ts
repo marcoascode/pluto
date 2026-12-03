@@ -58,7 +58,18 @@ const optimizer = z.object({
   minCreativesLeft: int(1, 10),
 }).partial().strict();
 
-const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer };
+/** 0.18.35 · Configurador do rewarded (quiz): limites do editor da Publeno (20 perguntas, 8 alternativas). */
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'cor: use #RRGGBB, ex.: "#1A73E8"');
+const rewardedQuiz = z.object({
+  questions: int(1, 20),
+  alternativesPerQuestion: int(2, 8),
+  frequency: z.number().refine((n) => [0, 1, 5, 10, 30, 60].includes(n), 'use 0 (a cada carregamento), 1, 5, 10, 30 ou 60 minutos'),
+  device: z.enum(['all', 'desktop', 'smartphone']),
+  waitAdReady: z.boolean(),
+  colors: z.object({ button: color, buttonText: color, quizBackground: color, quizOverlay: color, quizProgress: color, quizText: color }).partial().strict(),
+}).partial().strict();
+
+const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, 'rewarded-quiz': rewardedQuiz };
 
 export interface ParamDoc { key: string; type: string; description: string }
 /** Lista mostrada na tela das Skills (um item por parâmetro aceito). */
@@ -83,6 +94,14 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'attribution', type: '{ "clickDays": 1|7, "viewDays": 0|1, "engagedViewDays": 0|1 }', description: 'Janela de atribuição (0 = desligado).' },
     { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização.' },
     { key: 'alternativeEvent', type: 'evento, ID ou null', description: 'Evento alternativo para testes (ex.: "AdImpression").' },
+  ],
+  'rewarded-quiz': [
+    { key: 'questions', type: '1 a 20', description: 'Quantas perguntas o quiz tem (recomendado: 2 a 4).' },
+    { key: 'alternativesPerQuestion', type: '2 a 8', description: 'Alternativas por pergunta.' },
+    { key: 'frequency', type: '0 | 1 | 5 | 10 | 30 | 60', description: 'Intervalo mínimo (minutos) para o quiz voltar ao mesmo visitante; 0 = a cada carregamento.' },
+    { key: 'device', type: '"all" | "desktop" | "smartphone"', description: 'Em quais dispositivos o quiz aparece.' },
+    { key: 'waitAdReady', type: 'true | false', description: 'true = só mostra o quiz com o anúncio pronto (menos quizzes); false = na hora (recomendado).' },
+    { key: 'colors', type: '{ "button", "buttonText", "quizBackground", "quizOverlay", "quizProgress", "quizText": "#RRGGBB" }', description: 'Cores padrão do quiz no site (em branco = padrão da Publeno).' },
   ],
   optimizer: [
     { key: 'minCreativesLeft', type: '1 a 10', description: 'Quantos criativos sobram ao desativar os de maior custo.' },

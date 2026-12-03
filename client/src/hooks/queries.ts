@@ -143,4 +143,5 @@ export function useAgencySites() { return useQuery({ queryKey: qk.agencySites, q
 export function useAgencySite(id: string | null) { return useQuery({ queryKey: qk.agencySite(id ?? ''), queryFn: () => agencyApi.site(id!), enabled: !!id, staleTime: 0 }); }
 export function useAgencyCosts(from: string, to: string) { return useQuery({ queryKey: qk.agencyCosts(from, to), queryFn: () => agencyApi.costs({ from, to }), staleTime: 60_000 }); }
 export function useAgencySkills() { return useQuery({ queryKey: qk.agencySkills, queryFn: agencyApi.skills, staleTime: 60_000 }); }
+export function useAgencyQuizzes(siteId: string) { return useQuery({ queryKey: qk.agencyQuizzes(siteId), queryFn: () => agencyApi.quizzes(siteId), enabled: !!siteId, staleTime: 0 }); }
 export function useAgencySkillVersions(key: string | null) { return useQuery({ queryKey: qk.agencySkillVersions(key ?? ''), queryFn: () => agencyApi.skillVersions(key!), enabled: !!key, staleTime: 0 }); }
