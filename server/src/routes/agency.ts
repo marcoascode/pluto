@@ -87,11 +87,20 @@ const siteInput = z.object({
   minRoiPct: z.number().min(-100).max(1000).optional(),
   testBudgetBrl: z.number().positive().max(1_000_000).optional(),
   notes: nullable(z.string().max(4000)).optional(),
+  /** 0.18.51: páginas de vagas para o "algo a mais" (URL do próprio site, conferida em saveSite) */
+  extraPages: z.array(z.object({
+    label: z.string().trim().min(1, 'informe o nome da área').max(80),
+    url: z.string().trim().url('URL da página inválida').max(300).refine((u) => u.startsWith('https://'), 'use https://'),
+    keywords: z.string().trim().max(400).default(''),
+    general: z.boolean().default(false),
+  })).max(30, 'no máximo 30 páginas')
+    .refine((a) => a.filter((p) => p.general).length <= 1, 'marque no máximo uma página como geral')
+    .refine((a) => new Set(a.map((p) => p.url)).size === a.length, 'há URLs repetidas').optional(),
 });
 type SiteInput = z.infer<typeof siteInput>;
 
 /** campo da API → coluna; secret = grava cifrado; check = teste que deixa de valer quando o campo muda */
-const COLS: Record<keyof SiteInput, { col: string; secret?: boolean; check?: CheckKey }> = {
+const COLS: Record<keyof SiteInput, { col: string; secret?: boolean; json?: boolean; check?: CheckKey }> = {
   gamAccountId: { col: 'gam_account_id' }, niche: { col: 'niche' }, languages: { col: 'languages', check: 'googleAds' }, targetGeos: { col: 'target_geos', check: 'googleAds' },
   publenoConfirmed: { col: 'publeno_confirmed' },
   wpUrl: { col: 'wp_url', check: 'wp' }, wpUsername: { col: 'wp_username', check: 'wp' }, wpAppPassword: { col: 'wp_app_password_enc', secret: true, check: 'wp' },
@@ -103,6 +112,7 @@ const COLS: Record<keyof SiteInput, { col: string; secret?: boolean; check?: Che
   anthropicApiKey: { col: 'anthropic_api_key_enc', secret: true, check: 'claude' },
   aiMonthlyCapUsd: { col: 'ai_monthly_cap_usd' }, operationStartDate: { col: 'operation_start_date' }, campaignStartTime: { col: 'campaign_start_time' },
   minRoiPct: { col: 'min_roi_pct' }, testBudgetBrl: { col: 'test_budget_brl' }, notes: { col: 'notes' },
+  extraPages: { col: 'extra_pages', json: true },
 };
 
 const SITE_SQL = `
@@ -110,7 +120,7 @@ const SITE_SQL = `
          s.publeno_confirmed, s.wp_url, s.wp_username, s.wp_app_password_enc, s.meta_business_id, s.meta_system_user_id, s.meta_system_user_name,
          s.meta_token_enc, s.meta_ad_account_id, s.meta_page_id, s.meta_pixel_id, s.meta_domain_verified, s.google_ads_customer_id,
          s.image_provider, s.image_api_key_enc, s.anthropic_api_key_enc, s.anthropic_api_key_id, s.anthropic_api_key_name, s.ai_monthly_cap_usd, s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time,
-         s.min_roi_pct, s.test_budget_brl, s.status, s.notes, s.checks, s.risk_holds, s.created_at, s.updated_at,
+         s.min_roi_pct, s.test_budget_brl, s.status, s.notes, s.checks, s.risk_holds, s.extra_pages, s.created_at, s.updated_at,
          (SELECT x.rev_share FROM domain_rev_shares x WHERE x.domain_id = s.domain_id AND x.valid_from <= current_date ORDER BY x.valid_from DESC LIMIT 1) AS rev_share
     FROM arb_sites s JOIN domains d ON d.id = s.domain_id LEFT JOIN integration_accounts ga ON ga.id = s.gam_account_id`;
 type Row = SiteRow & { risk_holds: Record<string, unknown> | null; gam_account_name: string | null; campaign_start_time: string; min_roi_pct: number; test_budget_brl: number; status: string; notes: string | null; created_at: Date; updated_at: Date; rev_share: number | null };
@@ -134,6 +144,7 @@ async function toApi(r: Row) {
     hasAnthropicApiKey: !!r.anthropic_api_key_enc, anthropicKeyId: r.anthropic_api_key_id, anthropicKeyName: r.anthropic_api_key_name,
     aiMonthlyCapUsd: r.ai_monthly_cap_usd, operationStartDate: r.operation_start_date, campaignStartTime: r.campaign_start_time,
     minRoiPct: r.min_roi_pct, testBudgetBrl: r.test_budget_brl, status: r.status, notes: r.notes,
+    extraPages: r.extra_pages ?? [],
     riskHolds: r.risk_holds ?? {},
     checks: r.checks ?? {}, checklist: items, ready: items.every((i) => i.status === 'ok'),
     createdAt: r.created_at, updatedAt: r.updated_at,
@@ -148,9 +159,16 @@ async function saveSite(siteId: string, b: SiteInput) {
   for (const [k, v] of Object.entries(b) as [keyof SiteInput, unknown][]) {
     if (v === undefined) continue;
     const m = COLS[k];
-    params.push(m.secret && typeof v === 'string' ? encrypt(v) : v);
+    params.push(m.secret && typeof v === 'string' ? encrypt(v) : m.json ? JSON.stringify(v) : v);
     sets.push(`${m.col} = $${params.length}`);
     if (m.check) stale.add(m.check);
+  }
+  if (b.extraPages?.length) {
+    // o "algo a mais" é sempre uma página do próprio site (com ou sem www)
+    const d = await one<{ hostname: string }>(`SELECT d.hostname FROM arb_sites s JOIN domains d ON d.id = s.domain_id WHERE s.id = $1`, [siteId]);
+    const bare = (h: string) => h.toLowerCase().replace(/^www\./, '');
+    const off = b.extraPages.filter((p) => bare(new URL(p.url).hostname) !== bare(d?.hostname ?? ''));
+    if (off.length) throw new HttpError(422, 'invalid_input', `As páginas do "algo a mais" precisam ser do próprio site (${d?.hostname}): ${off.map((p) => p.url).join(', ')}.`);
   }
   if (b.gamAccountId) {
     const g = await one(`SELECT 1 FROM integration_accounts WHERE id = $1 AND provider = 'gam'`, [b.gamAccountId]);

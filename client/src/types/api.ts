@@ -916,6 +916,8 @@ export interface ArbSite {
   hasAnthropicApiKey: boolean; anthropicKeyId: string | null; anthropicKeyName: string | null;
   aiMonthlyCapUsd: number | null; operationStartDate: string | null; campaignStartTime: string; minRoiPct: number; testBudgetBrl: number;
   status: ArbSiteStatus; notes: string | null;
+  /** 0.18.51 · páginas de vagas do site para o "algo a mais" das LPs */
+  extraPages: ArbExtraPage[];
   checks: Partial<Record<ArbCheckKey, ArbCheckResult | null>>; checklist: ArbChecklistItem[]; ready: boolean;
   /** 0.18.44 · travas do Guardião de risco */
   riskHolds: Partial<Record<ArbRiskKind, { reason: string; at: string; until?: string }>>;
@@ -929,7 +931,10 @@ export interface ArbSiteInput {
   metaAdAccountId?: string | null; metaPageId?: string | null; metaPixelId?: string | null; metaDomainVerified?: boolean;
   googleAdsCustomerId?: string | null; imageProvider?: ArbImageProvider | null; imageApiKey?: string | null; anthropicApiKey?: string | null;
   aiMonthlyCapUsd?: number | null; operationStartDate?: string | null; campaignStartTime?: string; minRoiPct?: number; testBudgetBrl?: number; notes?: string | null;
+  extraPages?: ArbExtraPage[];
 }
+/** 0.18.51 · página do site que entrega o "algo a mais" de uma área; a geral (no máximo uma) serve quando nenhuma área combina */
+export interface ArbExtraPage { label: string; url: string; keywords: string; general: boolean }
 export interface ArbOptions {
   domains: { id: string; hostname: string; gamAccountId: string | null; inAgency: boolean; revShare: number | null }[];
   gamAccounts: { id: string; name: string; externalId: string; status: string }[];

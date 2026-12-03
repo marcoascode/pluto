@@ -35,7 +35,7 @@ const SITE_COLS = `
   s.meta_ad_account_id, s.meta_page_id, s.meta_pixel_id, s.meta_domain_verified, s.google_ads_customer_id, s.image_provider, s.image_api_key_enc,
   s.anthropic_api_key_enc, s.anthropic_api_key_id, s.anthropic_api_key_name, s.ai_monthly_cap_usd::float AS ai_monthly_cap_usd,
   s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time, s.min_roi_pct::float AS min_roi_pct,
-  s.test_budget_brl::float AS test_budget_brl, s.status, s.checks, s.risk_holds, s.risk_gam_released_through::text, s.created_by::text`;
+  s.test_budget_brl::float AS test_budget_brl, s.status, s.checks, s.risk_holds, s.risk_gam_released_through::text, s.created_by::text, s.extra_pages`;
 
 /** Sites com status "Em operação" (a data de início é conferida por cada agente). */
 export function activeSites(): Promise<AgentSite[]> {

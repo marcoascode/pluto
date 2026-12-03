@@ -25,7 +25,12 @@ export interface SiteRow {
   operation_start_date: string | null; checks: Checks;
   /** 0.18.31: chave da API do Claude do site (custo separado por site) */
   anthropic_api_key_enc: Buffer | null; anthropic_api_key_id: string | null; anthropic_api_key_name: string | null;
+  /** 0.18.51: páginas de vagas do site para o "algo a mais" das LPs */
+  extra_pages: ExtraPage[];
 }
+
+/** 0.18.51 · Página do site que entrega o "algo a mais" de uma área (ou a geral, quando nenhuma área combina). */
+export interface ExtraPage { label: string; url: string; keywords: string; general: boolean }
 
 const now = () => new Date().toISOString();
 const ok = (message: string, details?: Record<string, unknown>): CheckResult => ({ ok: true, at: now(), message, details });
