@@ -7,6 +7,11 @@
  *  - ESCALA (0.18.40, liga com scaleMinRoiPct + scaleStepBrl): com o ROI ≥ scaleMinRoiPct, soma scaleStepBrl ao orçamento
  *    diário, até scaleMaxBudgetBrl. Na Meta o orçamento fica no conjunto (ABO) ou na campanha (CBO), não no anúncio:
  *    escala-se o conjunto/campanha onde estão os criativos que sobraram.
+ *  - DUPLICAR (0.18.41, scaleMethod "duplicate"): em vez de aumentar o orçamento da campanha, copia a campanha na Meta
+ *    (cópia profunda: conjuntos e anúncios, cada um com o status da original, então os criativos pausados seguem
+ *    pausados) e dá à cópia o orçamento atual + scaleStepBrl. A original segue como está. Cada original gera no máximo
+ *    maxDuplicatesPerCampaign cópias; cópias não geram cópias. Enquanto a cópia não tiver outra ação do Otimizador, ROI
+ *    abaixo do ROI de escala pausa a cópia (é o "voltar ao patamar anterior": a original continua no orçamento de antes).
  *  - QUEDA DEPOIS DA ESCALA: se, na análise seguinte a um aumento, o ROI fica abaixo de scaleMinRoiPct, onScaleDecline
  *    decide: "revert" volta ao orçamento anterior ao aumento (o patamar que tinha ROI para escalar) ou "pause" pausa o
  *    conjunto/campanha escalado. Depois de voltar, só escala de novo após scaleCooldownHours.
@@ -28,18 +33,24 @@ import { today } from '../lib/dates.js';
 import { aggregate } from './metrics.js';
 import { graphGet, graphList, graphPost, toHttpError } from './metaGraph.js';
 import { activeSites, agentEvent, brl, pct, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
+import { HttpError } from '../lib/http.js';
+import { SyncError } from './sync/http.js';
 import type { JobResult } from './sync/index.js';
+
+/** Erro da Meta (traduzido) ou a mensagem do próprio erro do Otimizador. */
+const errText = (e: unknown) => (e instanceof SyncError || e instanceof HttpError ? toHttpError(e).message : e instanceof Error ? e.message : String(e));
 
 export interface OptimizerParams {
   minCreativesLeft: number; mode: 'auto' | 'suggest'; minHoursBeforeAction: number; minSpendBrl: number; hoursBetweenActions: number;
   scaleMinRoiPct?: number; scaleStepBrl?: number; scaleMaxBudgetBrl?: number; onScaleDecline: 'revert' | 'pause'; scaleCooldownHours: number;
+  scaleMethod: 'budget' | 'duplicate'; maxDuplicatesPerCampaign: number;
 }
-const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72 };
+const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72, scaleMethod: 'budget' as const, maxDuplicatesPerCampaign: 1 };
 const STALE_HOURS = 3;
 const TZ = config.appTz.replace(/[^A-Za-z0-9_/+-]/g, '');
 const HOUR = 3_600_000;
 
-type Action = 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause';
+type Action = 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause' | 'scale_duplicate';
 type Outcome = 'waiting' | 'ok' | 'acted' | 'suggested' | 'failed';
 interface Account { id: string; name: string; currency: string }
 
@@ -132,6 +143,18 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
   const roiText = `ROI ${pct(roi)} (mínimo ${pct(site.min_roi_pct)}) com ${brl(spend)} de gasto desde ${from.split('-').reverse().join('/')}`;
   const scaleOn = p.scaleMinRoiPct != null && p.scaleStepBrl != null && p.scaleMinRoiPct > site.min_roi_pct;
 
+  // 0 · cópia criada pela escala por duplicação, na primeira análise: o ROI justifica a cópia?
+  const origin = await one<{ meta_campaign_id: string }>(`
+    SELECT meta_campaign_id FROM arb_optimizer_actions WHERE action = 'scale_duplicate' AND status = 'ok' AND budget_object_id = $1 ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
+  if (origin && !last) {
+    const bar = p.scaleMinRoiPct ?? site.min_roi_pct;
+    if (roi == null || roi < bar) {
+      return act(site, p, token, { campaign: c, ad: null, action: 'scale_pause', objectId: c.external_id, body: { status: 'PAUSED' },
+        budget: { level: 'campaign', objectId: c.external_id, beforeMinor: 0, afterMinor: 0 },
+        reason: `${roiText}, abaixo do ROI de escala (${pct(bar)}) na análise da cópia de escala "${c.name}" (original ${origin.meta_campaign_id}): pausar a cópia; a original segue no orçamento de antes.`, metrics });
+    }
+  }
+
   // 1 · análise seguinte a um aumento: o ROI ainda justifica o patamar?
   if (last?.action === 'scale_up' && last.budget_object_id && last.budget_before_minor != null) {
     const bar = p.scaleMinRoiPct ?? site.min_roi_pct;
@@ -183,6 +206,20 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
   }
   const next = Math.min(b.minor + Math.round(p.scaleStepBrl! * 100), maxMinor);
   const what = b.level === 'campaign' ? `da campanha "${c.name}" (CBO)` : `do conjunto "${b.name}"`;
+  if (p.scaleMethod === 'duplicate') {
+    if (origin) return 'ok';   // cópias não geram cópias
+    const n = await one<{ n: number }>(`SELECT count(*)::int AS n FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND action = 'scale_duplicate'
+        AND (status IN ('ok', 'suggested') OR (status = 'failed' AND error LIKE 'cópia % criada%'))`, [c.external_id]);   // cópia que ficou pausada por falha conta: não recria a cada hora
+    if ((n?.n ?? 0) >= p.maxDuplicatesPerCampaign) {
+      await agentEvent(site.id, 'optimizer', 'info', `Campanha "${c.name}" com ${roiText} já gerou ${n!.n} cópia(s) de escala, o máximo da Skill (maxDuplicatesPerCampaign).`, { dedupeKey: `dup-cap:${c.external_id}`, everyHours: 24 });
+      return 'ok';
+    }
+    const level = b.level;
+    return act(site, p, token, { campaign: c, ad: null, action: 'scale_duplicate', objectId: c.external_id, body: {},
+      budget: { level, objectId: '', beforeMinor: b.minor, afterMinor: next },
+      exec: () => duplicateCampaign(token, c.external_id, level, next),
+      reason: `${roiText}, acima do ROI de escala (${pct(p.scaleMinRoiPct!)}): duplicar a campanha "${c.name}" com orçamento ${brl(next / 100)}/dia (a original segue com ${brl(b.minor / 100)}/dia ${what}).`, metrics });
+  }
   return act(site, p, token, { campaign: c, ad: null, action: 'scale_up', objectId: b.objectId, body: { daily_budget: next },
     budget: { level: b.level, objectId: b.objectId, beforeMinor: b.minor, afterMinor: next },
     reason: `${roiText}, acima do ROI de escala (${pct(p.scaleMinRoiPct!)}): orçamento ${what} sobe de ${brl(b.minor / 100)} para ${brl(next / 100)}/dia.`, metrics });
@@ -199,9 +236,37 @@ async function currentBudget(token: string, campaignId: string): Promise<{ level
   return { error: sets.length ? `tem ${sets.length} conjuntos ativos com orçamento próprio; a escala automática só trata campanha com orçamento na campanha (CBO) ou com um único conjunto ativo.` : 'não achei orçamento diário ativo na campanha nem nos conjuntos.' };
 }
 
+/**
+ * Cópia profunda da campanha (conjuntos e anúncios com o status de cada um na original) e orçamento novo na cópia.
+ * Devolve o ID da campanha copiada. Se o orçamento da cópia não puder ser ajustado, a cópia é pausada e o erro sobe.
+ */
+async function duplicateCampaign(token: string, campaignId: string, level: 'campaign' | 'adset', budgetMinor: number): Promise<string> {
+  const r = await graphPost<{ copied_campaign_id?: string }>(token, `${campaignId}/copies`, {
+    deep_copy: true, status_option: 'INHERITED_FROM_SOURCE',
+    rename_options: { rename_strategy: 'ONLY_TOP_LEVEL_RENAME', rename_suffix: ' · Escala' },
+  });
+  const copyId = r.copied_campaign_id;
+  if (!copyId) throw new Error('a Meta não devolveu o ID da campanha copiada');
+  try {
+    if (level === 'campaign') await graphPost(token, copyId, { daily_budget: budgetMinor });
+    else {
+      const sets = (await graphList<{ id: string; status?: string; daily_budget?: string }>(token, `${copyId}/adsets`, { fields: 'id,status,daily_budget' }))
+        .filter((s) => s.status === 'ACTIVE' && Number(s.daily_budget ?? 0) > 0);
+      if (sets.length !== 1) throw new Error(`a cópia tem ${sets.length} conjuntos ativos com orçamento (esperado 1)`);
+      await graphPost(token, sets[0].id, { daily_budget: budgetMinor });
+    }
+  } catch (e) {
+    await graphPost(token, copyId, { status: 'PAUSED' }).catch(() => {});
+    throw new Error(`cópia ${copyId} criada, mas o orçamento não foi ajustado (${errText(e)}); a cópia foi pausada e conta no limite de cópias`);
+  }
+  return copyId;
+}
+
 interface ActInput {
   campaign: Camp; ad: Ad | null; action: Action; objectId: string; body: Record<string, unknown>; reason: string; metrics: Record<string, unknown>;
   budget?: { level: 'campaign' | 'adset'; objectId: string; beforeMinor: number; afterMinor: number };
+  /** Execução própria (ex.: duplicar); devolve o ID do objeto criado, guardado em budget_object_id. */
+  exec?: () => Promise<string>;
 }
 
 const ACTION_TEXT: Record<Action, [done: string, verb: string]> = {
@@ -210,6 +275,7 @@ const ACTION_TEXT: Record<Action, [done: string, verb: string]> = {
   scale_up: ['Orçamento aumentado', 'aumentar o orçamento'],
   scale_revert: ['Orçamento de volta ao patamar anterior', 'voltar o orçamento'],
   scale_pause: ['Escala pausada', 'pausar o que foi escalado'],
+  scale_duplicate: ['Campanha duplicada para escala', 'duplicar a campanha'],
 };
 
 async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInput): Promise<'acted' | 'suggested' | 'failed'> {
@@ -218,7 +284,7 @@ async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInp
                                        budget_level, budget_object_id, budget_before_minor, budget_after_minor)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
     [site.id, x.campaign.id, x.ad?.id ?? null, x.campaign.external_id, x.ad?.external_id ?? null, x.action, p.mode, status, x.reason, JSON.stringify(x.metrics), error,
-      x.budget?.level ?? null, x.budget?.objectId ?? null, x.budget?.beforeMinor ?? null, x.budget?.afterMinor ?? null]);
+      x.budget?.level ?? null, x.budget?.objectId || null, x.budget?.beforeMinor ?? null, x.budget?.afterMinor ?? null]);
   const [done, verb] = ACTION_TEXT[x.action];
 
   if (p.mode === 'suggest') {
@@ -227,9 +293,10 @@ async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInp
     return 'suggested';
   }
   try {
-    await graphPost(token, x.objectId, x.body);
+    if (x.exec) { const created = await x.exec(); if (x.budget) x.budget.objectId = created; }
+    else await graphPost(token, x.objectId, x.body);
   } catch (e) {
-    const msg = toHttpError(e).message;
+    const msg = errText(e);
     await record('failed', msg);
     await agentEvent(site.id, 'optimizer', 'error', `Não consegui ${verb} na Meta (${msg}). Decisão: ${x.reason}`, { dedupeKey: `fail:${x.objectId}:${x.action}`, everyHours: 6, data: x.metrics });
     return 'failed';
@@ -241,6 +308,7 @@ async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInp
     await q(`UPDATE ads SET status = 'ADSET_PAUSED' WHERE ad_group_id IN (SELECT id FROM ad_groups WHERE campaign_id = $1 AND external_id = $2) AND status = 'ACTIVE'`, [x.campaign.id, x.objectId]);
   }
   await record('ok', null);
-  await agentEvent(site.id, 'optimizer', 'action', `${done}: ${x.reason}`, { data: x.metrics });
+  const extra = x.action === 'scale_duplicate' && x.budget?.objectId ? ` Cópia criada: campanha ${x.budget.objectId}.` : '';
+  await agentEvent(site.id, 'optimizer', 'action', `${done}: ${x.reason}${extra}`, { data: x.metrics });
   return 'acted';
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.41
+- **Agência Autônoma · escala por duplicação**: nova opção na Skill Otimizador, `scaleMethod`: `budget` (padrão, aumenta o orçamento como na 0.18.40) ou `duplicate`. Com `duplicate`, quando o ROI passa do ROI de escala, o Otimizador **copia a campanha vencedora na Meta** (cópia completa: conjuntos e anúncios, cada um com o status da original, então criativos já pausados seguem pausados; nome com o sufixo " · Escala") e dá à cópia o orçamento atual + `scaleStepBrl` (respeitando `scaleMaxBudgetBrl`). A original segue com o orçamento de antes.
+  - Se o orçamento da cópia não puder ser ajustado (ex.: vários conjuntos com orçamento próprio), a cópia é pausada e fica um erro na Atividade dos agentes.
+  - Cada campanha gera no máximo `maxDuplicatesPerCampaign` cópias (padrão 1); cópias não geram cópias.
+  - **Queda na cópia**: enquanto a cópia não tiver outra ação do Otimizador, ROI abaixo do ROI de escala **pausa a cópia** (com `revert` ou `pause`, o efeito é o mesmo: a original continua no patamar anterior). Abaixo do ROI mínimo, a cópia segue as regras de corte de qualquer campanha.
+  - Atividade dos agentes mostra a ação **Campanha duplicada** com o ID da cópia. Migration `043_agencia_escala_duplicar.sql`.
+
 ## 0.18.40
 - **Agência Autônoma · Otimizador também escala**: quando o ROI dos criativos ativos de uma campanha passa do **ROI de escala**, o orçamento diário sobe um passo fixo em R$. Na Meta o orçamento fica no conjunto de anúncios (ABO) ou na campanha (CBO), não no anúncio: o Otimizador aumenta o orçamento de onde estão os criativos que sobraram. Campanhas com vários conjuntos ativos com orçamento próprio, ou com orçamento total (vitalício), não são escaladas (fica um aviso na Atividade dos agentes).
   - **Queda depois do aumento**: se, na análise seguinte a um aumento, o ROI ficar abaixo do ROI de escala, a Skill escolhe entre **voltar ao orçamento anterior** (o patamar que tinha ROI para escalar) ou **pausar** o conjunto/campanha escalado. Depois de voltar o orçamento, a escala espera um período antes de tentar de novo. Se o ROI cair abaixo do mínimo, continua valendo o corte (anúncio de maior gasto, depois a campanha).

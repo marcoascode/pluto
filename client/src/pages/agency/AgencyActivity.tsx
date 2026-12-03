@@ -25,7 +25,7 @@ const LEVEL: Record<ArbAgentEvent['level'], { label: string; color: 'default' | 
   info: { label: 'info', color: 'default' }, action: { label: 'ação', color: 'success' }, warn: { label: 'aviso', color: 'warning' }, error: { label: 'erro', color: 'error' },
 };
 const ACTION_LABEL: Record<ArbOptimizerAction['action'], string> = {
-  pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada',
+  pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada', scale_duplicate: 'Campanha duplicada',
 };
 const fmtDate = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -48,7 +48,7 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
       <Typography variant="h3" sx={{ mb: 0.5 }}>Atividade dos agentes</Typography>
       <Typography variant="caption" component="div" sx={{ mb: 1.5 }}>
         O Orquestrador mantém o portfólio de testes do site e abre tarefas para os outros agentes; o Otimizador pausa o anúncio de maior gasto
-        e encerra a campanha quando o ROI fica abaixo do mínimo, e aumenta o orçamento quando o ROI passa do ROI de escala. Parâmetros em <Box component={RouterLink} to="/agencia/skills" sx={{ color: 'inherit' }}>Skills dos agentes</Box>.
+        e encerra a campanha quando o ROI fica abaixo do mínimo, e escala (aumenta o orçamento ou duplica a campanha) quando o ROI passa do ROI de escala. Parâmetros em <Box component={RouterLink} to="/agencia/skills" sx={{ color: 'inherit' }}>Skills dos agentes</Box>.
       </Typography>
       {!siteActive && <Alert severity="info" variant="outlined" sx={{ mb: 1.5 }}>O site não está em operação: os agentes não agem nele.</Alert>}
       {msg && <Alert severity="info" variant="outlined" onClose={() => setMsg('')} sx={{ mb: 1.5 }}>{msg}</Alert>}
