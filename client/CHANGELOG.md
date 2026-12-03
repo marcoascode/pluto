@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.52
+- **Agência Autônoma · botão do "algo a mais"** (cadastro do site → Botão do algo a mais): em vez de um link comum, as LPs novas e reescritas terminam com um botão para a página de vagas escolhida pelo Estrategista. Modelos: **borda pulsante** (padrão), **brilho passando**, sólido, contorno ou o link simples de antes. Cores prontas (verde, verde-petróleo, laranja, vermelho, azul, roxo, amarelo, preto) ou qualquer #RRGGBB; largura total ou automática; opção de repetir o botão no meio da LP. Prévia ao vivo no cadastro.
+- O botão é posto pelo Pluto depois da revisão (Redator e Editor/QA sabem disso e não escrevem o próprio botão); um parágrafo que seja só o link do "algo a mais" é trocado pelo botão. As cores funcionam em qualquer WordPress; a animação depende de o usuário do Pluto no site poder publicar HTML sem filtro (Editor ou Administrador). Quem prefere menos movimento no sistema vê o botão parado. LPs já publicadas não mudam.
+
 ## 0.18.51
 - **Agência Autônoma · páginas de vagas para o "algo a mais"** (cadastro do site → Páginas de vagas): lista de páginas do próprio site com área, URL e palavras-chave, e uma delas pode ser marcada como **geral**. O Estrategista de oferta passa a levar o visitante da LP para a página da área que combina com o tema; quando nenhuma combina, para a página geral. Sem páginas cadastradas, segue escolhendo entre as categorias do WordPress. Um link fora das listas é trocado pela página geral (ou pela categoria da LP, sem geral). Só aceita URLs https do próprio site.
 - As seis páginas de vagas de en.novosbeneficios.com (Healthcare, Cleaning, Warehouse, CDL, Remote & Data Entry e Immediate Hire) entram já cadastradas no site pela migração 048.

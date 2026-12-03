@@ -27,6 +27,8 @@ export interface SiteRow {
   anthropic_api_key_enc: Buffer | null; anthropic_api_key_id: string | null; anthropic_api_key_name: string | null;
   /** 0.18.51: páginas de vagas do site para o "algo a mais" das LPs */
   extra_pages: ExtraPage[];
+  /** 0.18.52: modelo e cor do botão do "algo a mais" (lido com normCta) */
+  cta_style: unknown;
 }
 
 /** 0.18.51 · Página do site que entrega o "algo a mais" de uma área (ou a geral, quando nenhuma área combina). */
