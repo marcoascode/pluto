@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.49
+- **Correção · Pesquisa de palavras-chave e Gestor de mídia**: a pesquisa de pauta falhava com "For 'array' type, property 'maxItems' is not supported". A saída estruturada do Claude não aceita limite de quantidade em listas, e os pedidos de temas-semente (Pesquisa de palavras-chave) e de anúncios (Copywriter do Gestor de mídia) usavam esse limite; o Gestor de mídia falharia do mesmo jeito no primeiro teste. A quantidade agora vai na instrução e o próprio Pluto corta o excedente.
+
 ## 0.18.48
 - **Agência Autônoma · "Pedir pauta agora"** (Atividade dos agentes → Cadeia de conteúdo, SuperAdmin): abre a tarefa Nova pauta do site e roda a cadeia na hora, sem esperar o Orquestrador perceber falta de LP. Recusa se já houver pesquisa de pauta na fila. Rota nova `POST /agency/sites/:id/topics/request`.
 - A cadeia de conteúdo passa a rodar em todo site "Em operação", mesmo antes da data de início da operação: pauta e LP não gastam mídia, e assim as LPs ficam prontas antes das campanhas.
