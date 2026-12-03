@@ -17,7 +17,7 @@ import { config } from '../config.js';
 import { one, q } from '../db.js';
 import { addDays, today } from '../lib/dates.js';
 import { checklist } from './agencyChecks.js';
-import { activeSites, agentEvent, aiSpendThisMonth, brl, ddmm, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
+import { activeSites, agentEvent, aiSpendThisMonth, brl, ddmm, skillParams, syncedMetaAccount, type AgentSite, holdText } from './agencyAgents.js';
 import type { JobResult } from './sync/index.js';
 
 export interface OrchestratorParams { targetActiveTests: number; maxNewTestsPerDay: number }
@@ -67,6 +67,11 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
   if (left.length) {
     await agentEvent(site.id, 'orchestrator', 'warn', `Checklist da Fase 0 com pendências, nenhum teste novo aberto: ${left.map((i) => `${i.label} (${i.message})`).join('; ')}`, { dedupeKey: 'checklist', everyHours: 6 });
     return 'checklist com pendências';
+  }
+  const hold = holdText(site.risk_holds);
+  if (hold) {
+    await agentEvent(site.id, 'orchestrator', 'warn', `Site travado pelo Guardião de risco, nenhum teste novo aberto: ${hold}.`, { dedupeKey: 'risk-hold', everyHours: 6 });
+    return 'travado pelo Guardião de risco';
   }
   const account = await syncedMetaAccount(site.meta_ad_account_id);
   if (!account) {

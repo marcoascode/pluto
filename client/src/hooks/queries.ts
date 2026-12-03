@@ -147,5 +147,6 @@ export function useAgencySkills() { return useQuery({ queryKey: qk.agencySkills,
 export function useAgencyRewarded(siteId: string) { return useQuery({ queryKey: qk.agencyRewarded(siteId), queryFn: () => agencyApi.rewarded(siteId), enabled: !!siteId, staleTime: 0 }); }
 export function useAgencyRewardedTests() { return useQuery({ queryKey: qk.agencyRewardedTests, queryFn: agencyApi.rewardedTests, staleTime: 0 }); }
 /** 0.18.39 · Atividade dos agentes: atualiza a cada minuto (o Orquestrador roda a cada 15 min, o Otimizador a cada hora). */
+export function useAgencyNotifications(unread: boolean, enabled = true) { return useQuery({ queryKey: qk.agencyNotifications(unread), queryFn: () => agencyApi.notifications(unread), enabled, staleTime: 0, refetchInterval: 60_000 }); }
 export function useAgencyActivity(siteId: string) { return useQuery({ queryKey: qk.agencyActivity(siteId), queryFn: () => agencyApi.activity(siteId), enabled: !!siteId, staleTime: 0, refetchInterval: 60_000 }); }
 export function useAgencySkillVersions(key: string | null) { return useQuery({ queryKey: qk.agencySkillVersions(key ?? ''), queryFn: () => agencyApi.skillVersions(key!), enabled: !!key, staleTime: 0 }); }

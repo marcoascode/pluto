@@ -16,7 +16,7 @@ import { errMsg } from './shared';
  * Orquestrador (a cada 15 min) e Otimizador (a cada hora) rodam no agendador; aqui ficam a fila de tarefas que o
  * Orquestrador abriu, o que cada agente decidiu e as ações do Otimizador na Meta.
  */
-const AGENT_LABEL: Record<string, string> = { orchestrator: 'Orquestrador', optimizer: 'Otimizador', 'media-buyer': 'Gestor de mídia', 'keyword-research': 'Pesquisa de palavras-chave' };
+const AGENT_LABEL: Record<string, string> = { orchestrator: 'Orquestrador', optimizer: 'Otimizador', 'media-buyer': 'Gestor de mídia', 'risk-guardian': 'Guardião de risco', 'keyword-research': 'Pesquisa de palavras-chave' };
 const TASK_STATUS: Record<ArbTaskStatus, { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
   pending: { label: 'Na fila', color: 'warning' }, in_progress: { label: 'Em andamento', color: 'info' }, review: { label: 'Aguardando revisão', color: 'warning' }, done: { label: 'Concluída', color: 'success' },
   failed: { label: 'Falhou', color: 'error' }, cancelled: { label: 'Cancelada', color: 'default' },
@@ -27,7 +27,7 @@ const LEVEL: Record<ArbAgentEvent['level'], { label: string; color: 'default' | 
 const ACTION_LABEL: Record<ArbOptimizerAction['action'], string> = {
   pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada', scale_duplicate: 'Campanha duplicada',
 };
-const JOB_LABEL: Record<ArbAgentJob['id'], string> = { 'agency.orchestrator': 'Orquestrador', 'agency.optimizer': 'Otimizador', 'agency.media-buyer': 'Gestor de mídia' };
+const JOB_LABEL: Record<ArbAgentJob['id'], string> = { 'agency.orchestrator': 'Orquestrador', 'agency.optimizer': 'Otimizador', 'agency.media-buyer': 'Gestor de mídia', 'agency.risk-guardian': 'Guardião de risco' };
 const fmtDate = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
 export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteActive: boolean }) {
@@ -55,9 +55,9 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
       {msg && <Alert severity="info" variant="outlined" onClose={() => setMsg('')} sx={{ mb: 1.5 }}>{msg}</Alert>}
       {error ? <ErrorBox error={error} retry={() => refetch()} /> : isLoading || !data ? <CircularProgress size={20} /> : (
         <Stack spacing={2}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
             {data.jobs.map((j) => (
-              <Box key={j.id} sx={{ flex: 1, border: 1, borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
+              <Box key={j.id} sx={{ flex: '1 1 220px', border: 1, borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>{JOB_LABEL[j.id]}</Typography>
                   {isSuperAdmin && <Button size="small" startIcon={<PlayArrowRoundedIcon />} disabled={run.isPending || !j.enabled} onClick={() => doRun(j.id)}>Rodar agora</Button>}

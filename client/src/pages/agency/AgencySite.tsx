@@ -12,7 +12,7 @@ import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton } from '@/components/ui/States';
-import type { ArbCheckKey, ArbCheckResult, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
+import type { ArbCheckKey, ArbCheckResult, ArbRiskKind, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
 import { AgencyActivity } from './AgencyActivity';
 import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from './shared';
 
@@ -107,6 +107,7 @@ function SiteEditor({ site }: { site: ArbSite }) {
           <Button variant="contained" disabled={!dirty || busy} onClick={() => doSave()}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>
           </>}
         </>} />
+      <RiskHolds site={site} canRelease={isSuperAdmin} />
 
       <Grid container spacing={1.75}>
         <Grid size={{ xs: 12, lg: 8 }}>
@@ -274,5 +275,26 @@ function KeywordSample({ c }: { c?: ArbCheckResult | null }) {
         ))}</TableBody>
       </Table>
     </Grid>
+  );
+}
+
+/** 0.18.44 · Travas do Guardião de risco: sem teste novo, publicação nem escala enquanto houver alguma. */
+const HOLD_LABEL: Record<ArbRiskKind, string> = { account: 'Conta de anúncio', spend: 'Teto de gasto', gam: 'Sinal do GAM' };
+function RiskHolds({ site, canRelease }: { site: ArbSite; canRelease: boolean }) {
+  const release = useAdminMutation(agencyApi.releaseRisk, [qk.agencySite(site.id), qk.agencyActivity(site.id)]);
+  const holds = (Object.entries(site.riskHolds ?? {}) as [ArbRiskKind, { reason: string; at: string; until?: string }][]).filter(([, v]) => v);
+  if (!holds.length) return null;
+  return (
+    <Alert severity="error" variant="outlined" sx={{ mb: 2 }}>
+      <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>Site travado pelo Guardião de risco: nenhum teste novo, publicação ou escala. Os cortes do Otimizador continuam.</Typography>
+      {holds.map(([k, v]) => (
+        <Stack key={k} direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+          <Typography variant="body2"><b>{HOLD_LABEL[k]}</b>: {v.reason}{v.until ? ` (até virar o dia ${v.until.split('-').reverse().join('/')})` : ''}</Typography>
+          {canRelease && <Button size="small" color="inherit" disabled={release.isPending} onClick={() => release.mutate({ siteId: site.id, kind: k })}>
+            {k === 'gam' ? 'Conferi, liberar' : 'Liberar agora'}</Button>}
+        </Stack>
+      ))}
+      {holds.some(([k]) => k === 'account') && <Typography variant="caption" component="div">A trava da conta volta na próxima conferência se a conta continuar restrita.</Typography>}
+    </Alert>
   );
 }

@@ -21,7 +21,7 @@ import { logClaudeCall } from './apiCallLog.js';
 import { readLp } from './rewardedBlockAi.js';
 import { graphDelete, graphGet, graphList, graphPost, toHttpError, uploadAdImage } from './metaGraph.js';
 import { hasRestrictedCategory } from './metaPublish.js';
-import { activeSites, agentEvent, aiSpendThisMonth, brl, ddmm, skillParams, type AgentSite } from './agencyAgents.js';
+import { activeSites, agentEvent, aiSpendThisMonth, brl, ddmm, holdText, notify, skillParams, type AgentSite } from './agencyAgents.js';
 import { requestJson, sleep, SyncError } from './sync/http.js';
 import { HttpError } from '../lib/http.js';
 import type { JobResult } from './sync/index.js';
@@ -64,6 +64,11 @@ export async function runAgencyMediaBuyer(): Promise<JobResult> {
 }
 
 async function runSite(site: AgentSite, p: MediaBuyerParams): Promise<string> {
+  const hold = holdText(site.risk_holds);
+  if (hold) {
+    await agentEvent(site.id, 'media-buyer', 'warn', `Site travado pelo Guardião de risco: nenhum teste gerado ou publicado (${hold}).`, { dedupeKey: 'risk-hold', everyHours: 6 });
+    return 'travado pelo Guardião de risco';
+  }
   const task = await one<Task>(`
     UPDATE arb_tasks SET status = 'in_progress', updated_at = now(), error = NULL
      WHERE id = (SELECT id FROM arb_tasks WHERE site_id = $1 AND kind = 'new_test' AND agent = 'media-buyer' AND status = 'pending'
@@ -80,6 +85,7 @@ async function runSite(site: AgentSite, p: MediaBuyerParams): Promise<string> {
     if (p.requireReview !== false) {
       await q(`UPDATE arb_tasks SET status = 'review', updated_at = now() WHERE id = $1`, [task.id]);
       await agentEvent(site.id, 'media-buyer', 'action', `Tarefa #${task.id}: ${n} anúncio(s) prontos para revisão (${task.payload.lpUrl}). Aprove e publique na Atividade dos agentes.`);
+      await notify(site.id, 'media-buyer', 'warn', `Anúncios aguardando revisão: ${site.hostname}`, `Tarefa #${task.id}: ${n} anúncio(s) para a LP ${task.payload.lpUrl}. Revise e publique na Atividade dos agentes${task.payload.start ? ` antes de ${ddmm(task.payload.start.date)} às ${task.payload.start.time}, para começar no horário previsto` : ''}.`);
       return `tarefa #${task.id}: ${n} anúncio(s) aguardando revisão`;
     }
     const r = await publishTask(task.id, null, null);
@@ -88,6 +94,7 @@ async function runSite(site: AgentSite, p: MediaBuyerParams): Promise<string> {
     const msg = errText(e).slice(0, 1000);
     await q(`UPDATE arb_tasks SET status = 'failed', error = $2, updated_at = now(), finished_at = now() WHERE id = $1 AND status IN ('in_progress', 'review')`, [task.id, msg]);
     await agentEvent(site.id, 'media-buyer', 'error', `Tarefa #${task.id} (${task.payload.lpUrl}) falhou: ${msg}`);
+    await notify(site.id, 'media-buyer', 'critical', `Teste novo falhou: ${site.hostname}`, `Tarefa #${task.id} (${task.payload.lpUrl}): ${msg}`).catch(() => {});
     return `tarefa #${task.id} falhou`;
   }
 }
@@ -277,6 +284,8 @@ export async function publishTask(taskId: string, approvedIds: string[] | null, 
   try {
     const site = (await activeSites()).find((s) => s.id === t.site_id);
     if (!site) throw new Error('o site não está em operação');
+    const hold = holdText(site.risk_holds);
+    if (hold) throw new HttpError(409, 'risk_hold', `Site travado pelo Guardião de risco: ${hold}.`);
     const missing = prerequisites(site);
     if (missing.length) throw new Error(`cadastro do site incompleto: ${missing.join(', ')}`);
     if (approvedIds) {
@@ -289,6 +298,7 @@ export async function publishTask(taskId: string, approvedIds: string[] | null, 
     const { params } = await skillParams<MediaBuyerParams>('media-buyer');
     const r = await createOnMeta(site, t, drafts, params);
     await q(`UPDATE arb_tasks SET status = 'done', result = $2, error = NULL, updated_at = now(), finished_at = now() WHERE id = $1`, [taskId, JSON.stringify(r)]);
+    await notify(site.id, 'media-buyer', 'info', `Campanha de teste criada: ${site.hostname}`, `Campanha ${r.metaCampaignId} para ${t.payload.lpUrl}, ${r.adIds.length} anúncio(s), início ${r.startTime}.`);
     await agentEvent(site.id, 'media-buyer', 'action',
       `Campanha de teste criada na Meta (tarefa #${taskId}): ${r.metaCampaignId}, ${r.adsetIds.length} conjunto(s), ${r.adIds.length} anúncio(s), ${brl(Number(t.payload.dailyBudgetBrl))}/dia, início ${r.startTime}. LP ${t.payload.lpUrl}.`);
     return r;

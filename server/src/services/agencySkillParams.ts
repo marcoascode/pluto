@@ -116,7 +116,16 @@ const rewardedQuiz = z.object({
   }).partial().strict(),
 }).partial().strict();
 
-const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, orchestrator, 'rewarded-quiz': rewardedQuiz };
+/** 0.18.44 · Guardião de risco */
+const riskGuardian = z.object({
+  maxDailySpendBrlPerSite: z.number().positive('use um valor maior que zero').nullable(),
+  onSpendCap: z.enum(['hold', 'pause']),
+  ecpmDropPct: int(10, 90),
+  ctrSpikeFactor: z.number().min(1.5, 'mínimo 1.5').max(20, 'máximo 20'),
+  minImpressions: int(100, 10_000_000),
+}).partial().strict();
+
+const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, orchestrator, 'risk-guardian': riskGuardian, 'rewarded-quiz': rewardedQuiz };
 
 export interface ParamDoc { key: string; type: string; description: string }
 /** Lista mostrada na tela das Skills (um item por parâmetro aceito). */
@@ -142,6 +151,13 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização. Vazio: o Gestor de mídia usa a conversão personalizada do pixel do site para o domínio (de preferência a de AdImpression).' },
     { key: 'alternativeEvent', type: 'evento, ID ou null', description: 'Evento alternativo para testes (ex.: "AdImpression").' },
     { key: 'requireReview', type: 'true | false', description: 'Padrão true: os anúncios gerados (texto e imagem) esperam a aprovação de um SuperAdmin na Atividade dos agentes antes de ir para a Meta. false: o Gestor de mídia publica sozinho.' },
+  ],
+  'risk-guardian': [
+    { key: 'maxDailySpendBrlPerSite', type: 'R$ ou null', description: 'Teto de gasto diário por site (soma das campanhas Meta do site, hoje, no fuso da conta). Padrão null: desligado.' },
+    { key: 'onSpendCap', type: '"hold" | "pause"', description: 'No teto: hold (padrão) trava testes novos e escala até o dia seguinte; pause também pausa as campanhas ativas do site (reativação manual).' },
+    { key: 'ecpmDropPct', type: '10 a 90', description: 'Trava o site quando o eCPM de ontem fica esta % (ou mais) abaixo da média dos 7 dias anteriores. Padrão 40.' },
+    { key: 'ctrSpikeFactor', type: '1.5 a 20', description: 'Trava o site quando o CTR dos anúncios do site ontem chega a este múltiplo da média (cliques anormais, possível tráfego inválido). Padrão 3.' },
+    { key: 'minImpressions', type: 'número', description: 'Impressões mínimas por dia (ontem e na média) para os sinais do GAM valerem. Padrão 5000.' },
   ],
   'rewarded-quiz': [
     { key: 'defaultTrigger', type: '"quiz" | "element_custom" | "element_custom_user"', description: 'Gatilho das LPs novas enquanto não houver vencedor de teste para o site ou o nicho.' },
