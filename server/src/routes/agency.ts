@@ -25,6 +25,8 @@
  *  GET    /agency/notifications                 0.18.44 · central de avisos (?unread=1 só os não lidos)
  *  POST   /agency/notifications/read            0.18.44 · marca avisos como lidos ({ ids } ou { all: true })
  *  POST   /agency/sites/:id/risk/release        0.18.44 · libera uma trava do Guardião de risco ({ kind })
+ *  POST   /agency/tasks/:tid/publish-lp         0.18.45 · aprova a LP escrita e publica no WordPress (+ bloco rewarded em rascunho)
+ *  POST   /agency/tasks/:tid/rewrite            0.18.45 · descarta a LP escrita e devolve à fila do Redator (com observações)
  *  POST   /agency/agents/run                    0.18.39 · roda agora o Orquestrador, o Otimizador ou o Gestor de mídia
  *  POST   /agency/tasks/:tid/publish            0.18.43 · aprova os anúncios escolhidos de um Novo teste e publica na Meta
  *  POST   /agency/tasks/:tid/regenerate         0.18.43 · reprova os anúncios gerados e devolve a tarefa à fila para gerar de novo
@@ -36,6 +38,7 @@ import { encrypt } from '../lib/crypto.js';
 import { addDays, today } from '../lib/dates.js';
 import { conflict, HttpError, notFound, parse } from '../lib/http.js';
 import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
+import { publishLp } from '../services/agencyContent.js';
 import { publishTask } from '../services/agencyMediaBuyer.js';
 import { ensureSkills } from '../services/agencySkills.js';
 import { adminClient } from '../services/agencyCosts.js';
@@ -361,7 +364,7 @@ agencyRouter.post('/costs/sync', superAdminOnly, async (_req, res) => {
 });
 
 /* ---------------- 0.18.39 · Atividade dos agentes ---------------- */
-const AGENT_JOBS = ['agency.orchestrator', 'agency.optimizer', 'agency.media-buyer', 'agency.risk-guardian'] as const;
+const AGENT_JOBS = ['agency.orchestrator', 'agency.content', 'agency.media-buyer', 'agency.optimizer', 'agency.risk-guardian'] as const;
 
 agencyRouter.get('/sites/:id/activity', async (req, res) => {
   const sid = parse(id, req.params.id);
@@ -376,7 +379,11 @@ agencyRouter.get('/sites/:id/activity', async (req, res) => {
     SELECT d.id::text, d.task_id::text AS "taskId", d.seq, d.angle, d.headline, d.primary_text AS "primaryText", d.description, d.cta,
            d.image_url AS "imageUrl", d.status, d.meta_ad_ids AS "metaAdIds"
       FROM arb_ad_drafts d WHERE d.task_id = ANY($1::bigint[]) ORDER BY d.task_id, d.seq`, [tasks.map((t) => t.id)]);
-  for (const t of tasks as Record<string, unknown>[]) t.drafts = drafts.filter((d) => d.taskId === t.id);
+  const lps = await q<{ taskId: string }>(`
+    SELECT DISTINCT ON (l.task_id) l.id::text, l.task_id::text AS "taskId", l.keyword, l.title, l.slug, l.meta_description AS "metaDescription", l.promise,
+           l.extra_url AS "extraUrl", l.extra_label AS "extraLabel", l.angles, l.html, l.qa, l.status, l.wp_url AS "wpUrl"
+      FROM arb_lp_drafts l WHERE l.task_id = ANY($1::bigint[]) ORDER BY l.task_id, l.id DESC`, [tasks.map((t) => t.id)]);
+  for (const t of tasks as Record<string, unknown>[]) { t.drafts = drafts.filter((d) => d.taskId === t.id); t.lp = lps.find((l) => l.taskId === t.id) ?? null; }
   const events = await q(`
     SELECT e.id::text, e.agent, e.level, e.message, e.created_at AS "createdAt"
       FROM arb_agent_events e WHERE e.site_id = $1 OR (e.site_id IS NULL AND e.created_at > now() - interval '7 days')
@@ -451,6 +458,22 @@ agencyRouter.post('/sites/:id/risk/release', superAdminOnly, async (req, res) =>
            WHERE id = $1`, [sid, b.kind, addDays(today(), -1)]);
   await q(`INSERT INTO arb_agent_events (site_id, agent, level, message) VALUES ($1, 'risk-guardian', 'info', $2)`,
     [sid, `Trava "${b.kind === 'gam' ? 'sinal do GAM' : b.kind === 'spend' ? 'teto de gasto' : 'conta de anúncio'}" liberada por ${req.user!.name ?? 'um SuperAdmin'}.`]);
+  res.json({ ok: true });
+});
+
+agencyRouter.post('/tasks/:tid/publish-lp', superAdminOnly, async (req, res) => {
+  res.json(await publishLp(String(parse(id, req.params.tid)), req.user!.id));
+});
+
+agencyRouter.post('/tasks/:tid/rewrite', superAdminOnly, async (req, res) => {
+  const tid = parse(id, req.params.tid);
+  const b = parse(z.object({ notes: z.string().trim().max(1500).optional() }), req.body ?? {});
+  const t = await one(`UPDATE arb_tasks SET status = 'pending', error = NULL, updated_by = $2, updated_at = now(),
+                         payload = CASE WHEN $3::text IS NULL THEN payload - 'notes' ELSE payload || jsonb_build_object('notes', $3::text) END
+                       WHERE id = $1 AND kind = 'new_lp' AND status = 'review' RETURNING id`, [tid, req.user!.id, b.notes || null]);
+  if (!t) throw conflict('task_not_review', 'A LP não está aguardando revisão.');
+  await q(`UPDATE arb_lp_drafts SET status = 'rejected' WHERE task_id = $1 AND status = 'review'`, [tid]);
+  requestRun('agency.content');
   res.json({ ok: true });
 });
 

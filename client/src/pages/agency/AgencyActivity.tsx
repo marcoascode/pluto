@@ -1,4 +1,4 @@
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
@@ -16,7 +16,7 @@ import { errMsg } from './shared';
  * Orquestrador (a cada 15 min) e Otimizador (a cada hora) rodam no agendador; aqui ficam a fila de tarefas que o
  * Orquestrador abriu, o que cada agente decidiu e as ações do Otimizador na Meta.
  */
-const AGENT_LABEL: Record<string, string> = { orchestrator: 'Orquestrador', optimizer: 'Otimizador', 'media-buyer': 'Gestor de mídia', 'risk-guardian': 'Guardião de risco', 'keyword-research': 'Pesquisa de palavras-chave' };
+const AGENT_LABEL: Record<string, string> = { orchestrator: 'Orquestrador', optimizer: 'Otimizador', 'media-buyer': 'Gestor de mídia', 'risk-guardian': 'Guardião de risco', content: 'Cadeia de conteúdo', writer: 'Redator', 'keyword-research': 'Pesquisa de palavras-chave' };
 const TASK_STATUS: Record<ArbTaskStatus, { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
   pending: { label: 'Na fila', color: 'warning' }, in_progress: { label: 'Em andamento', color: 'info' }, review: { label: 'Aguardando revisão', color: 'warning' }, done: { label: 'Concluída', color: 'success' },
   failed: { label: 'Falhou', color: 'error' }, cancelled: { label: 'Cancelada', color: 'default' },
@@ -27,7 +27,7 @@ const LEVEL: Record<ArbAgentEvent['level'], { label: string; color: 'default' | 
 const ACTION_LABEL: Record<ArbOptimizerAction['action'], string> = {
   pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada', scale_duplicate: 'Campanha duplicada',
 };
-const JOB_LABEL: Record<ArbAgentJob['id'], string> = { 'agency.orchestrator': 'Orquestrador', 'agency.optimizer': 'Otimizador', 'agency.media-buyer': 'Gestor de mídia', 'agency.risk-guardian': 'Guardião de risco' };
+const JOB_LABEL: Record<ArbAgentJob['id'], string> = { 'agency.orchestrator': 'Orquestrador', 'agency.optimizer': 'Otimizador', 'agency.media-buyer': 'Gestor de mídia', 'agency.risk-guardian': 'Guardião de risco', 'agency.content': 'Cadeia de conteúdo' };
 const fmtDate = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
 export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteActive: boolean }) {
@@ -48,7 +48,7 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
     <Card><CardContent>
       <Typography variant="h3" sx={{ mb: 0.5 }}>Atividade dos agentes</Typography>
       <Typography variant="caption" component="div" sx={{ mb: 1.5 }}>
-        O Orquestrador mantém o portfólio de testes do site e abre tarefas para os outros agentes; o Gestor de mídia escreve os anúncios, gera as imagens e, depois da sua aprovação, cria a campanha na Meta; o Otimizador pausa o anúncio de maior gasto
+        O Orquestrador mantém o portfólio de testes do site e abre tarefas para os outros agentes; a cadeia de conteúdo pesquisa pautas e escreve as LPs, que você revisa e publica no WordPress; o Gestor de mídia escreve os anúncios, gera as imagens e, depois da sua aprovação, cria a campanha na Meta; o Otimizador pausa o anúncio de maior gasto
         e encerra a campanha quando o ROI fica abaixo do mínimo, e escala (aumenta o orçamento ou duplica a campanha) quando o ROI passa do ROI de escala. Parâmetros em <Box component={RouterLink} to="/agencia/skills" sx={{ color: 'inherit' }}>Skills dos agentes</Box>.
       </Typography>
       {!siteActive && <Alert severity="info" variant="outlined" sx={{ mb: 1.5 }}>O site não está em operação: os agentes não agem nele.</Alert>}
@@ -85,6 +85,7 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
                         {t.error && <Typography variant="caption" component="div" color="error" sx={{ overflowWrap: 'anywhere' }}>{t.error}</Typography>}
                         {t.result?.metaCampaignId && <Typography variant="caption" component="div" color="success.main">Campanha {t.result.metaCampaignId} · início {t.result.startTime}</Typography>}
                         {t.kind === 'new_test' && t.drafts.length > 0 && <AdReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} />}
+                        {t.kind === 'new_lp' && t.lp && <LpReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} />}
                       </TableCell>
                       <TableCell>{AGENT_LABEL[t.agent] ?? t.agent}</TableCell>
                       <TableCell><Chip size="small" label={TASK_STATUS[t.status].label} color={TASK_STATUS[t.status].color} variant="outlined" /></TableCell>
@@ -187,6 +188,50 @@ function AdReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; ca
   );
 }
 
+/**
+ * 0.18.45 · Revisão da LP escrita pela cadeia de conteúdo: prévia isolada (iframe sem scripts), checagem do Editor/QA,
+ * "Publicar no WordPress" ou "Reescrever" com observações para o Redator.
+ */
+function LpReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; canAct: boolean; onMsg: (m: string) => void }) {
+  const lp = t.lp!;
+  const review = t.status === 'review' && lp.status === 'review';
+  const [open, setOpen] = useState(false);
+  const [notes, setNotes] = useState('');
+  const inv = [qk.agencyActivity(siteId)];
+  const publish = useAdminMutation(agencyApi.publishLp, inv);
+  const rewrite = useAdminMutation(agencyApi.rewriteLp, inv);
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>body{font:15px/1.6 system-ui,sans-serif;max-width:720px;margin:16px auto;padding:0 12px;color:#222}h1{font-size:24px}a{color:#1565c0}</style></head><body><h1>${lp.title.replace(/</g, '&lt;')}</h1>${lp.html}</body></html>`;
+  return (
+    <Box sx={{ mt: 1, border: 1, borderColor: 'divider', borderRadius: 1, p: 1 }}>
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>{lp.title}</Typography>
+      <Typography variant="caption" component="div" color="text.secondary">/{lp.slug}/ · {lp.qa?.words ?? '?'} palavras · {lp.metaDescription}</Typography>
+      <Typography variant="caption" component="div">Promessa: {lp.promise}</Typography>
+      {lp.extraUrl && <Typography variant="caption" component="div">Algo a mais: {lp.extraLabel} → {lp.extraUrl}</Typography>}
+      {lp.angles?.length > 0 && <Typography variant="caption" component="div" color="text.secondary">Ângulos de anúncio: {lp.angles.join(' · ')}</Typography>}
+      {lp.qa && <Typography variant="caption" component="div" color={lp.qa.approved ? 'success.main' : 'warning.main'}>
+        Editor/QA: {lp.qa.approved ? 'aprovada sem correções' : `corrigiu: ${lp.qa.issues.join('; ')}`}</Typography>}
+      {lp.wpUrl && <Typography variant="caption" component="div">Publicada: <a href={lp.wpUrl} target="_blank" rel="noreferrer">{lp.wpUrl}</a>{t.result?.blockError ? ` · bloco rewarded não gerado: ${t.result.blockError}` : t.result?.blockId ? ' · bloco rewarded em rascunho' : ''}</Typography>}
+      <Button size="small" onClick={() => setOpen(!open)}>{open ? 'Esconder prévia' : 'Ver prévia da LP'}</Button>
+      {open && <Box component="iframe" title="Prévia da LP" sandbox="" srcDoc={doc} sx={{ width: '100%', height: 480, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: '#fff' }} />}
+      {review && canAct && (
+        <Stack spacing={1} sx={{ mt: 1 }}>
+          <TextField size="small" multiline minRows={1} label="Observações para reescrever (opcional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+            <Button size="small" variant="contained" disabled={publish.isPending || rewrite.isPending}
+              onClick={() => publish.mutate(t.id, { onSuccess: (r) => onMsg(`LP publicada: ${r.url}. ${r.blockId ? 'Bloco rewarded gerado em rascunho: configure na Publeno e ative em Rewarded das LPs.' : `Bloco rewarded não gerado (${r.blockError}).`}`), onError: (e) => onMsg(errMsg(e, 'Não foi possível publicar.')) })}>
+              {publish.isPending ? 'Publicando…' : 'Publicar no WordPress'}
+            </Button>
+            <Button size="small" color="inherit" disabled={publish.isPending || rewrite.isPending}
+              onClick={() => rewrite.mutate({ id: t.id, notes: notes.trim() || undefined }, { onSuccess: () => { setNotes(''); onMsg('LP devolvida ao Redator. A versão nova chega em instantes.'); }, onError: (e) => onMsg(errMsg(e, 'Não foi possível pedir outra versão.')) })}>
+              Reescrever
+            </Button>
+          </Stack>
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
 /** Resumo do que a tarefa pede (campos do payload que o executor precisa). */
 function TaskDetail({ t }: { t: ArbTask }) {
   const p = t.payload ?? {};
@@ -199,5 +244,6 @@ function TaskDetail({ t }: { t: ArbTask }) {
       </Typography>
     );
   }
+  if (t.kind === 'new_lp') return <Typography variant="caption" component="div" color="text.secondary">Palavra-chave "{p.keyword}" · {p.searches ?? '?'} buscas/mês · lance de topo até {p.bidHigh ?? '?'} {p.currency ?? ''} · {p.country}</Typography>;
   return <Typography variant="caption" component="div" color="text.secondary">Pautas necessárias: {p.needed ?? 1} · países {(p.countries ?? []).join(', ')}</Typography>;
 }

@@ -1022,6 +1022,7 @@ export interface ArbRewardedTests {
 }
 
 /* ----- 0.18.39 · Atividade dos agentes (Orquestrador e Otimizador no agendador) ----- */
+export interface ArbLpDraft { id: string; taskId: string; keyword: string; title: string; slug: string; metaDescription: string; promise: string; extraUrl: string | null; extraLabel: string | null; angles: string[]; html: string; qa: { approved: boolean; issues: string[]; words: number } | null; status: 'review' | 'rejected' | 'published'; wpUrl: string | null }
 export type ArbRiskKind = 'account' | 'spend' | 'gam';
 /** 0.18.44 · central de avisos da Agência */
 export interface ArbNotification { id: string; siteId: string | null; hostname: string | null; source: string; severity: 'info' | 'warn' | 'critical'; title: string; message: string; link: string | null; createdAt: string; readAt: string | null; readByName: string | null }
@@ -1030,14 +1031,16 @@ export type ArbTaskStatus = 'pending' | 'in_progress' | 'review' | 'done' | 'fai
 /** 0.18.43 · anúncio gerado pelo Gestor de mídia (texto + imagem já na biblioteca da conta) */
 export interface ArbAdDraft { id: string; taskId: string; seq: number; angle: string; headline: string; primaryText: string; description: string; cta: string; imageUrl: string | null; status: 'draft' | 'approved' | 'rejected'; metaAdIds: string[] | null }
 export interface ArbTask {
-  id: string; agent: string; kind: 'new_test' | 'new_topic'; status: ArbTaskStatus; title: string; payload: Record<string, any>; error: string | null;
+  id: string; agent: string; kind: 'new_test' | 'new_topic' | 'new_lp'; status: ArbTaskStatus; title: string; payload: Record<string, any>; error: string | null;
   createdBy: string; updatedByName: string | null; createdAt: string; updatedAt: string; finishedAt: string | null; drafts: ArbAdDraft[];
   result: Record<string, any> | null;
+  /** 0.18.45 · LP escrita (tarefas new_lp) */
+  lp: ArbLpDraft | null;
 }
-export interface ArbAgentEvent { id: string; agent: 'orchestrator' | 'optimizer' | 'media-buyer' | 'risk-guardian'; level: 'info' | 'action' | 'warn' | 'error'; message: string; createdAt: string }
+export interface ArbAgentEvent { id: string; agent: 'orchestrator' | 'optimizer' | 'media-buyer' | 'risk-guardian' | 'content'; level: 'info' | 'action' | 'warn' | 'error'; message: string; createdAt: string }
 export interface ArbOptimizerAction {
   id: string; action: 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause' | 'scale_duplicate'; mode: 'auto' | 'suggest'; status: 'ok' | 'failed' | 'suggested'; reason: string;
   metrics: Record<string, unknown>; error: string | null; metaCampaignId: string; metaAdId: string | null; createdAt: string;
 }
-export interface ArbAgentJob { id: 'agency.orchestrator' | 'agency.optimizer' | 'agency.media-buyer' | 'agency.risk-guardian'; label: string; enabled: boolean; everyMinutes: number; lastRunAt: string | null; lastStatus: string | null; nextRunAt: string | null; lastMessage: string | null }
+export interface ArbAgentJob { id: 'agency.orchestrator' | 'agency.optimizer' | 'agency.media-buyer' | 'agency.risk-guardian' | 'agency.content'; label: string; enabled: boolean; everyMinutes: number; lastRunAt: string | null; lastStatus: string | null; nextRunAt: string | null; lastMessage: string | null }
 export interface ArbActivity { tasks: ArbTask[]; events: ArbAgentEvent[]; actions: ArbOptimizerAction[]; jobs: ArbAgentJob[] }

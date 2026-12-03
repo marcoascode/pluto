@@ -53,7 +53,7 @@ export async function skillParams<T extends object>(key: string): Promise<{ para
   return { params: invalid.length ? {} : (v.params as Partial<T>), version: v.version, invalid };
 }
 
-export type AgentName = 'orchestrator' | 'optimizer' | 'media-buyer' | 'risk-guardian';
+export type AgentName = 'orchestrator' | 'optimizer' | 'media-buyer' | 'risk-guardian' | 'content';
 export type EventLevel = 'info' | 'action' | 'warn' | 'error';
 export interface EventOpts {
   /** Mesmo aviso (mesma chave) não é gravado de novo dentro da janela. */
