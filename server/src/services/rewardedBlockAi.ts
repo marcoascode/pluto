@@ -15,7 +15,7 @@ import { logClaudeCall } from './apiCallLog.js';
 import { decrypt } from '../lib/crypto.js';
 import { HttpError } from '../lib/http.js';
 import { ensureSkills } from './agencySkills.js';
-import { blockConfigSchema, blockName, linearQuestions, lpOf, OWN_PLACEMENTS, QUIZ_LIMITS, TRIGGER_LABEL, type BlockConfig, type Trigger } from './rewardedBlock.js';
+import { blockConfigSchema, blockName, linearQuestions, lpOf, OWN_PLACEMENTS, POLICY_TEXT, QUIZ_LIMITS, TRIGGER_LABEL, type BlockConfig, type Trigger } from './rewardedBlock.js';
 
 type Hex = string;
 export interface RewardedSkillParams {
@@ -117,6 +117,17 @@ export async function rewardedSkill() {
   return { ...skill, params: skill.params ?? {} };
 }
 
+/**
+ * 0.18.46 · Seção "Modal" (quiz e card): textos dos links de política e termos no idioma do site e o rodapé do último
+ * bloco do site que tem rodapé (o rodapé é do site, não da LP: preenchido uma vez, segue nos blocos seguintes).
+ */
+export async function modalDefaults(siteId: string, language: string | undefined) {
+  const t = POLICY_TEXT[language ?? 'en'] ?? POLICY_TEXT.en;
+  const f = await one<{ footer: string }>(`SELECT config->>'footer_text' AS footer FROM arb_rewarded_blocks
+     WHERE site_id = $1 AND COALESCE(config->>'footer_text', '') <> '' ORDER BY updated_at DESC LIMIT 1`, [siteId]);
+  return { show_policy_links: '1' as const, privacy_link_text: t.privacy, terms_link_text: t.terms, footer_text: f?.footer ?? '' };
+}
+
 export async function generateBlock(siteId: string, lp: { url: string; rawPath: string }, trigger: Trigger, notes?: string, userId?: string | null): Promise<GeneratedBlock> {
   const site = await one<{ hostname: string; languages: string[]; niche: string; anthropic_api_key_enc: Buffer | null; cap: number | null; mtd: number }>(`
     SELECT d.hostname, s.languages, s.niche, s.anthropic_api_key_enc, s.ai_monthly_cap_usd::float AS cap,
@@ -173,6 +184,7 @@ export async function generateBlock(siteId: string, lp: { url: string; rawPath: 
   const s = (k: string, max: number) => String(out[k] ?? '').trim().slice(0, max);
   const c = p.colors ?? {};
   const base = { config_name: blockName(lp.rawPath, trigger), status: '1', frequency: String(p.frequency ?? 0) };
+  const modal = trigger === 'element_custom_user' ? {} : await modalDefaults(siteId, site.languages[0]);
 
   let cfg: BlockConfig;
   if (trigger === 'quiz') {
@@ -182,7 +194,7 @@ export async function generateBlock(siteId: string, lp: { url: string; rawPath: 
       .map((q) => ({ question: q.question as string, alternatives: (q.alternatives as unknown[]).filter((a): a is string => typeof a === 'string' && !!a.trim()).slice(0, QUIZ_LIMITS.maxAlternatives) }));
     if (!items.length) throw new HttpError(502, 'ai_bad_output', 'A IA não devolveu perguntas. Tente de novo.');
     cfg = blockConfigSchema.parse({
-      trigger, ...base, device: p.device ?? 'all', questions: linearQuestions(items),
+      trigger, ...base, ...modal, device: p.device ?? 'all', questions: linearQuestions(items),
       message_loading: s('message_loading', 200), quiz_wait_ad_ready: p.waitAdReady ? '1' : '0',
       message_congratulation: s('message_congratulation', 300), button_text_congratulation: s('button_text_congratulation', 80), message_view_ad: s('message_view_ad', 200),
       show_modal_close_button: p.showCloseButton === false ? '0' : '1',
@@ -192,7 +204,7 @@ export async function generateBlock(siteId: string, lp: { url: string; rawPath: 
   } else if (trigger === 'element_custom') {
     const icon = s('icon', 16);
     cfg = blockConfigSchema.parse({
-      trigger, ...base, device: p.device ?? 'all',
+      trigger, ...base, ...modal, device: p.device ?? 'all',
       element_custom: p.card?.selector ?? 'body', element_custom_offset: p.card?.offsetPct ?? 0, element_custom_lock_scroll: p.card?.lockScroll ? '1' : '0',
       message_loading: s('message_loading', 200), title: s('title', 200), description: s('description', 600), text_button: s('text_button', 80),
       icon_type: icon ? 'emoji' : '', icon, message_view_ad: s('message_view_ad', 200),

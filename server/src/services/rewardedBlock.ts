@@ -43,6 +43,20 @@ const common = {
   status: flag.default('1'),
   frequency: z.enum(FREQUENCIES).default('0'),
 };
+/** 0.18.46 · seção "Modal" do painel (quiz e card): links de política e termos e rodapé, no idioma da LP. */
+const modal = {
+  show_policy_links: flag.default('1'),
+  privacy_link_text: z.string().max(80).default(''),
+  terms_link_text: z.string().max(80).default(''),
+  footer_text: z.string().max(300).default(''),
+};
+export const MODAL_KEYS = ['show_policy_links', 'privacy_link_text', 'terms_link_text', 'footer_text'] as const;
+/** Textos padrão dos links de política e termos por idioma. */
+export const POLICY_TEXT: Record<string, { privacy: string; terms: string }> = {
+  en: { privacy: 'Privacy Policy', terms: 'Terms of Use' },
+  es: { privacy: 'Política de Privacidad', terms: 'Términos de uso' },
+  pt: { privacy: 'Política de Privacidade', terms: 'Termos de uso' },
+};
 
 export const quizConfigSchema = z.object({
   trigger: z.literal('quiz'),
@@ -65,6 +79,7 @@ export const quizConfigSchema = z.object({
   color_quiz_overlay: hex.default(''),
   color_quiz_progress: hex.default(''),
   color_quiz_text: hex.default(''),
+  ...modal,
 }).strict();
 
 export const cardConfigSchema = z.object({
@@ -92,6 +107,7 @@ export const cardConfigSchema = z.object({
   color_title: hex.default(''),
   color_description: hex.default(''),
   color_ad_message: hex.default(''),
+  ...modal,
 }).strict();
 
 export const ownConfigSchema = z.object({
@@ -205,7 +221,11 @@ export function checkBlock(c: BlockConfig): BlockCheck {
   if (c.trigger === 'quiz') checkQuiz(c, errors, warnings);
   else if (c.trigger === 'element_custom') checkCard(c, errors, warnings);
   else checkOwn(c, errors, warnings);
-  if (c.trigger !== 'element_custom_user' && c.show_modal_close_button === '0') warnings.push('Sem o X de fechar: o visitante precisa poder recusar o anúncio premiado.');
+  if (c.trigger !== 'element_custom_user' && c.show_modal_close_button === '0') warnings.push('Sem o botão de fechar: o visitante precisa poder recusar o anúncio premiado.');
+  if (c.trigger !== 'element_custom_user') {
+    if (c.show_policy_links === '1' && (!c.privacy_link_text.trim() || !c.terms_link_text.trim())) warnings.push('Links de política e termos sem texto: a Publeno usa o texto padrão dela (em português).');
+    if (!c.footer_text.trim()) warnings.push('Sem texto do rodapé: copie o do bloco padrão do site na Publeno.');
+  }
   if (c.status !== '1') warnings.push('O bloco está como Inativo: não vai aparecer.');
   return { errors, warnings };
 }
@@ -275,6 +295,10 @@ export const ownElementHtml = (c: OwnConfig) =>
 /** Corpo do bloco como o painel envia para config-ad-unit-store (sem os ids internos da Publeno e sem os campos pluto_*). */
 export function toPublenoPayload(c: BlockConfig, lpRawPath: string) {
   const seg = { segmentation_pages: 'only', only_pages: [lpRawPath] };
+  if (c.trigger !== 'element_custom_user') {
+    const { show_policy_links: _a, privacy_link_text: _b, terms_link_text: _c, footer_text: _d, ...rest } = c;
+    c = rest as BlockConfig;
+  }
   if (c.trigger === 'quiz') { const { questions, ...rest } = c; return { ...rest, quiz_manual: toPublenoQuizManual(questions), ...seg }; }
   if (c.trigger === 'element_custom') return { ...c, ...seg };
   const { pluto_label: _l, pluto_placement: _p, pluto_href: _h, ...rest } = c;
@@ -287,72 +311,89 @@ const DEVICE_LABEL: Record<string, string> = { all: 'Todos', desktop: 'Desktop',
 const PLACEMENT_LABEL: Record<string, string> = { more_link: 'No link para o "algo a mais" (ex.: ver vagas da área)', after_intro: 'Logo depois da introdução', end: 'No fim do conteúdo' };
 const yesNo = (v: string, yes = 'Mostrar', no = 'Esconder') => (v === '1' ? yes : no);
 
-/** Roteiro para quem configura no painel: campo a campo, na ordem e com os rótulos da tela da Publeno. */
+/**
+ * Roteiro para quem configura no painel (Domínio → Configurar Rewarded Video): campo a campo, na ordem e com os rótulos
+ * da tela da Publeno (conferidos em 0.18.46). Campos que ficam como o painel traz (imagem da tela final, logo, tamanhos
+ * de fonte, "Nunca exibir em URLs que contêm") não entram.
+ */
 export function pasteSheet(c: BlockConfig, lpRawPath: string): SheetRow[] {
   const rows: SheetRow[] = [];
   const add = (section: string, field: string, key: string, value: string) => rows.push({ section, field, key, value });
-  add('Bloco', 'Nome da configuração', 'config_name', c.config_name);
+  const where = 'Onde e quando exibir';
+  add('Bloco', 'Nome da Configuração', 'config_name', c.config_name);
   add('Bloco', 'Gatilho', 'trigger', TRIGGER_LABEL[c.trigger].replace(' (card)', ''));
   if (c.trigger === 'quiz') {
+    const fx = 'Perguntas do quiz · Abrir fluxograma';
     c.questions.forEach((q, i) => {
-      add('Perguntas do quiz', `Pergunta ${i + 1}`, 'question', q.question.trim());
+      add(fx, `Pergunta ${i + 1}`, 'question', q.question.trim());
       q.alternatives.forEach((a, k) => {
         const dest = a.goto === 'url' ? `→ link ${a.url.trim()}` : a.goto === 'end' ? '→ finalizar (destino padrão)'
           : a.goto ? `→ Pergunta ${c.questions.findIndex((x) => x.id === a.goto) + 1}` : '';
-        add('Perguntas do quiz', `Pergunta ${i + 1} · alternativa ${k + 1}`, 'alternative', `${a.text.trim()}${dest ? `   ${dest}` : ''}`);
+        add(fx, `Pergunta ${i + 1} · resposta ${k + 1}`, 'alternative', `${a.text.trim()}${dest ? `   ${dest}` : ''}`);
       });
     });
-    add('Perguntas do quiz', 'Mensagem de carregamento', 'message_loading', c.message_loading);
-    add('Perguntas do quiz', 'Quando exibir o quiz', 'quiz_wait_ad_ready', c.quiz_wait_ad_ready === '1' ? 'Só com o anúncio pronto' : 'Na hora (recomendado)');
-    add('Tela final', 'Mensagem de parabéns', 'message_congratulation', c.message_congratulation);
-    add('Tela final', 'Texto do botão de parabéns', 'button_text_congratulation', c.button_text_congratulation);
-    add('Tela final', 'Mensagem do anúncio', 'message_view_ad', c.message_view_ad);
     if (c.quiz_destination_mode === 'replace') {
-      add('Destino', 'Tipo de destino', 'quiz_destination_mode', 'Substituir trecho da URL atual');
-      add('Destino', 'Trecho a buscar na URL', 'quiz_url_search', c.quiz_url_search);
-      add('Destino', 'Substituir por', 'quiz_url_replace', c.quiz_url_replace);
+      add(fx, 'Destino padrão', 'quiz_destination_mode', 'Substituir trecho da URL atual');
+      add(fx, 'Trecho a buscar na URL', 'quiz_url_search', c.quiz_url_search);
+      add(fx, 'Substituir por', 'quiz_url_replace', c.quiz_url_replace);
     } else {
-      add('Destino', 'Tipo de destino', 'quiz_destination_mode', 'Link fixo');
-      add('Destino', 'Link de destino', 'quiz_destination_link', c.quiz_destination_link.trim() || '(vazio: o visitante continua na LP)');
+      add(fx, 'Destino padrão', 'quiz_destination_link', c.quiz_destination_link.trim() || '(nenhum: o visitante continua na LP)');
     }
+    add('Perguntas do quiz', 'Mensagem de Carregamento', 'message_loading', c.message_loading);
+    add('Perguntas do quiz', 'Quando Exibir o Quiz', 'quiz_wait_ad_ready', c.quiz_wait_ad_ready === '1' ? 'Só com o anúncio pronto' : 'Na hora (recomendado)');
+    add('Tela final', 'Mensagem de Parabéns', 'message_congratulation', c.message_congratulation);
+    add('Tela final', 'Texto do Botão de Parabéns', 'button_text_congratulation', c.button_text_congratulation);
+    add('Tela final', 'Mensagem do Anúncio', 'message_view_ad', c.message_view_ad);
   } else if (c.trigger === 'element_custom') {
-    add('Configurações de transição', 'Texto do carregamento', 'message_loading', c.message_loading);
-    add('Configurações de transição', 'Título', 'title', c.title);
-    add('Configurações de transição', 'Descrição', 'description', c.description);
-    add('Configurações de transição', 'Texto do botão', 'text_button', c.text_button);
-    add('Configurações de transição', 'Tipo de ícone', 'icon_type', c.icon_type === 'emoji' ? 'Emoji' : 'Nenhum');
-    if (c.icon_type === 'emoji') add('Configurações de transição', 'Ícone', 'icon', c.icon);
-    add('Configurações de transição', 'Mensagem do anúncio', 'message_view_ad', c.message_view_ad);
+    const tr = 'Configurações de Transição';
+    add(tr, 'Texto do Carregamento', 'message_loading', c.message_loading);
+    add(tr, 'Título', 'title', c.title);
+    add(tr, 'Descrição', 'description', c.description);
+    add(tr, 'Texto Botão', 'text_button', c.text_button);
+    add(tr, 'Tipo de Ícone', 'icon_type', c.icon_type === 'emoji' ? 'Emoji' : 'Nenhum');
+    if (c.icon_type === 'emoji') add(tr, 'Ícone', 'icon', c.icon);
+    add(tr, 'Mensagem do Anúncio', 'message_view_ad', c.message_view_ad);
+  } else {
+    add('Bloco', 'Classe no HTML da LP', 'pluto_class', 'swp-run-rewarded (o botão da seção “Na LP” já vem com ela)');
   }
-  add('Onde e quando exibir', 'Segmentação', 'segmentation_pages', 'Somente');
-  add('Onde e quando exibir', 'Páginas', 'only_pages', lpRawPath);
-  if (c.trigger !== 'element_custom_user') add('Onde e quando exibir', 'Dispositivo', 'device', DEVICE_LABEL[c.device]);
+  add(where, 'Segmentação de páginas', 'segmentation_pages', 'Apenas');
+  add(where, 'Apenas Páginas', 'only_pages', lpRawPath);
+  if (c.trigger !== 'quiz') add(where, 'Tipo de página', 'page_type', 'Todos');
+  if (c.trigger !== 'element_custom_user') add(where, 'Dispositivo', 'device', DEVICE_LABEL[c.device]);
   if (c.trigger === 'element_custom') {
-    add('Onde e quando exibir', 'Elemento Customizado (seletor CSS)', 'element_custom', c.element_custom);
-    add('Onde e quando exibir', 'Recuo do topo (%)', 'element_custom_offset', String(c.element_custom_offset));
-    add('Onde e quando exibir', 'Travar rolagem da página', 'element_custom_lock_scroll', c.element_custom_lock_scroll === '1' ? 'Travar enquanto o card estiver na tela' : 'Não travar (recomendado)');
+    add(where, 'Elemento Customizado', 'element_custom', c.element_custom);
+    add(where, 'Recuo do Topo (%)', 'element_custom_offset', String(c.element_custom_offset));
+    add(where, 'Travar Rolagem da Página', 'element_custom_lock_scroll', c.element_custom_lock_scroll === '1' ? 'Travar enquanto o card estiver na tela' : 'Não travar (recomendado)');
   }
-  add('Onde e quando exibir', 'Status', 'status', c.status === '1' ? 'Ativo' : 'Inativo');
-  add('Onde e quando exibir', 'Frequência', 'frequency', FREQ_LABEL[c.frequency]);
+  add(where, 'Status', 'status', c.status === '1' ? 'Ativo' : 'Inativo');
+  add(where, 'Frequência', 'frequency', FREQ_LABEL[c.frequency]);
   if (c.trigger === 'quiz') {
     const lbl: Record<string, string> = {
-      color_button: 'Cor do botão', color_text_button: 'Cor do texto do botão', color_quiz_background: 'Cor de fundo do card do quiz',
-      color_quiz_overlay: 'Cor de fundo da tela do quiz', color_quiz_progress: 'Cor da barra de progresso', color_quiz_text: 'Cor do texto da pergunta',
+      color_button: 'Cor do Botão', color_text_button: 'Cor do Texto do Botão', color_quiz_background: 'Cor de Fundo do Card do Quiz',
+      color_quiz_overlay: 'Cor de Fundo da Tela do Quiz', color_quiz_progress: 'Cor da Barra de Progresso', color_quiz_text: 'Cor do Texto da Pergunta',
     };
     for (const k of Object.keys(lbl) as (keyof typeof lbl & keyof QuizConfig)[]) if (c[k]) add('Aparência', lbl[k], k, String(c[k]));
-    add('Captação de e-mail', 'Capturar e-mail no quiz', 'quiz_lead', 'Desligado');
   }
   if (c.trigger === 'element_custom') {
-    const lbl: Record<string, string> = {
-      color_button: 'Cor do botão', color_text_button: 'Cor do texto do botão', element_custom_background: 'Cor de fundo do bloco',
-      color_title: 'Cor do título', color_description: 'Cor da descrição', color_ad_message: 'Cor da mensagem do anúncio', button_border_color: 'Cor do contorno',
-    };
-    add('Aparência do botão', 'Tamanho do botão', 'button_size', { normal: 'Normal', large: 'Grande', full: 'Largura total' }[c.button_size]);
-    add('Aparência do botão', 'Cantos do botão', 'button_shape', c.button_shape === 'square' ? 'Retos' : 'Arredondados');
-    add('Aparência do botão', 'Contorno do botão', 'button_border', c.button_border === '1' ? 'Com contorno' : 'Sem contorno');
-    for (const k of Object.keys(lbl) as (keyof typeof lbl & keyof CardConfig)[]) if (c[k]) add('Aparência', lbl[k], k, String(c[k]));
+    for (const [k, l] of [['color_button', 'Cor do Botão'], ['color_text_button', 'Cor do Texto do Botão'], ['element_custom_background', 'Cor de Fundo do Bloco']] as [keyof CardConfig, string][])
+      if (c[k]) add('Aparência', l, k, String(c[k]));
+    add('Aparência do Botão', 'Tamanho do Botão', 'button_size', { normal: 'Normal', large: 'Grande', full: 'Largura total' }[c.button_size]);
+    add('Aparência do Botão', 'Cantos do Botão', 'button_shape', c.button_shape === 'square' ? 'Retos' : 'Arredondados');
+    add('Aparência do Botão', 'Contorno do Botão', 'button_border', c.button_border === '1' ? 'Com contorno' : 'Sem contorno');
+    if (c.button_border === '1' && c.button_border_color) add('Aparência do Botão', 'Cor do contorno', 'button_border_color', c.button_border_color);
+    for (const [k, l] of [['color_title', 'Cor do Título'], ['color_description', 'Cor da Descrição'], ['color_ad_message', 'Cor da Mensagem do Anúncio']] as [keyof CardConfig, string][])
+      if (c[k]) add('Cores dos Textos', l, k, String(c[k]));
   }
-  if (c.trigger !== 'element_custom_user') add('Modal', 'X de fechar', 'show_modal_close_button', yesNo(c.show_modal_close_button));
+  if (c.trigger !== 'element_custom_user') {
+    add('Modal', 'Botão de fechar', 'show_modal_close_button', yesNo(c.show_modal_close_button, 'Exibir', 'Ocultar'));
+    add('Modal', 'Links de política e termos', 'show_policy_links', yesNo(c.show_policy_links, 'Exibir', 'Ocultar'));
+    if (c.show_policy_links === '1') {
+      add('Modal', 'Texto do link de privacidade', 'privacy_link_text', c.privacy_link_text);
+      add('Modal', 'Texto do link de termos', 'terms_link_text', c.terms_link_text);
+    }
+    add('Modal', 'Texto do rodapé', 'footer_text', c.footer_text);
+  }
+  if (c.trigger === 'quiz') add('Captação de e-mail', 'Capturar e-mail no quiz', 'quiz_lead', 'Inativo');
   if (c.trigger === 'element_custom_user') {
     add('Na LP (WordPress)', 'Onde colocar o botão', 'pluto_placement', PLACEMENT_LABEL[c.pluto_placement]);
     add('Na LP (WordPress)', 'HTML do botão', 'pluto_html', ownElementHtml(c));

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.46
+- **Agência Autônoma · bloco rewarded de cada LP nova, pronto para a Publeno**: ao publicar uma LP, a cadeia de conteúdo gera o bloco rewarded dela (gatilho padrão do site) e, se a conferência não acusar erro, ele já chega em **Configurar na Publeno**. **Quem cadastrou o site na Agência** recebe o aviso "Nova LP: adicione o bloco rewarded na Publeno", que abre direto o roteiro do bloco. Na Publeno, em **Configurar Rewarded Video**, a pessoa adiciona o bloco com "Apenas Páginas" = caminho da LP (vale só para a LP; o bloco padrão segue no resto do site) e depois confirma **Ativo na Publeno** no Pluto. Com o bloco ativo, o Orquestrador abre o teste da LP.
+  - **Lembrete diário** para quem cadastrou o site enquanto o bloco de uma LP publicada há mais de 24 h não for confirmado. Confirmar ou arquivar o bloco marca os avisos dele como lidos.
+  - **Avisos com destinatário**: um aviso pode ir só para uma pessoa (só ela vê e conta no menu dela); os demais seguem para todos.
+- **Roteiro "Copiar para a Publeno" alinhado à tela Configurar Rewarded Video** (rótulos e ordem de cada gatilho): perguntas, respostas e destino padrão em "Abrir fluxograma"; "Segmentação de páginas: Apenas" e "Apenas Páginas"; "Tipo de página" no card e no elemento próprio; seções Aparência, Aparência do Botão e Cores dos Textos; Captação de e-mail Inativo.
+- **Seção Modal** nos blocos de quiz e card: botão de fechar, links de política e termos (Exibir/Ocultar) com os textos no idioma do site (ex.: "Política de Privacidad", "Términos de uso") e texto do rodapé. O rodapé é do site: preenchido uma vez no editor, segue nos blocos novos. Migration `047_agencia_rewarded_por_lp.sql`.
+
 ## 0.18.45
 - **Agência Autônoma · Cadeia de conteúdo** (job `agency.content`, a cada 15 min): da pauta à LP publicada com bloco rewarded.
   1. **Pesquisa de palavras-chave** (tarefa **Nova pauta**, aberta pelo Orquestrador): o Claude propõe temas-semente no idioma e nicho do site (`seedsPerRequest`, padrão 8) e o **Keyword Planner** do Google Ads (conta do site no MCC) devolve buscas mensais e lance de topo de página no país do site. Ficam as palavras com `minMonthlySearches` (padrão 500) e lance > 0 que ainda não têm post, página ou pauta no site; a nota é lance × log(buscas) e entra uma palavra por família. As 30 melhores ficam guardadas como pautas e as necessárias viram tarefas **Nova LP**.

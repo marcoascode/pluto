@@ -21,7 +21,7 @@ import { logClaudeCall } from './apiCallLog.js';
 import { GEO, LANG_ID, wpBase } from './agencyChecks.js';
 import { activeSites, agentEvent, aiSpendThisMonth, holdText, notify, skillParams, type AgentSite } from './agencyAgents.js';
 import { generateImage } from './agencyMediaBuyer.js';
-import { lpOf, type Trigger } from './rewardedBlock.js';
+import { checkBlock, lpOf, TRIGGER_LABEL, type Trigger } from './rewardedBlock.js';
 import { generateBlock } from './rewardedBlockAi.js';
 import { defaultTrigger } from './rewardedTests.js';
 import { ctx as googleAdsCtx } from './sync/googleAds.js';
@@ -48,7 +48,21 @@ export async function runAgencyContent(): Promise<JobResult> {
   return { status: failed === sites.length ? 'failed' : 'success', message: notes.join(' · ').slice(0, 500) };
 }
 
+/** 0.18.46 · Lembra quem cadastrou o site dos blocos das LPs novas que seguem sem confirmação de ativo na Publeno (1x por dia). */
+async function remindPendingBlocks(site: AgentSite) {
+  const rows = await q<{ id: string; lp_url: string; hours: number }>(`
+    SELECT b.id::text, b.lp_url, (extract(epoch FROM now() - b.created_at) / 3600)::int AS hours FROM arb_rewarded_blocks b
+     WHERE b.site_id = $1 AND b.status = 'review' AND b.source = 'ai' AND b.created_at < now() - interval '24 hours'
+       AND EXISTS (SELECT 1 FROM arb_lp_drafts l WHERE l.site_id = b.site_id AND l.status = 'published' AND l.wp_url = b.lp_url)`, [site.id]);
+  for (const b of rows) {
+    await notify(site.id, 'content', 'warn', `Bloco rewarded aguardando a Publeno (${site.hostname})`,
+      `A LP ${b.lp_url} está publicada há ${Math.floor(b.hours / 24)} dia(s) e o bloco dela ainda não foi confirmado como ativo: sem isso, o Orquestrador não abre o teste. Adicione o bloco em Configurar Rewarded Video (Apenas Páginas ${new URL(b.lp_url).pathname}) e confirme "Ativo na Publeno".`,
+      { link: `/agencia/sites/${site.id}/rewarded?bloco=${b.id}`, dedupeKey: `rw-pending:${b.id}`, everyHours: 24, userId: site.created_by });
+  }
+}
+
 async function runSite(site: AgentSite): Promise<string> {
+  await remindPendingBlocks(site).catch((e) => console.error('[agency.content] lembrete do rewarded', errText(e)));
   const hold = holdText(site.risk_holds);
   if (hold) return 'travado pelo Guardião de risco';
   const task = await one<Task>(`
@@ -344,14 +358,17 @@ export async function publishLp(taskId: string, userId: string | null): Promise<
   }
 
   // bloco rewarded da LP (rascunho): configurado na Publeno por uma pessoa e ativado na tela Rewarded das LPs
-  let blockId: string | null = null, blockError: string | null = null;
+  let blockId: string | null = null, blockError: string | null = null, blockStatus: 'draft' | 'review' = 'draft', blockTrigger: Trigger = 'quiz';
   try {
     const lp = lpOf(post.link, site.hostname);
     const trig: Trigger = (await defaultTrigger(site.id, site.niche)).trigger;
     const g = await generateBlock(site.id, lp, trig, undefined, userId);
-    blockId = (await one<{ id: string }>(`INSERT INTO arb_rewarded_blocks (site_id, lp_url, lp_path, trigger, config, source, skill_version, ai_model, ai_rationale, created_by)
-      VALUES ($1, $2, $3, $4, $5, 'ai', $6, $7, $8, $9) RETURNING id::text`,
-      [site.id, lp.url, lp.path, trig, JSON.stringify(g.config), g.skillVersion, g.model, g.rationale, userId]))!.id;
+    // 0.18.46: sem erro na conferência, o bloco já vai para "Configurar na Publeno" (a pessoa só copia o roteiro)
+    blockStatus = checkBlock(g.config).errors.length ? 'draft' : 'review';
+    blockTrigger = trig;
+    blockId = (await one<{ id: string }>(`INSERT INTO arb_rewarded_blocks (site_id, lp_url, lp_path, trigger, config, source, skill_version, ai_model, ai_rationale, created_by, status)
+      VALUES ($1, $2, $3, $4, $5, 'ai', $6, $7, $8, $9, $10) RETURNING id::text`,
+      [site.id, lp.url, lp.path, trig, JSON.stringify(g.config), g.skillVersion, g.model, g.rationale, userId, blockStatus]))!.id;
   } catch (e) {
     blockError = e instanceof HttpError || e instanceof SyncError ? e.message : errText(e);
   }
@@ -360,9 +377,14 @@ export async function publishLp(taskId: string, userId: string | null): Promise<
   if (d.topic_id) await q(`UPDATE arb_topics SET status = 'written' WHERE id = $1`, [d.topic_id]);
   const result: LpPublishResult = { url: post.link, wpPostId: post.id, blockId, blockError };
   await q(`UPDATE arb_tasks SET status = 'done', result = $2, error = NULL, updated_at = now(), finished_at = now() WHERE id = $1`, [taskId, JSON.stringify(result)]);
-  const next = blockId ? 'Bloco rewarded gerado como rascunho: configure na Publeno e ative em Rewarded das LPs; com o bloco ativo, a LP fica pronta para o Orquestrador abrir o teste.'
-    : `O bloco rewarded não foi gerado (${blockError}): gere em Rewarded das LPs.`;
+  const path = lpOf(post.link, site.hostname).rawPath;
+  const next = !blockId ? `O bloco rewarded não foi gerado (${blockError}): gere em Rewarded das LPs.`
+    : blockStatus === 'review'
+      ? `Bloco rewarded (${TRIGGER_LABEL[blockTrigger]}) pronto: na Publeno, em Configurar Rewarded Video, adicione um bloco com "Apenas Páginas" ${path} e os campos do roteiro (aba "Copiar para a Publeno"); depois confirme "Ativo na Publeno" no Pluto. Com o bloco ativo, o Orquestrador abre o teste da LP.`
+      : `Bloco rewarded (${TRIGGER_LABEL[blockTrigger]}) gerado com pendências na conferência: revise em Rewarded das LPs antes de configurar na Publeno.`;
   await agentEvent(site.id, 'content', 'action', `LP publicada: ${post.link}. ${next}`);
-  await notify(site.id, 'content', blockId ? 'warn' : 'critical', `LP publicada: configure o rewarded (${site.hostname})`, `${post.link}. ${next}`, { link: `/agencia/sites/${site.id}/rewarded` });
+  // 0.18.46: o aviso vai para quem cadastrou o site na Agência (sem cadastro registrado, para todos)
+  await notify(site.id, 'content', blockId ? 'warn' : 'critical', `Nova LP: adicione o bloco rewarded na Publeno (${site.hostname})`, `${post.link}. ${next}`,
+    { link: `/agencia/sites/${site.id}/rewarded${blockId ? `?bloco=${blockId}` : ''}`, userId: site.created_by });
   return result;
 }
