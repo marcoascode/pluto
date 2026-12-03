@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.42
+- **Agência Autônoma · escala por duplicação corrigida (testada contra a Meta)**: a Meta recusa cópia síncrona com 3 objetos ou mais (campanha + conjunto + anúncio já são 3), então a duplicação da 0.18.41 falharia sempre. Agora a cópia é montada nível a nível: campanha (pausada) → cada conjunto ativo → cada anúncio ativo (os criativos pausados da original ficam de fora). O orçamento novo é aplicado e só então a cópia é ativada, e só se a original estiver ativa. Se algo falhar no caminho, a cópia fica pausada e o erro aparece na Atividade dos agentes.
+  - Escala por orçamento: o conjunto a escalar agora é escolhido pelo status do próprio conjunto (antes usava o status efetivo, que muda enquanto a Meta analisa uma edição e bloquearia a escala).
+  - Conferido na Meta: aumento de orçamento do conjunto, volta ao orçamento anterior e pausa do conjunto. A Meta aceita 1 mudança de orçamento ou status por conjunto a cada 30 s, sem impacto no Otimizador (no máximo 1 mudança por hora).
+  - Para copiar anúncios (e para criar anúncios), o System User precisa ter a Página do anúncio atribuída no Gerenciador de Negócios, com permissão para anunciar.
+
 ## 0.18.41
 - **Agência Autônoma · escala por duplicação**: nova opção na Skill Otimizador, `scaleMethod`: `budget` (padrão, aumenta o orçamento como na 0.18.40) ou `duplicate`. Com `duplicate`, quando o ROI passa do ROI de escala, o Otimizador **copia a campanha vencedora na Meta** (cópia completa: conjuntos e anúncios, cada um com o status da original, então criativos já pausados seguem pausados; nome com o sufixo " · Escala") e dá à cópia o orçamento atual + `scaleStepBrl` (respeitando `scaleMaxBudgetBrl`). A original segue com o orçamento de antes.
   - Se o orçamento da cópia não puder ser ajustado (ex.: vários conjuntos com orçamento próprio), a cópia é pausada e fica um erro na Atividade dos agentes.

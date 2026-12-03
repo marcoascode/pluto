@@ -8,8 +8,7 @@
  *    diário, até scaleMaxBudgetBrl. Na Meta o orçamento fica no conjunto (ABO) ou na campanha (CBO), não no anúncio:
  *    escala-se o conjunto/campanha onde estão os criativos que sobraram.
  *  - DUPLICAR (0.18.41, scaleMethod "duplicate"): em vez de aumentar o orçamento da campanha, copia a campanha na Meta
- *    (cópia profunda: conjuntos e anúncios, cada um com o status da original, então os criativos pausados seguem
- *    pausados) e dá à cópia o orçamento atual + scaleStepBrl. A original segue como está. Cada original gera no máximo
+ *    só com os conjuntos e anúncios ativos (os criativos pausados ficam de fora) e dá à cópia o orçamento atual + scaleStepBrl. A original segue como está. Cada original gera no máximo
  *    maxDuplicatesPerCampaign cópias; cópias não geram cópias. Enquanto a cópia não tiver outra ação do Otimizador, ROI
  *    abaixo do ROI de escala pausa a cópia (é o "voltar ao patamar anterior": a original continua no orçamento de antes).
  *  - QUEDA DEPOIS DA ESCALA: se, na análise seguinte a um aumento, o ROI fica abaixo de scaleMinRoiPct, onScaleDecline
@@ -225,39 +224,56 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
     reason: `${roiText}, acima do ROI de escala (${pct(p.scaleMinRoiPct!)}): orçamento ${what} sobe de ${brl(b.minor / 100)} para ${brl(next / 100)}/dia.`, metrics });
 }
 
-/** Onde está o orçamento diário: na campanha (CBO) ou no único conjunto ativo (ABO). */
-async function currentBudget(token: string, campaignId: string): Promise<{ level: 'campaign' | 'adset'; objectId: string; name: string; minor: number } | { error: string }> {
+/** Onde está o orçamento diário (exportada para o teste contra a Meta): na campanha (CBO) ou no único conjunto ativo (ABO). */
+export async function currentBudget(token: string, campaignId: string): Promise<{ level: 'campaign' | 'adset'; objectId: string; name: string; minor: number } | { error: string }> {
   const camp = await graphGet<{ name?: string; daily_budget?: string; lifetime_budget?: string }>(token, campaignId, { fields: 'name,daily_budget,lifetime_budget' });
   if (camp.daily_budget && Number(camp.daily_budget) > 0) return { level: 'campaign', objectId: campaignId, name: camp.name ?? campaignId, minor: Number(camp.daily_budget) };
   if (camp.lifetime_budget && Number(camp.lifetime_budget) > 0) return { error: 'ela usa orçamento total (vitalício), e a escala só mexe em orçamento diário.' };
-  const sets = (await graphList<{ id: string; name: string; daily_budget?: string; effective_status?: string }>(token, `${campaignId}/adsets`, { fields: 'id,name,daily_budget,effective_status' }))
-    .filter((s) => s.effective_status === 'ACTIVE' && Number(s.daily_budget ?? 0) > 0);
+  // status próprio do conjunto (effective_status muda com a campanha pausada ou com edição em análise, IN_PROCESS)
+  const sets = (await graphList<{ id: string; name: string; daily_budget?: string; status?: string }>(token, `${campaignId}/adsets`, { fields: 'id,name,daily_budget,status' }))
+    .filter((s) => s.status === 'ACTIVE' && Number(s.daily_budget ?? 0) > 0);
   if (sets.length === 1) return { level: 'adset', objectId: sets[0].id, name: sets[0].name, minor: Number(sets[0].daily_budget) };
   return { error: sets.length ? `tem ${sets.length} conjuntos ativos com orçamento próprio; a escala automática só trata campanha com orçamento na campanha (CBO) ou com um único conjunto ativo.` : 'não achei orçamento diário ativo na campanha nem nos conjuntos.' };
 }
 
 /**
- * Cópia profunda da campanha (conjuntos e anúncios com o status de cada um na original) e orçamento novo na cópia.
- * Devolve o ID da campanha copiada. Se o orçamento da cópia não puder ser ajustado, a cópia é pausada e o erro sobe.
+ * Duplica a campanha para escala (exportada para o teste contra a Meta) e devolve o ID da cópia.
+ * A Meta recusa cópia síncrona com 3 objetos ou mais (campanha + conjunto + anúncio já são 3; erro #100/1885194), então a
+ * cópia é montada nível a nível, um objeto por chamada: campanha (pausada) → cada conjunto ATIVO → cada anúncio ATIVO.
+ * Criativos pausados da original não vão para a cópia. Com tudo montado, o orçamento novo vai para a cópia (campanha no
+ * CBO, o único conjunto no ABO) e só então a cópia é ativada, se a original estiver ativa. Falha no caminho: a cópia
+ * fica pausada e o erro sobe com o ID dela.
  */
-async function duplicateCampaign(token: string, campaignId: string, level: 'campaign' | 'adset', budgetMinor: number): Promise<string> {
+export async function duplicateCampaign(token: string, campaignId: string, level: 'campaign' | 'adset', budgetMinor: number): Promise<string> {
+  const orig = await graphGet<{ status?: string }>(token, campaignId, { fields: 'status' });
   const r = await graphPost<{ copied_campaign_id?: string }>(token, `${campaignId}/copies`, {
-    deep_copy: true, status_option: 'INHERITED_FROM_SOURCE',
-    rename_options: { rename_strategy: 'ONLY_TOP_LEVEL_RENAME', rename_suffix: ' · Escala' },
+    deep_copy: false, status_option: 'PAUSED', rename_options: { rename_strategy: 'ONLY_TOP_LEVEL_RENAME', rename_suffix: ' · Escala' },
   });
   const copyId = r.copied_campaign_id;
   if (!copyId) throw new Error('a Meta não devolveu o ID da campanha copiada');
+  const same = { status_option: 'INHERITED_FROM_SOURCE', rename_options: { rename_strategy: 'NO_RENAME' } };
   try {
+    const sets = (await graphList<{ id: string; status?: string }>(token, `${campaignId}/adsets`, { fields: 'id,status' })).filter((x) => x.status === 'ACTIVE');
+    if (!sets.length) throw new Error('a original não tem conjunto ativo para copiar');
+    const newSets: string[] = [];
+    for (const set of sets) {
+      const ads = (await graphList<{ id: string; status?: string }>(token, `${set.id}/ads`, { fields: 'id,status' })).filter((x) => x.status === 'ACTIVE');
+      if (!ads.length) continue;
+      const s = await graphPost<{ copied_adset_id?: string }>(token, `${set.id}/copies`, { campaign_id: copyId, deep_copy: false, ...same });
+      if (!s.copied_adset_id) throw new Error(`a Meta não devolveu o ID da cópia do conjunto ${set.id}`);
+      newSets.push(s.copied_adset_id);
+      for (const ad of ads) await graphPost(token, `${ad.id}/copies`, { adset_id: s.copied_adset_id, ...same });
+    }
+    if (!newSets.length) throw new Error('a original não tem anúncio ativo para copiar');
     if (level === 'campaign') await graphPost(token, copyId, { daily_budget: budgetMinor });
     else {
-      const sets = (await graphList<{ id: string; status?: string; daily_budget?: string }>(token, `${copyId}/adsets`, { fields: 'id,status,daily_budget' }))
-        .filter((s) => s.status === 'ACTIVE' && Number(s.daily_budget ?? 0) > 0);
-      if (sets.length !== 1) throw new Error(`a cópia tem ${sets.length} conjuntos ativos com orçamento (esperado 1)`);
-      await graphPost(token, sets[0].id, { daily_budget: budgetMinor });
+      if (newSets.length !== 1) throw new Error(`a cópia ficou com ${newSets.length} conjuntos ativos (esperado 1 com orçamento no conjunto)`);
+      await graphPost(token, newSets[0], { daily_budget: budgetMinor });
     }
+    if (orig.status === 'ACTIVE') await graphPost(token, copyId, { status: 'ACTIVE' });
   } catch (e) {
     await graphPost(token, copyId, { status: 'PAUSED' }).catch(() => {});
-    throw new Error(`cópia ${copyId} criada, mas o orçamento não foi ajustado (${errText(e)}); a cópia foi pausada e conta no limite de cópias`);
+    throw new Error(`cópia ${copyId} criada, mas não foi concluída (${errText(e)}); a cópia foi pausada e conta no limite de cópias`);
   }
   return copyId;
 }
