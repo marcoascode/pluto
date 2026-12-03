@@ -23,6 +23,7 @@ import { activeSites, agentEvent, aiSpendThisMonth, holdText, notify, skillParam
 import { generateImage } from './agencyMediaBuyer.js';
 import { checkBlock, lpOf, TRIGGER_LABEL, type Trigger } from './rewardedBlock.js';
 import { generateBlock } from './rewardedBlockAi.js';
+import { applyCta, normCta } from './lpCta.js';
 import { defaultTrigger } from './rewardedTests.js';
 import { ctx as googleAdsCtx, gaql } from './sync/googleAds.js';
 import { requestJson, SyncError } from './sync/http.js';
@@ -319,10 +320,15 @@ async function writeLp(site: AgentSite, task: Task): Promise<string> {
   let slug = norm(st.slug || p.keyword).replace(/ /g, '-').slice(0, 70) || `lp-${task.id}`;
   if (inv.slugs.has(slug)) slug = `${slug}-${task.id}`;
 
-  const brief = `${ctxText}\nPromessa: ${st.promise}\nTítulo (vai no H1 do WordPress, não repita): ${st.title}\nSeções: ${st.outline.join(' | ')}\n"Algo a mais": ${st.extraLabel} → ${extraUrl}`;
+  const cta = normCta(site.cta_style);
+  const button = cta.model !== 'link';
+  const brief = `${ctxText}\nPromessa: ${st.promise}\nTítulo (vai no H1 do WordPress, não repita): ${st.title}\nSeções: ${st.outline.join(' | ')}\n"Algo a mais": ${st.extraLabel} → ${extraUrl}`
+    + (button ? `\nBotão do "algo a mais": o Pluto adiciona sozinho, depois da revisão, um botão "${st.extraLabel}" para ${extraUrl} no fim da LP${cta.middle ? ' e no meio' : ''}. A LP não deve ter esse botão nem um parágrafo só com esse link; a última seção deve preparar o clique no botão.` : '');
   const draft = await claudeJson<{ html: string }>(site, 'Redator', `LP "${p.keyword}" · tarefa #${task.id}`,
     [await skillText('writer'), '\n# Tarefa', `Escreva o corpo da LP em ${lang}, entre ${minW} e ${maxW} palavras, em HTML simples (h2, h3, p, ul, ol, li, strong, em, a).`,
-      `Inclua pelo menos uma chamada clara com o link <a href="${extraUrl}">${st.extraLabel}</a>. Sem imagens, scripts, estilos ou formulários. Responda só com o JSON pedido.`, DATA_NOTE].join('\n'),
+      button
+        ? `Não escreva o botão final (o Pluto adiciona). No texto, cite o link <a href="${extraUrl}">${st.extraLabel}</a> no máximo uma vez, dentro de uma frase. Sem imagens, scripts, estilos ou formulários. Responda só com o JSON pedido.`
+        : `Inclua pelo menos uma chamada clara com o link <a href="${extraUrl}">${st.extraLabel}</a>. Sem imagens, scripts, estilos ou formulários. Responda só com o JSON pedido.`, DATA_NOTE].join('\n'),
     brief, WRITER_SCHEMA, 12000);
   const qa = await claudeJson<{ approved: boolean; issues: string[]; html: string }>(site, 'Editor / QA', `Revisão da LP "${p.keyword}" · tarefa #${task.id}`,
     [await skillText('editor-qa'), '\n# Tarefa', `Revise a LP abaixo (em ${lang}) pelo checklist. Se algo falhar, devolva a versão corrigida completa em html; se estiver tudo certo, devolva a original. Responda só com o JSON pedido.`,
@@ -330,8 +336,9 @@ async function writeLp(site: AgentSite, task: Task): Promise<string> {
     `${brief}\n<lp>\n${draft.html}\n</lp>`, EDITOR_SCHEMA, 12000);
 
   let html = sanitizeHtml(qa.html || draft.html);
-  if (!html.includes(extraUrl)) html += `\n<p><strong><a href="${extraUrl}">${st.extraLabel}</a></strong></p>`;
   const wc = words(html);
+  // 0.18.52: botão do "algo a mais" no modelo e cor do site (no modelo "link", o link simples de antes)
+  html = button || !html.includes(extraUrl) ? applyCta(html, cta, extraUrl, st.extraLabel) : html;
   await q(`UPDATE arb_lp_drafts SET status = 'rejected' WHERE task_id = $1 AND status = 'review'`, [task.id]);
   await q(`INSERT INTO arb_lp_drafts (task_id, site_id, topic_id, keyword, title, slug, meta_description, promise, extra_url, extra_label, category_id, angles, image_prompt, html, qa)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,

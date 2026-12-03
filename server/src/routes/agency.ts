@@ -38,6 +38,7 @@ import { one, q, tx } from '../db.js';
 import { encrypt } from '../lib/crypto.js';
 import { addDays, today } from '../lib/dates.js';
 import { conflict, HttpError, notFound, parse } from '../lib/http.js';
+import { normCta } from '../services/lpCta.js';
 import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
 import { publishLp } from '../services/agencyContent.js';
 import { publishTask } from '../services/agencyMediaBuyer.js';
@@ -96,6 +97,13 @@ const siteInput = z.object({
   })).max(30, 'no máximo 30 páginas')
     .refine((a) => a.filter((p) => p.general).length <= 1, 'marque no máximo uma página como geral')
     .refine((a) => new Set(a.map((p) => p.url)).size === a.length, 'há URLs repetidas').optional(),
+  /** 0.18.52: botão do "algo a mais" */
+  ctaStyle: z.object({
+    model: z.enum(['pulse', 'shine', 'solid', 'outline', 'link']),
+    color: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'cor: use o formato #RRGGBB'),
+    fullWidth: z.boolean(),
+    middle: z.boolean(),
+  }).optional(),
 });
 type SiteInput = z.infer<typeof siteInput>;
 
@@ -112,7 +120,7 @@ const COLS: Record<keyof SiteInput, { col: string; secret?: boolean; json?: bool
   anthropicApiKey: { col: 'anthropic_api_key_enc', secret: true, check: 'claude' },
   aiMonthlyCapUsd: { col: 'ai_monthly_cap_usd' }, operationStartDate: { col: 'operation_start_date' }, campaignStartTime: { col: 'campaign_start_time' },
   minRoiPct: { col: 'min_roi_pct' }, testBudgetBrl: { col: 'test_budget_brl' }, notes: { col: 'notes' },
-  extraPages: { col: 'extra_pages', json: true },
+  extraPages: { col: 'extra_pages', json: true }, ctaStyle: { col: 'cta_style', json: true },
 };
 
 const SITE_SQL = `
@@ -120,7 +128,7 @@ const SITE_SQL = `
          s.publeno_confirmed, s.wp_url, s.wp_username, s.wp_app_password_enc, s.meta_business_id, s.meta_system_user_id, s.meta_system_user_name,
          s.meta_token_enc, s.meta_ad_account_id, s.meta_page_id, s.meta_pixel_id, s.meta_domain_verified, s.google_ads_customer_id,
          s.image_provider, s.image_api_key_enc, s.anthropic_api_key_enc, s.anthropic_api_key_id, s.anthropic_api_key_name, s.ai_monthly_cap_usd, s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time,
-         s.min_roi_pct, s.test_budget_brl, s.status, s.notes, s.checks, s.risk_holds, s.extra_pages, s.created_at, s.updated_at,
+         s.min_roi_pct, s.test_budget_brl, s.status, s.notes, s.checks, s.risk_holds, s.extra_pages, s.cta_style, s.created_at, s.updated_at,
          (SELECT x.rev_share FROM domain_rev_shares x WHERE x.domain_id = s.domain_id AND x.valid_from <= current_date ORDER BY x.valid_from DESC LIMIT 1) AS rev_share
     FROM arb_sites s JOIN domains d ON d.id = s.domain_id LEFT JOIN integration_accounts ga ON ga.id = s.gam_account_id`;
 type Row = SiteRow & { risk_holds: Record<string, unknown> | null; gam_account_name: string | null; campaign_start_time: string; min_roi_pct: number; test_budget_brl: number; status: string; notes: string | null; created_at: Date; updated_at: Date; rev_share: number | null };
@@ -144,7 +152,7 @@ async function toApi(r: Row) {
     hasAnthropicApiKey: !!r.anthropic_api_key_enc, anthropicKeyId: r.anthropic_api_key_id, anthropicKeyName: r.anthropic_api_key_name,
     aiMonthlyCapUsd: r.ai_monthly_cap_usd, operationStartDate: r.operation_start_date, campaignStartTime: r.campaign_start_time,
     minRoiPct: r.min_roi_pct, testBudgetBrl: r.test_budget_brl, status: r.status, notes: r.notes,
-    extraPages: r.extra_pages ?? [],
+    extraPages: r.extra_pages ?? [], ctaStyle: normCta(r.cta_style),
     riskHolds: r.risk_holds ?? {},
     checks: r.checks ?? {}, checklist: items, ready: items.every((i) => i.status === 'ok'),
     createdAt: r.created_at, updatedAt: r.updated_at,

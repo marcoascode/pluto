@@ -13,8 +13,9 @@ import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton } from '@/components/ui/States';
-import type { ArbCheckKey, ArbCheckResult, ArbExtraPage, ArbRiskKind, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
+import type { ArbCheckKey, ArbCheckResult, ArbCtaModel, ArbCtaStyle, ArbExtraPage, ArbRiskKind, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
 import { AgencyActivity } from './AgencyActivity';
+import { CTA_COLORS, CTA_MODEL_LABEL, CtaPreview, isHex } from './ctaPreview';
 import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from './shared';
 
 /**
@@ -30,7 +31,7 @@ type Form = {
   metaAdAccountId: string; metaPageId: string; metaPixelId: string; metaDomainVerified: boolean;
   googleAdsCustomerId: string; imageProvider: ArbImageProvider | ''; imageApiKey: string; anthropicApiKey: string; aiMonthlyCapUsd: string;
   operationStartDate: string; campaignStartTime: string; minRoiPct: string; testBudgetBrl: string; notes: string;
-  extraPages: ArbExtraPage[];
+  extraPages: ArbExtraPage[]; ctaStyle: ArbCtaStyle;
 };
 const toForm = (s: ArbSite): Form => ({
   gamAccountId: s.gamAccountId ?? '', niche: s.niche, languages: s.languages, targetGeos: s.targetGeos.join(', '), publenoConfirmed: s.publenoConfirmed,
@@ -39,7 +40,7 @@ const toForm = (s: ArbSite): Form => ({
   metaAdAccountId: s.metaAdAccountId ?? '', metaPageId: s.metaPageId ?? '', metaPixelId: s.metaPixelId ?? '', metaDomainVerified: s.metaDomainVerified,
   googleAdsCustomerId: s.googleAdsCustomerId ?? '', imageProvider: s.imageProvider ?? '', imageApiKey: '', anthropicApiKey: '', aiMonthlyCapUsd: s.aiMonthlyCapUsd == null ? '' : String(s.aiMonthlyCapUsd),
   operationStartDate: s.operationStartDate ?? '', campaignStartTime: s.campaignStartTime, minRoiPct: String(s.minRoiPct), testBudgetBrl: String(s.testBudgetBrl), notes: s.notes ?? '',
-  extraPages: s.extraPages ?? [],
+  extraPages: s.extraPages ?? [], ctaStyle: s.ctaStyle ?? { model: 'pulse', color: '#16a34a', fullWidth: true, middle: false },
 });
 const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
 const toBody = (f: Form): ArbSiteInput => ({
@@ -54,6 +55,7 @@ const toBody = (f: Form): ArbSiteInput => ({
   aiMonthlyCapUsd: num(f.aiMonthlyCapUsd), operationStartDate: f.operationStartDate || null, campaignStartTime: f.campaignStartTime,
   minRoiPct: num(f.minRoiPct) ?? 5, testBudgetBrl: num(f.testBudgetBrl) ?? 50, notes: f.notes.trim() || null,
   extraPages: f.extraPages.filter((p) => p.url.trim() || p.label.trim()).map((p) => ({ label: p.label.trim(), url: p.url.trim(), keywords: p.keywords.trim(), general: p.general })),
+  ctaStyle: { ...f.ctaStyle, color: isHex(f.ctaStyle.color) ? f.ctaStyle.color.toLowerCase() : '#16a34a' },
 });
 
 export default function AgencySite() {
@@ -154,6 +156,10 @@ function SiteEditor({ site }: { site: ArbSite }) {
 
             <Section title="Páginas de vagas (algo a mais)">
               <ExtraPages pages={f.extraPages} hostname={site.hostname} ro={ro} onChange={(v) => set('extraPages', v)} />
+            </Section>
+
+            <Section title="Botão do algo a mais">
+              <CtaEditor value={f.ctaStyle} ro={ro} onChange={(v) => set('ctaStyle', v)} />
             </Section>
 
             <Section title="Meta — System User do BM" check={site.checks.meta} onTest={isSuperAdmin ? () => doCheck(['meta']) : undefined} busy={busy}>
@@ -262,6 +268,43 @@ function ExtraPages({ pages, hostname, ro, onChange }: { pages: ArbExtraPage[]; 
       </Grid>
     ))}
     {!ro && <Grid size={12}><Button size="small" startIcon={<AddRoundedIcon />} onClick={() => onChange([...pages, { label: '', url: '', keywords: '', general: false }])}>Adicionar página</Button></Grid>}
+  </>;
+}
+
+/** 0.18.52 · modelo e cor do botão que o Pluto põe no fim das LPs novas (e reescritas), com prévia. */
+function CtaEditor({ value: v, ro, onChange }: { value: ArbCtaStyle; ro: boolean; onChange: (v: ArbCtaStyle) => void }) {
+  const set = (patch: Partial<ArbCtaStyle>) => onChange({ ...v, ...patch });
+  const isLink = v.model === 'link';
+  return <>
+    <Grid size={12}><Typography variant="caption" component="div">
+      O Pluto põe este botão no fim de cada LP nova (e das reescritas), levando para a página de vagas escolhida pelo Estrategista. O texto do botão
+      é o do "algo a mais" da LP. LPs já publicadas não mudam.
+    </Typography></Grid>
+    <Grid size={{ xs: 12, sm: 6 }}>
+      <TextField size="small" fullWidth select disabled={ro} label="Modelo" value={v.model} onChange={(e) => set({ model: e.target.value as ArbCtaModel })}>
+        {Object.entries(CTA_MODEL_LABEL).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+      </TextField>
+    </Grid>
+    <Grid size={{ xs: 12, sm: 6 }}>
+      <TextField size="small" fullWidth disabled={ro || isLink} label="Cor" value={v.color} onChange={(e) => set({ color: e.target.value.trim() })}
+        error={!isHex(v.color)} helperText={isHex(v.color) ? 'Escolha abaixo ou digite #RRGGBB' : 'Use o formato #RRGGBB'}
+        slotProps={{ input: { startAdornment: <InputAdornment position="start"><Box sx={{ width: 18, height: 18, borderRadius: 0.5, bgcolor: isHex(v.color) ? v.color : 'transparent', border: '1px solid', borderColor: 'divider' }} /></InputAdornment> } }} />
+    </Grid>
+    {!isLink && <Grid size={12}><Stack direction="row" sx={{ flexWrap: 'wrap', gap: 1 }}>
+      {CTA_COLORS.map((c) => {
+        const on = v.color.toLowerCase() === c.hex;
+        return <Chip key={c.hex} label={c.label} disabled={ro} variant={on ? 'filled' : 'outlined'} color={on ? 'primary' : 'default'} onClick={() => set({ color: c.hex })}
+          icon={<Box component="span" sx={{ width: 14, height: 14, borderRadius: '50%', bgcolor: c.hex, border: '1px solid rgba(255,255,255,.4)', ml: '6px !important' }} />} />;
+      })}
+    </Stack></Grid>}
+    {!isLink && <Grid size={12}><Stack direction={{ xs: 'column', sm: 'row' }} sx={{ gap: { sm: 3 } }}>
+      <FormControlLabel control={<Switch checked={v.fullWidth} disabled={ro} onChange={(_, x) => set({ fullWidth: x })} />} label="Largura total do texto" />
+      <FormControlLabel control={<Switch checked={v.middle} disabled={ro} onChange={(_, x) => set({ middle: x })} />} label="Repetir no meio da LP" />
+    </Stack></Grid>}
+    <Grid size={12}>
+      <Typography variant="caption" component="div" sx={{ mb: 0.75 }}>Prévia</Typography>
+      <CtaPreview style={v} label="Browse healthcare job openings" />
+    </Grid>
   </>;
 }
 
