@@ -284,12 +284,20 @@ export const agencyApi = {
   restoreSkill: (a: { key: string; version: number }) => api.post<{ version: number }>(`/agency/skills/${a.key}/restore`, { version: a.version }),
   costs: (p: { from?: string; to?: string }) => api.get<T.ArbCosts>('/agency/costs', p),
   syncCosts: () => api.post<{ status: 'started' | 'queued' }>('/agency/costs/sync', {}),
-  /* 0.18.35 · quiz do rewarded por LP */
-  quizzes: (siteId: string) => api.get<T.ArbQuizList>(`/agency/sites/${siteId}/rewarded`),
-  createQuiz: (a: { siteId: string; lpUrl: string }) => api.post<T.ArbQuiz>(`/agency/sites/${a.siteId}/rewarded`, { lpUrl: a.lpUrl }),
-  generateQuiz: (a: { siteId: string; lpUrl?: string; notes?: string; quizId?: string }) => { const { siteId, ...b } = a; return api.post<T.ArbQuiz>(`/agency/sites/${siteId}/rewarded/generate`, b, { timeoutMs: 180_000 }); },
-  quizMetrics: (siteId: string) => api.post<{ updated: number; found: number; articles: number; truncated: boolean }>(`/agency/sites/${siteId}/rewarded/metrics`, {}, { timeoutMs: 120_000 }),
-  saveQuiz: (a: { id: string; config: T.ArbQuizConfig }) => api.put<T.ArbQuiz>(`/agency/rewarded/${a.id}`, { config: a.config }),
-  setQuizStatus: (a: { id: string; status: T.ArbQuizStatus }) => api.put<T.ArbQuiz>(`/agency/rewarded/${a.id}/status`, { status: a.status }),
-  deleteQuiz: (id: string) => api.del<void>(`/agency/rewarded/${id}`),
+  /* 0.18.35 · 0.18.36 · rewarded por LP e testes de gatilho por nicho */
+  rewarded: (siteId: string) => api.get<T.ArbRewardedList>(`/agency/sites/${siteId}/rewarded`),
+  createBlock: (a: { siteId: string; lpUrl: string; trigger?: T.ArbTrigger }) => { const { siteId, ...b } = a; return api.post<T.ArbRewardedBlock>(`/agency/sites/${siteId}/rewarded`, b); },
+  generateBlock: (a: { siteId: string; lpUrl?: string; trigger?: T.ArbTrigger; notes?: string; quizId?: string }) => { const { siteId, ...b } = a; return api.post<T.ArbRewardedBlock>(`/agency/sites/${siteId}/rewarded/generate`, b, { timeoutMs: 180_000 }); },
+  rewardedMetrics: (siteId: string) => api.post<{ updated: number; found: number; articles: number; truncated: boolean }>(`/agency/sites/${siteId}/rewarded/metrics`, {}, { timeoutMs: 120_000 }),
+  saveBlock: (a: { id: string; config: T.ArbBlockConfig }) => api.put<T.ArbRewardedBlock>(`/agency/rewarded/${a.id}`, { config: a.config }),
+  setBlockStatus: (a: { id: string; status: T.ArbQuizStatus }) => api.put<T.ArbRewardedBlock>(`/agency/rewarded/${a.id}/status`, { status: a.status }),
+  deleteBlock: (id: string) => api.del<void>(`/agency/rewarded/${id}`),
+  rewardedTests: () => api.get<T.ArbRewardedTests>('/agency/rewarded-tests'),
+  createTest: (b: { niche: T.ArbNiche; siteId?: string | null; name?: string; arms?: T.ArbTrigger[]; splitMethod?: T.ArbSplitMethod; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number; notes?: string }) =>
+    api.post<T.ArbRewardedTest>('/agency/rewarded-tests', b),
+  updateTest: (a: { id: string; body: { name?: string; arms?: T.ArbTrigger[]; splitMethod?: T.ArbSplitMethod; notes?: string | null; results?: Partial<Record<T.ArbTrigger, T.ArbArmResult>>; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number } }) =>
+    api.put<T.ArbRewardedTest>(`/agency/rewarded-tests/${a.id}`, a.body),
+  setTestStatus: (a: { id: string; status: 'running' | 'cancelled' }) => api.put<T.ArbRewardedTest>(`/agency/rewarded-tests/${a.id}/status`, { status: a.status }),
+  decideTest: (a: { id: string; winner: T.ArbTrigger; note: string; override?: boolean }) => { const { id, ...b } = a; return api.post<T.ArbRewardedTest>(`/agency/rewarded-tests/${id}/decide`, b); },
+  deleteTest: (id: string) => api.del<void>(`/agency/rewarded-tests/${id}`),
 };

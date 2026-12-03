@@ -96,7 +96,7 @@ function SiteEditor({ site }: { site: ArbSite }) {
       <PageHead crumb={<Box component={RouterLink} to="/agencia/sites" sx={{ color: 'inherit' }}>Sites da Agência</Box>} title={site.hostname}
         sub={<Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><StatusTag status={site.status} /><span>{p.done} de {p.total} itens do checklist</span></Stack>}
         right={<>
-          <Button component={RouterLink} to={`/agencia/sites/${site.id}/rewarded`} startIcon={<QuizOutlinedIcon />}>Quiz do rewarded</Button>
+          <Button component={RouterLink} to={`/agencia/sites/${site.id}/rewarded`} startIcon={<QuizOutlinedIcon />}>Rewarded das LPs</Button>
           {isSuperAdmin && <>
           <Button variant="outlined" startIcon={check.isPending ? <CircularProgress size={16} /> : <NetworkCheckRoundedIcon />} disabled={busy} onClick={() => doCheck()}>Testar conexões</Button>
           {site.status === 'active'

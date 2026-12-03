@@ -948,27 +948,65 @@ export interface ArbSkillVersion { version: number; base: string; guidelines: st
 export interface ArbSkillParamDoc { key: string; type: string; description: string }
 export interface ArbSkill { key: string; name: string; description: string; versionCount: number; current: ArbSkillVersion; paramsDoc: ArbSkillParamDoc[] | null }
 
-/* ----- 0.18.35 · Quiz do rewarded por LP (campos com os nomes do painel da Publeno) ----- */
+/* ----- 0.18.35 · 0.18.36 · Rewarded por LP (campos com os nomes do painel da Publeno) e testes de gatilho por nicho ----- */
+export type ArbTrigger = 'quiz' | 'element_custom' | 'element_custom_user';
 export type ArbQuizStatus = 'draft' | 'review' | 'active' | 'archived';
+export type ArbFlag = '0' | '1';
 export interface ArbQuizAlternative { id: string; text: string; goto: string; url: string }
 export interface ArbQuizQuestion { id: string; question: string; alternatives: ArbQuizAlternative[] }
-export interface ArbQuizConfig {
-  config_name: string; questions: ArbQuizQuestion[];
-  message_loading: string; quiz_wait_ad_ready: '0' | '1';
+interface ArbBlockCommon { config_name: string; status: ArbFlag; frequency: '0' | '1' | '5' | '10' | '30' | '60' }
+export interface ArbQuizConfig extends ArbBlockCommon {
+  trigger: 'quiz'; device: 'all' | 'desktop' | 'smartphone'; questions: ArbQuizQuestion[];
+  message_loading: string; quiz_wait_ad_ready: ArbFlag;
   message_congratulation: string; button_text_congratulation: string; message_view_ad: string;
   quiz_destination_mode: 'link' | 'replace'; quiz_destination_link: string; quiz_url_search: string; quiz_url_replace: string;
-  device: 'all' | 'desktop' | 'smartphone'; frequency: '0' | '1' | '5' | '10' | '30' | '60'; status: '0' | '1';
+  show_modal_close_button: ArbFlag;
   color_button: string; color_text_button: string; color_quiz_background: string; color_quiz_overlay: string; color_quiz_progress: string; color_quiz_text: string;
 }
+export interface ArbCardConfig extends ArbBlockCommon {
+  trigger: 'element_custom'; device: 'all' | 'desktop' | 'smartphone';
+  element_custom: string; element_custom_offset: number; element_custom_lock_scroll: ArbFlag;
+  message_loading: string; title: string; description: string; text_button: string; icon_type: '' | 'emoji'; icon: string; message_view_ad: string;
+  show_modal_close_button: ArbFlag; button_size: 'normal' | 'large' | 'full'; button_shape: 'rounded' | 'square'; button_border: ArbFlag; button_border_color: string;
+  element_custom_background: string; color_button: string; color_text_button: string; color_title: string; color_description: string; color_ad_message: string;
+}
+export interface ArbOwnConfig extends ArbBlockCommon {
+  trigger: 'element_custom_user'; pluto_label: string; pluto_placement: 'more_link' | 'after_intro' | 'end'; pluto_href: string;
+}
+export type ArbBlockConfig = ArbQuizConfig | ArbCardConfig | ArbOwnConfig;
 export interface ArbQuizMetrics {
   period: { start: string; end: string }; found: boolean; truncated: boolean;
   pageViews: number; visitors: number; rewardedCompletionPct: number | null; impressionsPerPv: number | null; avgScrollPct: number | null;
 }
-export interface ArbQuiz {
-  id: string; siteId: string; lpUrl: string; lpPath: string; status: ArbQuizStatus; source: 'manual' | 'ai';
-  config: ArbQuizConfig; check: { errors: string[]; warnings: string[] };
-  sheet: { section: string; field: string; key: string; value: string }[]; publenoPayload: Record<string, unknown>;
+export interface ArbRewardedBlock {
+  id: string; siteId: string; lpUrl: string; lpPath: string; trigger: ArbTrigger; status: ArbQuizStatus; source: 'manual' | 'ai';
+  config: ArbBlockConfig; check: { errors: string[]; warnings: string[] };
+  sheet: { section: string; field: string; key: string; value: string }[]; publenoPayload: Record<string, unknown>; ownElementHtml: string | null;
   skillVersion: number | null; aiModel: string | null; aiRationale: string | null;
   metrics: ArbQuizMetrics | null; metricsAt: string | null; activatedAt: string | null; activatedBy: string | null; createdAt: string; updatedAt: string;
 }
-export interface ArbQuizList { hostname: string; limits: { maxQuestions: number; maxAlternatives: number; maxQuestionLength: number; maxAlternativeLength: number }; quizzes: ArbQuiz[] }
+export interface ArbRewardedList {
+  hostname: string; niche: ArbNiche;
+  limits: { maxQuestions: number; maxAlternatives: number; maxQuestionLength: number; maxAlternativeLength: number };
+  defaultTrigger: { trigger: ArbTrigger; source: 'site' | 'niche' | 'skill'; testId: string | null };
+  runningTest: { id: string; name: string; arms: ArbTrigger[]; site_id: string | null } | null;
+  blocks: ArbRewardedBlock[];
+}
+export type ArbTestStatus = 'planned' | 'running' | 'decided' | 'cancelled';
+export type ArbSplitMethod = 'publeno_ab' | 'pluto_tracker' | 'manual';
+export interface ArbArmResult { sessions: number; revenueUsd: number; pageViews: number; rewards?: number | null; source?: string | null; updatedAt?: string }
+export interface ArbArmEval { trigger: ArbTrigger; sessions: number; revenueUsd: number; pageViews: number; rewards: number | null; rpmSessions: number | null; pagesPerSession: number | null; rewardRate: number | null }
+export interface ArbRewardedTest {
+  id: string; niche: ArbNiche; siteId: string | null; hostname: string | null; name: string; arms: ArbTrigger[]; splitMethod: ArbSplitMethod; status: ArbTestStatus;
+  minDays: number; minSessionsPerArm: number; minLiftPct: number; maxPagesPerSessionDropPct: number;
+  results: Partial<Record<ArbTrigger, ArbArmResult>>; winner: ArbTrigger | null; decisionNote: string | null; notes: string | null;
+  startedAt: string | null; endedAt: string | null; decidedBy: string | null; createdAt: string; updatedAt: string;
+  evaluation: { arms: ArbArmEval[]; leader: ArbTrigger | null; liftPct: number | null; days: number | null; gates: { key: string; label: string; ok: boolean; detail: string }[]; ready: boolean; suggestedWinner: ArbTrigger | null };
+  coverage: { lps: number; complete: number };
+}
+export interface ArbRewardedTests {
+  tests: ArbRewardedTest[];
+  defaults: { niche: ArbNiche; siteId: string | null; hostname: string | null; trigger: ArbTrigger; testId: string | null; decidedBy: string | null; decidedAt: string }[];
+  sites: { id: string; hostname: string; niche: ArbNiche }[];
+  skillDefaults: { arms: ArbTrigger[]; minDays: number; minSessionsPerArm: number; minLiftPct: number; maxPagesPerSessionDropPct: number };
+}
