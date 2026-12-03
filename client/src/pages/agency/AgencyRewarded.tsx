@@ -1,12 +1,13 @@
 import { Alert, Box, Button, Card, CardContent, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Snackbar, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link as RouterLink, useParams } from 'react-router-dom';
+import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { useAdminMutation, useAgencyRewarded } from '@/hooks/queries';
 import { agencyApi } from '@/lib/api/endpoints';
@@ -43,7 +44,10 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
   const { isSuperAdmin } = useAuth();
   const [toast, setToast] = useState('');
   const [creating, setCreating] = useState<{ lpUrl?: string; trigger?: ArbTrigger } | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  // 0.18.46: o aviso "adicione o bloco na Publeno" abre o bloco direto (?bloco=id)
+  const [params, setParams] = useSearchParams();
+  const [openId, setOpenIdState] = useState<string | null>(params.get('bloco'));
+  const setOpenId = (v: string | null) => { setOpenIdState(v); if (!v && params.has('bloco')) { params.delete('bloco'); setParams(params, { replace: true }); } };
   const metrics = useAdminMutation(agencyApi.rewardedMetrics, [qk.agencyRewarded(siteId)]);
   const open = data.blocks.find((x) => x.id === openId) ?? null;
   const pending = data.blocks.filter((x) => x.status === 'review').length;
@@ -75,8 +79,9 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
 
       <Alert severity="info" variant="outlined" sx={{ mb: 1.75 }}>
         Gatilho padrão das LPs novas: <b>{TRIGGER_LABEL[data.defaultTrigger.trigger]}</b> ({SOURCE_LABEL[data.defaultTrigger.source]}).
-        A Publeno ainda não grava o rewarded pela API: <b>Rascunho</b> → <b>Configurar na Publeno</b> (alguém cria o bloco no painel, em Domínio → Rewarded,
-        seguindo a aba “Copiar para a Publeno”) → <b>Ativo na Publeno</b> (um SuperAdmin confirma). A campanha da LP só deve ser criada com o bloco ativo.
+        A Publeno ainda não grava o rewarded pela API: <b>Rascunho</b> → <b>Configurar na Publeno</b> (alguém adiciona o bloco no painel, em <b>Configurar Rewarded Video</b>,
+        seguindo a aba “Copiar para a Publeno”) → <b>Ativo na Publeno</b> (um SuperAdmin confirma). O bloco com “Apenas Páginas” vale só para a LP; o bloco padrão do site segue no resto.
+        A cada LP publicada pela cadeia de conteúdo, o bloco chega pronto em “Configurar na Publeno” e quem cadastrou o site recebe o aviso. O Orquestrador só abre o teste da LP com o bloco ativo.
       </Alert>
       {data.runningTest && <Alert severity={missing.length ? 'warning' : 'success'} sx={{ mb: 1.75 }}
         action={<Button color="inherit" size="small" component={RouterLink} to="/agencia/testes-rewarded">Ver teste</Button>}>
@@ -231,9 +236,17 @@ function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewa
             {c.trigger === 'element_custom' && <CardEditor c={c} set={(p) => set(p)} tf={tf} />}
             {c.trigger === 'element_custom_user' && <OwnEditor c={c} set={(p) => set(p)} tf={tf} html={block.ownElementHtml} copy={copy} />}
             {c.trigger !== 'element_custom_user' && <Grid container spacing={1.5}>
-              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} select label="X de fechar" value={c.show_modal_close_button} onChange={(e) => set({ show_modal_close_button: e.target.value as '0' | '1' })}
-                helperText="Mantenha visível: o visitante precisa poder recusar."><MenuItem value="1">Mostrar</MenuItem><MenuItem value="0">Esconder</MenuItem></TextField></Grid>
-              <Grid size={{ xs: 12, sm: 8 }}><TextField size="small" fullWidth label="Páginas (segmentação “Somente”)" value={block.lpPath} disabled /></Grid>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField size="small" fullWidth label="Apenas Páginas" value={new URL(block.lpUrl).pathname} disabled /></Grid>
+              <Grid size={{ xs: 6, sm: 4 }}><TextField {...tf} select label="Botão de fechar" value={c.show_modal_close_button} onChange={(e) => set({ show_modal_close_button: e.target.value as '0' | '1' })}
+                helperText="Mantenha visível: o visitante precisa poder recusar."><MenuItem value="1">Exibir</MenuItem><MenuItem value="0">Ocultar</MenuItem></TextField></Grid>
+              <Grid size={{ xs: 6, sm: 4 }}><TextField {...tf} select label="Links de política e termos" value={c.show_policy_links} onChange={(e) => set({ show_policy_links: e.target.value as '0' | '1' })}>
+                <MenuItem value="1">Exibir</MenuItem><MenuItem value="0">Ocultar</MenuItem></TextField></Grid>
+              {c.show_policy_links === '1' && <>
+                <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Texto do link de privacidade" value={c.privacy_link_text} onChange={(e) => set({ privacy_link_text: e.target.value })} /></Grid>
+                <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Texto do link de termos" value={c.terms_link_text} onChange={(e) => set({ terms_link_text: e.target.value })} /></Grid>
+              </>}
+              <Grid size={12}><TextField {...tf} multiline minRows={2} label="Texto do rodapé" value={c.footer_text} onChange={(e) => set({ footer_text: e.target.value })}
+                helperText="O mesmo do bloco padrão do site. Preenchido uma vez, segue nos blocos novos deste site." /></Grid>
             </Grid>}
             <Typography variant="caption" color="text.secondary">
               Textos aceitam parâmetros do link do anúncio: {'{dor}'}, {'{cidade|your area}'}… (o valor depois da barra é usado quando o link não traz o parâmetro).
@@ -242,25 +255,12 @@ function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewa
         ) : (
           <Stack spacing={1.5}>
             <Typography variant="body2" color="text.secondary">
-              No painel da Publeno: Domínio → <b>Rewarded</b> → adicionar bloco. Preencha os campos abaixo, na ordem.
-              {block.trigger === 'quiz' && ' As perguntas vão no editor do quiz (“Criar perguntas” / fluxograma).'}
+              No painel da Publeno: Domínio → <b>Configurar Rewarded Video</b> → adicionar bloco. Siga os cards abaixo, na ordem da tela: copie cada texto para o campo de mesmo nome e escolha as opções indicadas nos seletores. O que não aparece aqui fica como o painel traz.
+              {block.trigger === 'quiz' && ' Perguntas, respostas e destino padrão vão em “Abrir fluxograma”.'}
               {block.trigger === 'element_custom_user' && ' O botão da seção “Na LP” vai na página, no WordPress.'}
               {' '}Depois de salvar lá, volte aqui e use <b>Confirmar ativo na Publeno</b>.
             </Typography>
-            <Box sx={{ overflowX: 'auto' }}><Table size="small">
-              <TableHead><TableRow><TableCell>Seção</TableCell><TableCell>Campo</TableCell><TableCell>Valor</TableCell><TableCell /></TableRow></TableHead>
-              <TableBody>
-                {block.sheet.map((r, i) => (
-                  <TableRow key={i}>
-                    <TableCell sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>{r.section}</TableCell>
-                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.field}</TableCell>
-                    <TableCell sx={{ wordBreak: 'break-word', fontFamily: r.key === 'pluto_html' ? 'monospace' : undefined }}>{r.value || <Typography variant="caption" color="text.secondary">(vazio)</Typography>}</TableCell>
-                    <TableCell padding="checkbox">{r.value && <IconButton size="small" aria-label="Copiar" onClick={() => copy(r.value.replace(/ {3}→ .*$/, ''))}><ContentCopyRoundedIcon fontSize="small" /></IconButton>}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table></Box>
-            <Box><Button size="small" startIcon={<ContentCopyRoundedIcon />} onClick={() => copy(JSON.stringify(block.publenoPayload, null, 2))}>Copiar JSON do bloco (formato da Publeno)</Button></Box>
+            <SheetCards key={block.id + block.updatedAt} rows={block.sheet} copy={copy} />
           </Stack>
         )}
       </DialogContent>
@@ -450,4 +450,60 @@ function StatusButtons({ status, busy, hasErrors, go }: { status: ArbQuizStatus;
     case 'active': return <Button color="warning" disabled={busy} onClick={() => go('archived', 'Bloco arquivado. Lembre de desativar o bloco no painel da Publeno.')}>Arquivar</Button>;
     case 'archived': return <Button disabled={busy} onClick={() => go('draft', 'Voltou para rascunho.')}>Voltar para rascunho</Button>;
   }
+}
+
+/** Campos que no painel da Publeno são seletores (escolher a opção, não colar texto). */
+const SELECT_KEYS = new Set(['trigger', 'quiz_wait_ad_ready', 'segmentation_pages', 'page_type', 'device', 'element_custom_lock_scroll', 'status', 'frequency',
+  'button_size', 'button_shape', 'button_border', 'show_modal_close_button', 'show_policy_links', 'quiz_lead', 'icon_type', 'quiz_destination_mode', 'pluto_placement']);
+
+/**
+ * 0.18.46 · Roteiro em cards, um por seção da tela Configurar Rewarded Video: cada campo com o valor e o botão de copiar
+ * (texto) ou a opção a escolher (seletor). O que já foi copiado fica marcado para a pessoa saber onde parou.
+ */
+function SheetCards({ rows, copy }: { rows: ArbRewardedBlock['sheet']; copy: (v: string) => void }) {
+  const [done, setDone] = useState<Set<number>>(new Set());
+  const mark = (i: number) => setDone((d) => new Set(d).add(i));
+  const sections: { name: string; items: { r: ArbRewardedBlock['sheet'][number]; i: number }[] }[] = [];
+  rows.forEach((r, i) => {
+    const last = sections[sections.length - 1];
+    if (last && last.name === r.section) last.items.push({ r, i }); else sections.push({ name: r.section, items: [{ r, i }] });
+  });
+  return (
+    <Stack spacing={1.25}>
+      {sections.map((sec) => (
+        <Card key={sec.name + sec.items[0].i} variant="outlined">
+          <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
+            <Typography variant="subtitle2" sx={{ mb: 0.75 }}>{sec.name}</Typography>
+            <Stack spacing={0.75}>
+              {sec.items.map(({ r, i }) => {
+                const isSelect = SELECT_KEYS.has(r.key);
+                const value = r.value.replace(/ {3}→ .*$/, '');
+                const route = r.value.match(/ {3}(→ .*)$/)?.[1];
+                return (
+                  <Stack key={i} direction="row" spacing={1} sx={{ alignItems: 'flex-start', opacity: done.has(i) ? 0.55 : 1 }}>
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography variant="caption" color="text.secondary" component="div">{r.field}</Typography>
+                      {isSelect
+                        ? <Typography variant="body2">Escolha: <b>{r.value}</b></Typography>
+                        : <Box sx={{ px: 1, py: 0.5, borderRadius: 1, bgcolor: 'action.hover', wordBreak: 'break-word', fontFamily: r.key === 'pluto_html' ? 'monospace' : undefined, fontSize: 14 }}>
+                            {value || <Typography variant="caption" color="text.secondary">(deixe vazio)</Typography>}
+                          </Box>}
+                      {route && <Typography variant="caption" color="text.secondary">No fluxograma, esta resposta leva {route.replace(/^→ /, 'para ')}</Typography>}
+                    </Box>
+                    {!isSelect && value && (
+                      <Tooltip title={done.has(i) ? 'Copiado' : 'Copiar'}>
+                        <IconButton size="small" aria-label={`Copiar ${r.field}`} onClick={() => { copy(value); mark(i); }}>
+                          {done.has(i) ? <CheckRoundedIcon fontSize="small" color="success" /> : <ContentCopyRoundedIcon fontSize="small" />}
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </Stack>
+                );
+              })}
+            </Stack>
+          </CardContent>
+        </Card>
+      ))}
+    </Stack>
+  );
 }

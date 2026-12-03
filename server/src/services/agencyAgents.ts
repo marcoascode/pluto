@@ -16,6 +16,8 @@ export type AgentSite = SiteRow & {
   /** 0.18.44 · travas do Guardião de risco (vazio = sem trava) */
   risk_holds: RiskHolds;
   risk_gam_released_through: string | null;
+  /** 0.18.46 · quem cadastrou o site na Agência (recebe os avisos de configurar o rewarded das LPs novas) */
+  created_by: string | null;
 };
 
 export interface RiskHold { reason: string; at: string; until?: string }
@@ -33,7 +35,7 @@ const SITE_COLS = `
   s.meta_ad_account_id, s.meta_page_id, s.meta_pixel_id, s.meta_domain_verified, s.google_ads_customer_id, s.image_provider, s.image_api_key_enc,
   s.anthropic_api_key_enc, s.anthropic_api_key_id, s.anthropic_api_key_name, s.ai_monthly_cap_usd::float AS ai_monthly_cap_usd,
   s.operation_start_date::text, to_char(s.campaign_start_time, 'HH24:MI') AS campaign_start_time, s.min_roi_pct::float AS min_roi_pct,
-  s.test_budget_brl::float AS test_budget_brl, s.status, s.checks, s.risk_holds, s.risk_gam_released_through::text`;
+  s.test_budget_brl::float AS test_budget_brl, s.status, s.checks, s.risk_holds, s.risk_gam_released_through::text, s.created_by::text`;
 
 /** Sites com status "Em operação" (a data de início é conferida por cada agente). */
 export function activeSites(): Promise<AgentSite[]> {
@@ -81,14 +83,14 @@ export async function agentEvent(siteId: string | null, agent: AgentName, level:
  * da janela. Devolve false quando foi suprimido.
  */
 export async function notify(siteId: string | null, source: AgentName, severity: 'info' | 'warn' | 'critical', title: string, message: string,
-  o: { link?: string; dedupeKey?: string; everyHours?: number } = {}): Promise<boolean> {
+  o: { link?: string; dedupeKey?: string; everyHours?: number; /** 0.18.46: só esta pessoa vê o aviso (vazio = todos) */ userId?: string | null } = {}): Promise<boolean> {
   if (o.dedupeKey) {
     const recent = await one(`SELECT 1 FROM arb_notifications WHERE site_id IS NOT DISTINCT FROM $1::bigint AND dedupe_key = $2 AND created_at > now() - make_interval(hours => $3) LIMIT 1`,
       [siteId, o.dedupeKey, o.everyHours ?? 24]);
     if (recent) return false;
   }
-  await q(`INSERT INTO arb_notifications (site_id, source, severity, title, message, link, dedupe_key) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [siteId, source, severity, title.slice(0, 200), message.slice(0, 2000), o.link ?? (siteId ? `/agencia/sites/${siteId}` : null), o.dedupeKey ?? null]);
+  await q(`INSERT INTO arb_notifications (site_id, source, severity, title, message, link, dedupe_key, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [siteId, source, severity, title.slice(0, 200), message.slice(0, 2000), o.link ?? (siteId ? `/agencia/sites/${siteId}` : null), o.dedupeKey ?? null, o.userId ?? null]);
   return true;
 }
 

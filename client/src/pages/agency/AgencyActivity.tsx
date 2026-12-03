@@ -210,7 +210,7 @@ function LpReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; ca
       {lp.angles?.length > 0 && <Typography variant="caption" component="div" color="text.secondary">Ângulos de anúncio: {lp.angles.join(' · ')}</Typography>}
       {lp.qa && <Typography variant="caption" component="div" color={lp.qa.approved ? 'success.main' : 'warning.main'}>
         Editor/QA: {lp.qa.approved ? 'aprovada sem correções' : `corrigiu: ${lp.qa.issues.join('; ')}`}</Typography>}
-      {lp.wpUrl && <Typography variant="caption" component="div">Publicada: <a href={lp.wpUrl} target="_blank" rel="noreferrer">{lp.wpUrl}</a>{t.result?.blockError ? ` · bloco rewarded não gerado: ${t.result.blockError}` : t.result?.blockId ? ' · bloco rewarded em rascunho' : ''}</Typography>}
+      {lp.wpUrl && <Typography variant="caption" component="div">Publicada: <a href={lp.wpUrl} target="_blank" rel="noreferrer">{lp.wpUrl}</a>{t.result?.blockError ? ` · bloco rewarded não gerado: ${t.result.blockError}` : t.result?.blockId ? ' · bloco rewarded aguardando a Publeno' : ''}</Typography>}
       <Button size="small" onClick={() => setOpen(!open)}>{open ? 'Esconder prévia' : 'Ver prévia da LP'}</Button>
       {open && <Box component="iframe" title="Prévia da LP" sandbox="" srcDoc={doc} sx={{ width: '100%', height: 480, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: '#fff' }} />}
       {review && canAct && (
@@ -218,7 +218,7 @@ function LpReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; ca
           <TextField size="small" multiline minRows={1} label="Observações para reescrever (opcional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
             <Button size="small" variant="contained" disabled={publish.isPending || rewrite.isPending}
-              onClick={() => publish.mutate(t.id, { onSuccess: (r) => onMsg(`LP publicada: ${r.url}. ${r.blockId ? 'Bloco rewarded gerado em rascunho: configure na Publeno e ative em Rewarded das LPs.' : `Bloco rewarded não gerado (${r.blockError}).`}`), onError: (e) => onMsg(errMsg(e, 'Não foi possível publicar.')) })}>
+              onClick={() => publish.mutate(t.id, { onSuccess: (r) => onMsg(`LP publicada: ${r.url}. ${r.blockId ? 'Bloco rewarded pronto: adicione em Configurar Rewarded Video na Publeno (roteiro em Rewarded das LPs) e confirme “Ativo na Publeno”.' : `Bloco rewarded não gerado (${r.blockError}).`}`), onError: (e) => onMsg(errMsg(e, 'Não foi possível publicar.')) })}>
               {publish.isPending ? 'Publicando…' : 'Publicar no WordPress'}
             </Button>
             <Button size="small" color="inherit" disabled={publish.isPending || rewrite.isPending}

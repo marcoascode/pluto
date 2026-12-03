@@ -436,15 +436,17 @@ agencyRouter.get('/notifications', async (req, res) => {
     SELECT n.id::text, n.site_id::text AS "siteId", d.hostname, n.source, n.severity, n.title, n.message, n.link, n.created_at AS "createdAt",
            n.read_at AS "readAt", u.name AS "readByName"
       FROM arb_notifications n LEFT JOIN arb_sites s ON s.id = n.site_id LEFT JOIN domains d ON d.id = s.domain_id LEFT JOIN users u ON u.id = n.read_by
-     ${unread ? 'WHERE n.read_at IS NULL' : ''} ORDER BY n.created_at DESC, n.id DESC LIMIT 200`);
-  const c = await one<{ n: number; critical: number }>(`SELECT count(*)::int AS n, (count(*) FILTER (WHERE severity = 'critical'))::int AS critical FROM arb_notifications WHERE read_at IS NULL`);
+     WHERE (n.user_id IS NULL OR n.user_id = $1) ${unread ? 'AND n.read_at IS NULL' : ''} ORDER BY n.created_at DESC, n.id DESC LIMIT 200`, [req.user!.id]);
+  const c = await one<{ n: number; critical: number }>(`SELECT count(*)::int AS n, (count(*) FILTER (WHERE severity = 'critical'))::int AS critical FROM arb_notifications
+     WHERE read_at IS NULL AND (user_id IS NULL OR user_id = $1)`, [req.user!.id]);
   res.json({ items, unread: c?.n ?? 0, unreadCritical: c?.critical ?? 0 });
 });
 
 agencyRouter.post('/notifications/read', async (req, res) => {
   const b = parse(z.union([z.object({ ids: z.array(id).min(1).max(500) }), z.object({ all: z.literal(true) })]), req.body);
-  if ('all' in b) await q(`UPDATE arb_notifications SET read_at = now(), read_by = $1 WHERE read_at IS NULL`, [req.user!.id]);
-  else await q(`UPDATE arb_notifications SET read_at = now(), read_by = $1 WHERE read_at IS NULL AND id = ANY($2::bigint[])`, [req.user!.id, b.ids]);
+  // 0.18.46: avisos de outra pessoa (com destinatário) não são marcados por quem não os vê
+  if ('all' in b) await q(`UPDATE arb_notifications SET read_at = now(), read_by = $1 WHERE read_at IS NULL AND (user_id IS NULL OR user_id = $1)`, [req.user!.id]);
+  else await q(`UPDATE arb_notifications SET read_at = now(), read_by = $1 WHERE read_at IS NULL AND id = ANY($2::bigint[]) AND (user_id IS NULL OR user_id = $1)`, [req.user!.id, b.ids]);
   res.json({ ok: true });
 });
 

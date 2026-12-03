@@ -21,8 +21,8 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { one, q, tx } from '../db.js';
 import { conflict, HttpError, notFound, parse } from '../lib/http.js';
-import { blankConfig, blockConfigSchema, checkBlock, lpOf, normPath, ownElementHtml, parseConfig, pasteSheet, QUIZ_LIMITS, toPublenoPayload, TRIGGERS, type Trigger } from '../services/rewardedBlock.js';
-import { generateBlock } from '../services/rewardedBlockAi.js';
+import { blankConfig, blockConfigSchema, checkBlock, lpOf, normPath, ownElementHtml, parseConfig, pasteSheet, QUIZ_LIMITS, TRIGGERS, type Trigger } from '../services/rewardedBlock.js';
+import { generateBlock, modalDefaults } from '../services/rewardedBlockAi.js';
 import { defaultTrigger, evaluateTest, testDefaults, type TestRow } from '../services/rewardedTests.js';
 import { fetchPublenoDomains, publenoToken } from '../services/sync/publeno.js';
 import { journeyArticles } from '../services/sync/publenoMcp.js';
@@ -52,7 +52,7 @@ function view(r: Row) {
   const cfg = parseConfig(r.config);
   return {
     id: r.id, siteId: r.site_id, lpUrl: r.lp_url, lpPath: r.lp_path, trigger: r.trigger, status: r.status, source: r.source,
-    config: cfg, check: checkBlock(cfg), sheet: pasteSheet(cfg, rawPath(r.lp_url)), publenoPayload: toPublenoPayload(cfg, rawPath(r.lp_url)),
+    config: cfg, check: checkBlock(cfg), sheet: pasteSheet(cfg, rawPath(r.lp_url)),
     ownElementHtml: cfg.trigger === 'element_custom_user' ? ownElementHtml(cfg) : null,
     skillVersion: r.skill_version, aiModel: r.ai_model, aiRationale: r.ai_rationale,
     metrics: r.metrics, metricsAt: r.metrics_at, activatedAt: r.activated_at, activatedBy: r.activated_by_name, createdAt: r.created_at, updatedAt: r.updated_at,
@@ -60,8 +60,8 @@ function view(r: Row) {
 }
 
 async function siteOf(siteId: string) {
-  const s = await one<{ id: string; hostname: string; niche: string; publeno_domain_id: string | null }>(
-    `SELECT s.id::text, d.hostname, s.niche, d.publeno_domain_id::text FROM arb_sites s JOIN domains d ON d.id = s.domain_id WHERE s.id = $1`, [siteId]);
+  const s = await one<{ id: string; hostname: string; niche: string; languages: string[]; publeno_domain_id: string | null }>(
+    `SELECT s.id::text, d.hostname, s.niche, s.languages, d.publeno_domain_id::text FROM arb_sites s JOIN domains d ON d.id = s.domain_id WHERE s.id = $1`, [siteId]);
   if (!s) throw notFound('Site da Agência não encontrado.');
   return s;
 }
@@ -104,7 +104,7 @@ rewardedRouter.post('/sites/:id/rewarded', superAdminOnly, async (req, res) => {
   const lp = lpOrThrow(b.lpUrl, site.hostname);
   await assertFreeLp(site.id, lp.path, t);
   const r = await one<{ id: string }>(`INSERT INTO arb_rewarded_blocks (site_id, lp_url, lp_path, trigger, config, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text`,
-    [site.id, lp.url, lp.path, t, JSON.stringify(blankConfig(t, lp.rawPath)), req.user!.id]);
+    [site.id, lp.url, lp.path, t, JSON.stringify(t === 'element_custom_user' ? blankConfig(t, lp.rawPath) : { ...blankConfig(t, lp.rawPath), ...(await modalDefaults(site.id, site.languages[0])) }), req.user!.id]);
   res.status(201).json(view(await blockOf(r!.id)));
 });
 
@@ -166,6 +166,9 @@ rewardedRouter.put('/rewarded/:qid/status', superAdminOnly, async (req, res) => 
              activated_by = CASE WHEN $2 = 'active' THEN $3::bigint ELSE activated_by END,
              activated_at = CASE WHEN $2 = 'active' THEN now() ELSE activated_at END,
              updated_at = now() WHERE id = $1`, [r.id, b.status, req.user!.id]);
+  // 0.18.46: bloco confirmado (ou arquivado) encerra os avisos de "adicione o bloco na Publeno" dele
+  if (b.status === 'active' || b.status === 'archived')
+    await q(`UPDATE arb_notifications SET read_at = now(), read_by = $2 WHERE read_at IS NULL AND link LIKE $1`, [`%/rewarded?bloco=${r.id}`, req.user!.id]);
   res.json(view(await blockOf(r.id)));
 });
 

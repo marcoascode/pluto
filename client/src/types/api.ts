@@ -965,7 +965,9 @@ export type ArbFlag = '0' | '1';
 export interface ArbQuizAlternative { id: string; text: string; goto: string; url: string }
 export interface ArbQuizQuestion { id: string; question: string; alternatives: ArbQuizAlternative[] }
 interface ArbBlockCommon { config_name: string; status: ArbFlag; frequency: '0' | '1' | '5' | '10' | '30' | '60' }
-export interface ArbQuizConfig extends ArbBlockCommon {
+/** 0.18.46 · seção Modal do painel (quiz e card) */
+interface ArbBlockModal { show_policy_links: ArbFlag; privacy_link_text: string; terms_link_text: string; footer_text: string }
+export interface ArbQuizConfig extends ArbBlockCommon, ArbBlockModal {
   trigger: 'quiz'; device: 'all' | 'desktop' | 'smartphone'; questions: ArbQuizQuestion[];
   message_loading: string; quiz_wait_ad_ready: ArbFlag;
   message_congratulation: string; button_text_congratulation: string; message_view_ad: string;
@@ -973,7 +975,7 @@ export interface ArbQuizConfig extends ArbBlockCommon {
   show_modal_close_button: ArbFlag;
   color_button: string; color_text_button: string; color_quiz_background: string; color_quiz_overlay: string; color_quiz_progress: string; color_quiz_text: string;
 }
-export interface ArbCardConfig extends ArbBlockCommon {
+export interface ArbCardConfig extends ArbBlockCommon, ArbBlockModal {
   trigger: 'element_custom'; device: 'all' | 'desktop' | 'smartphone';
   element_custom: string; element_custom_offset: number; element_custom_lock_scroll: ArbFlag;
   message_loading: string; title: string; description: string; text_button: string; icon_type: '' | 'emoji'; icon: string; message_view_ad: string;
@@ -991,7 +993,7 @@ export interface ArbQuizMetrics {
 export interface ArbRewardedBlock {
   id: string; siteId: string; lpUrl: string; lpPath: string; trigger: ArbTrigger; status: ArbQuizStatus; source: 'manual' | 'ai';
   config: ArbBlockConfig; check: { errors: string[]; warnings: string[] };
-  sheet: { section: string; field: string; key: string; value: string }[]; publenoPayload: Record<string, unknown>; ownElementHtml: string | null;
+  sheet: { section: string; field: string; key: string; value: string }[]; ownElementHtml: string | null;
   skillVersion: number | null; aiModel: string | null; aiRationale: string | null;
   metrics: ArbQuizMetrics | null; metricsAt: string | null; activatedAt: string | null; activatedBy: string | null; createdAt: string; updatedAt: string;
 }
