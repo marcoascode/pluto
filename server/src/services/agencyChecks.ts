@@ -208,6 +208,20 @@ const fromCheck = (c: CheckResult | null | undefined, filled: boolean, pendingMs
     : !c ? { status: 'pending', message: 'Dados salvos. Clique em "Testar conexões".' }
       : { status: c.ok ? 'ok' : 'error', message: c.message };
 
+/**
+ * 0.18.38: 'warn' = a rede sincronizou, mas descartou ou estimou linhas. Os avisos valem para a rede inteira (que pode ter
+ * outros sites, de gestores), então só bloqueiam a Agência quando citam o próprio site; nos demais casos o item fica ok
+ * e a mensagem mostra os avisos.
+ */
+function gamItem(gam: { name: string; status: string; message: string | null } | null, hostname: string): Pick<ChecklistItem, 'status' | 'message'> {
+  if (!gam) return { status: 'pending', message: 'Escolha a rede do Google Ad Manager do site.' };
+  if (gam.status === 'ok') return { status: 'ok', message: gam.name };
+  if (gam.status === 'warn' && !(gam.message ?? '').toLowerCase().includes(hostname.toLowerCase())) {
+    return { status: 'ok', message: `${gam.name}: sincronizada, com avisos da rede que não envolvem este site (${gam.message ?? 'sem detalhe'})` };
+  }
+  return { status: 'error', message: `${gam.name}: ${gam.message ?? gam.status}` };
+}
+
 export async function checklist(site: SiteRow): Promise<ChecklistItem[]> {
   const gam = site.gam_account_id
     ? await one<{ name: string; status: string; message: string | null }>(`SELECT name, status, message FROM integration_accounts WHERE id = $1`, [site.gam_account_id])
@@ -223,7 +237,7 @@ export async function checklist(site: SiteRow): Promise<ChecklistItem[]> {
       ? { status: 'error' as const, message: 'O site ainda usa o rastreador antigo (v1.2). Troque pelo código v1.3 em Diagnóstico da atribuição → "Código do rastreador".' }
       : { status: 'pending' as const, message: 'Nenhum dado nos últimos 3 dias: instale o rastreador v1.3 no cabeçalho do site, acima da tag do GTM.' };
   return [
-    { key: 'gam', label: 'Rede GAM', ...(gam ? (gam.status === 'ok' ? { status: 'ok' as const, message: gam.name } : { status: 'error' as const, message: `${gam.name}: ${gam.message ?? gam.status}` }) : { status: 'pending' as const, message: 'Escolha a rede do Google Ad Manager do site.' }) },
+    { key: 'gam', label: 'Rede GAM', ...gamItem(gam, site.hostname) },
     { key: 'publeno', label: 'Scripts da Publeno (key-values, rewarded com recusa, CMP)', status: site.publeno_confirmed ? 'ok' : 'pending', message: site.publeno_confirmed ? 'Confirmado no site.' : 'Confirme que os scripts da Publeno estão ativos no GTM do site.' },
     { key: 'tracker', label: 'Rastreador do Pluto v1.3 recebendo dados', ...tracker },
     { key: 'wp', label: 'WordPress (pluto-agent + Application Password)', ...fromCheck(c.wp, !!site.wp_app_password_enc, 'Informe a Application Password do usuário pluto-agent.') },
