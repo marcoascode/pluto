@@ -27,6 +27,7 @@
  *  POST   /agency/sites/:id/risk/release        0.18.44 · libera uma trava do Guardião de risco ({ kind })
  *  POST   /agency/tasks/:tid/publish-lp         0.18.45 · aprova a LP escrita e publica no WordPress (+ bloco rewarded em rascunho)
  *  POST   /agency/tasks/:tid/rewrite            0.18.45 · descarta a LP escrita e devolve à fila do Redator (com observações)
+ *  POST   /agency/sites/:id/topics/request      0.18.48 · pede uma pesquisa de pauta agora ({ needed: 1 a 5 }), sem esperar o Orquestrador
  *  POST   /agency/agents/run                    0.18.39 · roda agora o Orquestrador, o Otimizador ou o Gestor de mídia
  *  POST   /agency/tasks/:tid/publish            0.18.43 · aprova os anúncios escolhidos de um Novo teste e publica na Meta
  *  POST   /agency/tasks/:tid/regenerate         0.18.43 · reprova os anúncios gerados e devolve a tarefa à fila para gerar de novo
@@ -477,6 +478,22 @@ agencyRouter.post('/tasks/:tid/rewrite', superAdminOnly, async (req, res) => {
   await q(`UPDATE arb_lp_drafts SET status = 'rejected' WHERE task_id = $1 AND status = 'review'`, [tid]);
   requestRun('agency.content');
   res.json({ ok: true });
+});
+
+/** 0.18.48 · Pesquisa de pauta sob demanda: abre a tarefa Nova pauta do site e roda a cadeia de conteúdo na hora. */
+agencyRouter.post('/sites/:id/topics/request', superAdminOnly, async (req, res) => {
+  const sid = parse(id, req.params.id);
+  const b = parse(z.object({ needed: z.number().int().min(1).max(5).default(1) }), req.body ?? {});
+  const site = await loadSite(sid);
+  if (site.status !== 'active') throw conflict('site_not_active', 'O site precisa estar "Em operação" para os agentes agirem nele.');
+  const t = await one<{ id: string }>(`
+    INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key, created_by, updated_by) VALUES ($1, 'keyword-research', 'new_topic', $2, $3, 'topic', 'manual', $4)
+    ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
+    [sid, `Nova pauta para ${site.hostname}`, JSON.stringify({ niche: site.niche, languages: site.languages, countries: site.target_geos, needed: b.needed }), req.user!.id]);
+  if (!t) throw conflict('topic_open', 'Já há uma pesquisa de pauta na fila deste site.');
+  await q(`INSERT INTO arb_agent_events (site_id, agent, level, message) VALUES ($1, 'content', 'info', $2)`,
+    [sid, `Pesquisa de pauta pedida por ${req.user!.name ?? 'um SuperAdmin'} (${b.needed} pauta(s)). Tarefa #${t.id}.`]);
+  res.status(201).json({ taskId: t.id, run: requestRun('agency.content') });
 });
 
 agencyRouter.post('/agents/run', superAdminOnly, async (req, res) => {

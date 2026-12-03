@@ -292,6 +292,7 @@ export const agencyApi = {
   releaseRisk: (a: { siteId: string; kind: T.ArbRiskKind }) => api.post<{ ok: true }>(`/agency/sites/${a.siteId}/risk/release`, { kind: a.kind }),
   setTaskStatus: (a: { id: string; status: Exclude<T.ArbTaskStatus, 'failed' | 'review'>; note?: string }) => { const { id, ...b } = a; return api.put<{ ok: true }>(`/agency/tasks/${id}`, b); },
   publishTask: (a: { id: string; approvedIds: string[] }) => api.post<{ metaCampaignId: string; adsetIds: string[]; adIds: string[]; startTime: string }>(`/agency/tasks/${a.id}/publish`, { approvedIds: a.approvedIds }),
+  requestTopic: (a: { siteId: string; needed: number }) => api.post<{ taskId: string }>(`/agency/sites/${a.siteId}/topics/request`, { needed: a.needed }),
   publishLp: (id: string) => api.post<{ url: string; wpPostId: number; blockId: string | null; blockError: string | null }>(`/agency/tasks/${id}/publish-lp`, {}),
   rewriteLp: (a: { id: string; notes?: string }) => api.post<{ ok: true }>(`/agency/tasks/${a.id}/rewrite`, { notes: a.notes }),
   regenerateTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/regenerate`, {}),
