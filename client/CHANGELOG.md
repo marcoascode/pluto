@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.38
+- **Agência Autônoma · checklist da Fase 0**: o item **Rede GAM** não bloqueia mais o site quando a rede sincroniza com avisos (status amarelo na tela Contas) que não envolvem o próprio site, por exemplo "linhas sem site ignoradas" vindas de outros sites da mesma rede, que são de gestores. O item fica ok e mostra os avisos. O item só fica em erro quando a sincronização falha ou quando algum aviso cita o domínio do site.
+
 ## 0.18.37
 - **Agência Autônoma · Despesas de API com duas tabelas**:
   - **Sites**: a despesa de cada site no período escolhido (valor faturado pela Anthropic), com requisições, mês atual e teto mensal. Clicar numa linha abre o detalhamento daquele site. A tabela "Por modelo" saiu (o modelo agora aparece em cada chamada).
