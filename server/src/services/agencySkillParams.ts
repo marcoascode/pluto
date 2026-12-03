@@ -67,6 +67,9 @@ const optimizer = z.object({
   scaleMaxBudgetBrl: z.number().positive('use um valor maior que zero').max(1_000_000, 'máximo 1000000'),
   onScaleDecline: z.enum(['revert', 'pause']),
   scaleCooldownHours: int(1, 720),
+  /** 0.18.41 · escala por aumento de orçamento ou por duplicação da campanha */
+  scaleMethod: z.enum(['budget', 'duplicate']),
+  maxDuplicatesPerCampaign: int(1, 10),
 }).partial().strict().superRefine((p, ctx) => {
   const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
   if ((p.scaleMinRoiPct == null) !== (p.scaleStepBrl == null)) add(p.scaleMinRoiPct == null ? 'scaleMinRoiPct' : 'scaleStepBrl', 'a escala precisa dos dois: scaleMinRoiPct (ROI que libera o aumento) e scaleStepBrl (quanto aumentar, em R$)');
@@ -159,8 +162,10 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'scaleMinRoiPct', type: 'número (%)', description: 'Escala: ROI a partir do qual o orçamento é aumentado. Precisa ser maior que o ROI mínimo do site. Em branco = escala desligada.' },
     { key: 'scaleStepBrl', type: 'número (R$)', description: 'Escala: quanto somar ao orçamento diário a cada aumento (ex.: 25). A Meta reinicia o aprendizado com aumentos acima de ~20% do orçamento.' },
     { key: 'scaleMaxBudgetBrl', type: 'número (R$)', description: 'Escala: teto do orçamento diário de uma campanha/conjunto (padrão 10 × orçamento de teste do site).' },
-    { key: 'onScaleDecline', type: '"revert" | "pause"', description: 'Se, na análise seguinte a um aumento, o ROI ficar abaixo de scaleMinRoiPct: revert = volta ao orçamento anterior; pause = pausa o conjunto (ou a campanha, em CBO) escalado (padrão revert).' },
+    { key: 'onScaleDecline', type: '"revert" | "pause"', description: 'Se, na análise seguinte a um aumento, o ROI ficar abaixo de scaleMinRoiPct: revert = volta ao orçamento anterior; pause = pausa o conjunto (ou a campanha, em CBO) escalado (padrão revert). Na duplicação, as duas opções pausam a cópia (a original segue no orçamento anterior).' },
     { key: 'scaleCooldownHours', type: '1 a 720', description: 'Depois de voltar o orçamento, espera estas horas antes de tentar escalar de novo (padrão 72).' },
+    { key: 'scaleMethod', type: '"budget" | "duplicate"', description: 'Como escalar: budget = soma scaleStepBrl ao orçamento da própria campanha; duplicate = copia a campanha vencedora (só os criativos ativos ficam ativos) com orçamento = orçamento atual + scaleStepBrl, e a original segue como está (padrão budget).' },
+    { key: 'maxDuplicatesPerCampaign', type: '1 a 10', description: 'Duplicação: quantas cópias uma campanha original pode gerar (padrão 1). Cópias não geram novas cópias.' },
   ],
   orchestrator: [
     { key: 'targetActiveTests', type: '1 a 50', description: 'Campanhas ativas (mais testes já abertos na fila) que o site deve manter (padrão 3).' },
