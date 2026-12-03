@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.51
+- **Agência Autônoma · páginas de vagas para o "algo a mais"** (cadastro do site → Páginas de vagas): lista de páginas do próprio site com área, URL e palavras-chave, e uma delas pode ser marcada como **geral**. O Estrategista de oferta passa a levar o visitante da LP para a página da área que combina com o tema; quando nenhuma combina, para a página geral. Sem páginas cadastradas, segue escolhendo entre as categorias do WordPress. Um link fora das listas é trocado pela página geral (ou pela categoria da LP, sem geral). Só aceita URLs https do próprio site.
+- As seis páginas de vagas de en.novosbeneficios.com (Healthcare, Cleaning, Warehouse, CDL, Remote & Data Entry e Immediate Hire) entram já cadastradas no site pela migração 048.
+
 ## 0.18.50
 - **Atividade dos agentes · revisão da LP mais legível**: a revisão (da LP e dos anúncios) passa a ocupar uma linha inteira abaixo da tarefa, sem esticar a tabela para fora da tela. A prévia da LP abre numa janela própria (tela cheia no celular), com tipografia de leitura, título, slug e meta descrição.
 - **Correção · moeda do lance na Pesquisa de palavras-chave**: a moeda da conta do Google Ads era procurada com o nome de integração errado e vinha vazia (ex.: "lance de topo até 188.77"). Agora é lida da própria conta pelo Google Ads (com o cadastro da integração como reserva) e aparece ao lado do lance nas pautas novas.

@@ -5,7 +5,8 @@
  *              (Google Ads do site, sob a MCC) devolve volume e lance de topo de página; pontuação = lance máx. ×
  *              log10(volume). O que o site já tem (posts, páginas, pautas anteriores) fica de fora. As melhores viram
  *              tarefas new_lp.
- *  new_lp    → Estrategista de oferta (promessa, título, slug, "algo a mais" entre as categorias reais do WordPress) →
+ *  new_lp    → Estrategista de oferta (promessa, título, slug, "algo a mais": página de vagas da área cadastrada no site,
+ *              a geral, ou uma categoria real do WordPress) →
  *              Redator (LP em HTML) → Editor/QA (checklist; corrige uma vez). A LP espera a revisão humana.
  *  Publicar  → (rota, SuperAdmin) imagem destacada gerada pelo provedor do site e enviada da memória ao WordPress, post
  *              publicado pela REST API, e o Configurador do rewarded gera o bloco da LP (rascunho, configurado na Publeno
@@ -238,7 +239,7 @@ const STRATEGY_SCHEMA = {
     slug: { type: 'string', description: 'Slug curto, minúsculo, com hífens, no idioma do site.' },
     metaDescription: { type: 'string', description: 'Meta descrição (até 155 caracteres), no idioma do site.' },
     categoryId: { type: ['integer', 'null'], description: 'ID da categoria do WordPress onde a LP entra (da lista), ou null.' },
-    extraUrl: { type: 'string', description: 'URL do "algo a mais": link de uma categoria da lista (ex.: vagas da área), ou a home do site.' },
+    extraUrl: { type: 'string', description: 'URL do "algo a mais", copiada exatamente de uma das listas: a página de vagas da área do tema; sem área que combine, a página geral; sem páginas de vagas, uma categoria ou a home.' },
     extraLabel: { type: 'string', description: 'Texto do link/botão para o "algo a mais", no idioma do site (até 40 caracteres).' },
     outline: { type: 'array', items: { type: 'string' }, description: 'Seções (H2) da LP, no idioma do site.' },
     angles: { type: 'array', items: { type: 'string' }, description: '3 a 5 ângulos de anúncio coerentes com a LP (português).' },
@@ -267,6 +268,36 @@ export function sanitizeHtml(h: string): string {
 }
 const words = (h: string) => h.replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
 
+/* 0.18.51 · "algo a mais": as páginas de vagas cadastradas no site vêm antes das categorias do WordPress */
+const sameUrl = (a: string, b: string) => a.trim().replace(/\/+$/, '').toLowerCase() === b.trim().replace(/\/+$/, '').toLowerCase();
+const generalPage = (site: AgentSite) => (site.extra_pages ?? []).find((p) => p.general) ?? null;
+
+function extraRule(site: AgentSite): string {
+  if (!site.extra_pages?.length) return 'O "algo a mais" precisa ser um link real do site: escolha um link da lista de categorias; sem categoria adequada, use a home.';
+  return ['O "algo a mais" precisa ser um link real do site, copiado exatamente da lista <paginas_de_vagas>:',
+    '- escolha a página da área que combina com o tema da LP (veja as palavras-chave de cada uma);',
+    generalPage(site) ? '- se nenhuma área combinar, use a página marcada como geral;' : '- se nenhuma área combinar, use a categoria mais próxima da lista de categorias, ou a home;',
+    '- o texto do link deve dizer o que a pessoa vai encontrar lá (ex.: vagas da área), sem prometer o que a página não entrega.'].join('\n');
+}
+
+function extraPagesText(site: AgentSite): string {
+  if (!site.extra_pages?.length) return '';
+  const rows = site.extra_pages.map((p) => `${p.general ? 'GERAL' : 'área'} · ${p.label} · ${p.url}${p.keywords ? ` · palavras-chave: ${p.keywords}` : ''}`);
+  return `\n<paginas_de_vagas>\n${rows.join('\n')}\n</paginas_de_vagas>`;
+}
+
+/** URL final do "algo a mais": a escolhida, se for de uma das listas; senão a página geral, a categoria da LP ou a home. */
+export function pickExtraUrl(site: Pick<AgentSite, 'extra_pages'>, chosen: string, categories: { link: string }[], cat: { link: string } | null, home: string): string {
+  const pages = site.extra_pages ?? [];
+  const page = pages.find((p) => sameUrl(p.url, chosen ?? ''));
+  if (page) return page.url;
+  if (categories.some((c) => c.link === chosen) || chosen === home) {
+    // com páginas de vagas cadastradas, categoria ou home só valem se não houver página geral
+    return pages.find((p) => p.general)?.url ?? chosen;
+  }
+  return pages.find((p) => p.general)?.url ?? cat?.link ?? home;
+}
+
 async function writeLp(site: AgentSite, task: Task): Promise<string> {
   const { params } = await skillParams<WriterParams>('writer');
   const minW = params.minWords ?? 900, maxW = params.maxWords ?? 1600;
@@ -280,11 +311,11 @@ async function writeLp(site: AgentSite, task: Task): Promise<string> {
   const st = await claudeJson<{ promise: string; title: string; slug: string; metaDescription: string; categoryId: number | null; extraUrl: string; extraLabel: string; outline: string[]; angles: string[]; imagePrompt: string }>(
     site, 'Estrategista de oferta', `Estratégia da LP "${p.keyword}" · tarefa #${task.id}`,
     [await skillText('offer-strategy'), '\n# Tarefa', `Defina a estratégia de uma LP nova para a palavra-chave abaixo, escrita em ${lang}. Responda só com o JSON pedido.`,
-      'O "algo a mais" precisa ser um link real do site: escolha um link da lista de categorias; sem categoria adequada, use a home.', DATA_NOTE].join('\n'),
-    `${ctxText}\n<categorias>\n${inv.categories.map((c) => `id ${c.id} · ${c.name} (${c.count} posts) · ${c.link}`).join('\n') || '(nenhuma)'}\n</categorias>\n<pautas_existentes>\n${inv.titles.slice(0, 200).join('\n')}\n</pautas_existentes>`,
+      extraRule(site), DATA_NOTE].join('\n'),
+    `${ctxText}${extraPagesText(site)}\n<categorias>\n${inv.categories.map((c) => `id ${c.id} · ${c.name} (${c.count} posts) · ${c.link}`).join('\n') || '(nenhuma)'}\n</categorias>\n<pautas_existentes>\n${inv.titles.slice(0, 200).join('\n')}\n</pautas_existentes>`,
     STRATEGY_SCHEMA, 4000);
   const cat = inv.categories.find((c) => c.id === st.categoryId) ?? null;
-  const extraUrl = inv.categories.some((c) => c.link === st.extraUrl) || st.extraUrl === home ? st.extraUrl : (cat?.link ?? home);
+  const extraUrl = pickExtraUrl(site, st.extraUrl, inv.categories, cat, home);
   let slug = norm(st.slug || p.keyword).replace(/ /g, '-').slice(0, 70) || `lp-${task.id}`;
   if (inv.slugs.has(slug)) slug = `${slug}-${task.id}`;
 

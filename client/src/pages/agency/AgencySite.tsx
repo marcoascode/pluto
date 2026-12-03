@@ -1,4 +1,5 @@
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel, Grid, InputAdornment, MenuItem, Snackbar, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Snackbar, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import NetworkCheckRoundedIcon from '@mui/icons-material/NetworkCheckRounded';
 import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
@@ -12,7 +13,7 @@ import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton } from '@/components/ui/States';
-import type { ArbCheckKey, ArbCheckResult, ArbRiskKind, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
+import type { ArbCheckKey, ArbCheckResult, ArbExtraPage, ArbRiskKind, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
 import { AgencyActivity } from './AgencyActivity';
 import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from './shared';
 
@@ -29,6 +30,7 @@ type Form = {
   metaAdAccountId: string; metaPageId: string; metaPixelId: string; metaDomainVerified: boolean;
   googleAdsCustomerId: string; imageProvider: ArbImageProvider | ''; imageApiKey: string; anthropicApiKey: string; aiMonthlyCapUsd: string;
   operationStartDate: string; campaignStartTime: string; minRoiPct: string; testBudgetBrl: string; notes: string;
+  extraPages: ArbExtraPage[];
 };
 const toForm = (s: ArbSite): Form => ({
   gamAccountId: s.gamAccountId ?? '', niche: s.niche, languages: s.languages, targetGeos: s.targetGeos.join(', '), publenoConfirmed: s.publenoConfirmed,
@@ -37,6 +39,7 @@ const toForm = (s: ArbSite): Form => ({
   metaAdAccountId: s.metaAdAccountId ?? '', metaPageId: s.metaPageId ?? '', metaPixelId: s.metaPixelId ?? '', metaDomainVerified: s.metaDomainVerified,
   googleAdsCustomerId: s.googleAdsCustomerId ?? '', imageProvider: s.imageProvider ?? '', imageApiKey: '', anthropicApiKey: '', aiMonthlyCapUsd: s.aiMonthlyCapUsd == null ? '' : String(s.aiMonthlyCapUsd),
   operationStartDate: s.operationStartDate ?? '', campaignStartTime: s.campaignStartTime, minRoiPct: String(s.minRoiPct), testBudgetBrl: String(s.testBudgetBrl), notes: s.notes ?? '',
+  extraPages: s.extraPages ?? [],
 });
 const num = (v: string) => (v.trim() === '' ? null : Number(v.replace(',', '.')));
 const toBody = (f: Form): ArbSiteInput => ({
@@ -50,6 +53,7 @@ const toBody = (f: Form): ArbSiteInput => ({
   ...(f.anthropicApiKey.trim() ? { anthropicApiKey: f.anthropicApiKey.trim() } : {}),
   aiMonthlyCapUsd: num(f.aiMonthlyCapUsd), operationStartDate: f.operationStartDate || null, campaignStartTime: f.campaignStartTime,
   minRoiPct: num(f.minRoiPct) ?? 5, testBudgetBrl: num(f.testBudgetBrl) ?? 50, notes: f.notes.trim() || null,
+  extraPages: f.extraPages.filter((p) => p.url.trim() || p.label.trim()).map((p) => ({ label: p.label.trim(), url: p.url.trim(), keywords: p.keywords.trim(), general: p.general })),
 });
 
 export default function AgencySite() {
@@ -148,6 +152,10 @@ function SiteEditor({ site }: { site: ArbSite }) {
                 helperText={`${secretHelp(site.hasWpAppPassword)} Gere em Usuários → pluto-agent → Senhas de aplicativo.`} /></Grid>
             </Section>
 
+            <Section title="Páginas de vagas (algo a mais)">
+              <ExtraPages pages={f.extraPages} hostname={site.hostname} ro={ro} onChange={(v) => set('extraPages', v)} />
+            </Section>
+
             <Section title="Meta — System User do BM" check={site.checks.meta} onTest={isSuperAdmin ? () => doCheck(['meta']) : undefined} busy={busy}>
               <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID do BM" value={f.metaBusinessId} onChange={(e) => set('metaBusinessId', e.target.value)} /></Grid>
               <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="ID do System User" value={f.metaSystemUserId} onChange={(e) => set('metaSystemUserId', e.target.value)} helperText="Preenchido no teste, se vazio" /></Grid>
@@ -229,6 +237,32 @@ function SiteEditor({ site }: { site: ArbSite }) {
       <Snackbar open={!!toast} autoHideDuration={4000} onClose={() => setToast('')} message={toast} />
     </>
   );
+}
+
+/** 0.18.51 · páginas do site que o Estrategista usa como "algo a mais" das LPs (a da área do tema, ou a geral). */
+function ExtraPages({ pages, hostname, ro, onChange }: { pages: ArbExtraPage[]; hostname: string; ro: boolean; onChange: (v: ArbExtraPage[]) => void }) {
+  const upd = (i: number, patch: Partial<ArbExtraPage>) => onChange(pages.map((p, j) => (j === i ? { ...p, ...patch } : patch.general ? { ...p, general: false } : p)));
+  return <>
+    <Grid size={12}><Typography variant="caption" component="div">
+      O Estrategista leva o visitante da LP para a página da área que combina com o tema (pelas palavras-chave). Quando nenhuma área combina, usa a
+      página marcada como <b>geral</b>. Sem páginas aqui, ele escolhe entre as categorias do WordPress. Só páginas de {hostname}.
+    </Typography></Grid>
+    {pages.map((p, i) => (
+      <Grid key={i} size={12}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ alignItems: { md: 'center' } }}>
+          <TextField size="small" disabled={ro} label="Área" value={p.label} onChange={(e) => upd(i, { label: e.target.value })} sx={{ minWidth: { md: 180 } }} />
+          <TextField size="small" disabled={ro} label="URL" value={p.url} placeholder={`https://${hostname}/...`} onChange={(e) => upd(i, { url: e.target.value })} sx={{ flex: 1.3 }} />
+          <TextField size="small" disabled={ro} label="Palavras-chave" value={p.keywords} placeholder={p.general ? 'opcional' : 'ex.: caregiver, CNA, home health aide'}
+            onChange={(e) => upd(i, { keywords: e.target.value })} sx={{ flex: 1 }} />
+          <Stack direction="row" sx={{ alignItems: 'center', flexShrink: 0 }}>
+            <FormControlLabel sx={{ mr: 0.5 }} control={<Switch size="small" checked={p.general} disabled={ro} onChange={(_, v) => upd(i, { general: v })} />} label="Geral" />
+            {!ro && <IconButton size="small" aria-label="Remover página" onClick={() => onChange(pages.filter((_, j) => j !== i))}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton>}
+          </Stack>
+        </Stack>
+      </Grid>
+    ))}
+    {!ro && <Grid size={12}><Button size="small" startIcon={<AddRoundedIcon />} onClick={() => onChange([...pages, { label: '', url: '', keywords: '', general: false }])}>Adicionar página</Button></Grid>}
+  </>;
 }
 
 function Section({ title, check, onTest, busy, children }: { title: string; check?: ArbCheckResult | null; onTest?: () => void; busy?: boolean; children: ReactNode }) {
