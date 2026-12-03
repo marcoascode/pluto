@@ -16,7 +16,7 @@ import { scope } from '../auth/scope.js';
 import { CTAS, LIMITS } from '../services/metaCopies.js';
 import { advertiseProblem, getAdAccountInfo, getCustomConversion, listCustomConversions, listPixelCustomEvents, PERMISSION_HINT, toHttpError, uploadAdImage, withRateLimit } from '../services/metaGraph.js';
 import { hasSyncedAsset } from '../services/metaProfiles.js';
-import { CONVERSION_EVENTS, DEVICE_PLATFORMS, OBJECTIVES, OPTIMIZATION_GOALS, PLATFORMS, PLATFORM_POSITIONS, listRuns, loadRun, publishCampaign, type AdSpec } from '../services/metaPublish.js';
+import { CONVERSION_EVENTS, DEVICE_PLATFORMS, OBJECTIVES, OPTIMIZATION_GOALS, PLATFORMS, PLATFORM_POSITIONS, hasRestrictedCategory, listRuns, loadRun, publishCampaign, type AdSpec } from '../services/metaPublish.js';
 import { buildMetaTrackedUrl } from '../services/utm.js';
 
 export const metaCampaignsRouter = Router();
@@ -264,9 +264,11 @@ metaCampaignsRouter.post('/profiles/:id/campaigns/publish', async (req, res) => 
 
   const countries = [...new Set(b.adset.countries ?? s?.audience.countries.map((c) => c.code) ?? [])];
   if (!countries.length) throw new HttpError(422, 'invalid_input', 'adset.countries: informe ao menos um país.');
-  const ageMin = b.adset.ageMin ?? s?.audience.ageMin ?? 18, ageMax = b.adset.ageMax ?? s?.audience.ageMax ?? 65;
+  // 0.18.39 · Emprego/Moradia/Crédito: a Meta exige 18–65+ e todos os gêneros (o publicador também força isso)
+  const restricted = hasRestrictedCategory(b.campaign.specialAdCategories);
+  const ageMin = restricted ? 18 : b.adset.ageMin ?? s?.audience.ageMin ?? 18, ageMax = restricted ? 65 : b.adset.ageMax ?? s?.audience.ageMax ?? 65;
   if (ageMin > ageMax) throw new HttpError(422, 'invalid_input', 'adset.ageMin não pode ser maior que ageMax.');
-  const g = b.adset.genders ?? s?.audience.genders ?? 'all';
+  const g = restricted ? 'all' : b.adset.genders ?? s?.audience.genders ?? 'all';
   // posicionamentos manuais: posições só valem para plataformas escolhidas; Audience Network e Messenger exigem o Facebook
   const platforms = b.adset.publisherPlatforms ? [...new Set(b.adset.publisherPlatforms)] : null;
   const positions: Partial<Record<(typeof PLATFORMS)[number], string[]>> = {};

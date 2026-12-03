@@ -20,6 +20,9 @@
  *  GET    /agency/costs/calls?siteId&from&to&limit&offset  0.18.37 · detalhamento: cada chamada de API dos agentes (paginado)
  *  POST   /agency/costs/sync                    0.18.31 · lê de novo o custo na Anthropic (job agency.costs)
  *  …/rewarded                                   0.18.35 · quiz do rewarded por LP (ver routes/agencyRewarded.ts)
+ *  GET    /agency/sites/:id/activity            0.18.39 · Atividade dos agentes: fila de tarefas, eventos, ações do Otimizador e jobs
+ *  PUT    /agency/tasks/:tid                    0.18.39 · muda o status de uma tarefa (pending | in_progress | done | cancelled)
+ *  POST   /agency/agents/run                    0.18.39 · roda agora o Orquestrador ou o Otimizador
  */
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -347,4 +350,50 @@ agencyRouter.get('/costs/calls', async (req, res) => {
 agencyRouter.post('/costs/sync', superAdminOnly, async (_req, res) => {
   if (!adminClient()) throw new HttpError(503, 'not_configured', 'Configure a ANTHROPIC_ADMIN_KEY no servidor para ler o custo na Anthropic.');
   res.status(202).json({ status: requestRun('agency.costs') });
+});
+
+/* ---------------- 0.18.39 · Atividade dos agentes ---------------- */
+const AGENT_JOBS = ['agency.orchestrator', 'agency.optimizer'] as const;
+
+agencyRouter.get('/sites/:id/activity', async (req, res) => {
+  const sid = parse(id, req.params.id);
+  await loadSite(sid);
+  const tasks = await q(`
+    SELECT t.id::text, t.agent, t.kind, t.status, t.title, t.payload, t.error, t.created_by AS "createdBy", u.name AS "updatedByName",
+           t.created_at AS "createdAt", t.updated_at AS "updatedAt", t.finished_at AS "finishedAt"
+      FROM arb_tasks t LEFT JOIN users u ON u.id = t.updated_by
+     WHERE t.site_id = $1
+     ORDER BY (t.status IN ('pending', 'in_progress')) DESC, t.created_at DESC LIMIT 50`, [sid]);
+  const events = await q(`
+    SELECT e.id::text, e.agent, e.level, e.message, e.created_at AS "createdAt"
+      FROM arb_agent_events e WHERE e.site_id = $1 OR (e.site_id IS NULL AND e.created_at > now() - interval '7 days')
+     ORDER BY e.created_at DESC, e.id DESC LIMIT 100`, [sid]);
+  const actions = await q(`
+    SELECT x.id::text, x.action, x.mode, x.status, x.reason, x.metrics, x.error, x.meta_campaign_id AS "metaCampaignId", x.meta_ad_id AS "metaAdId", x.created_at AS "createdAt"
+      FROM arb_optimizer_actions x WHERE x.site_id = $1 ORDER BY x.created_at DESC LIMIT 50`, [sid]);
+  const jobs = await q(`
+    SELECT s.id, s.label, s.enabled, s.every_minutes AS "everyMinutes", s.last_run_at AS "lastRunAt", s.last_status AS "lastStatus", s.next_run_at AS "nextRunAt",
+           (SELECT message FROM sync_jobs j WHERE j.setting_id = s.id ORDER BY j.id DESC LIMIT 1) AS "lastMessage"
+      FROM sync_settings s WHERE s.id = ANY($1) ORDER BY s.id DESC`, [AGENT_JOBS]);
+  res.json({ tasks, events, actions, jobs });
+});
+
+agencyRouter.put('/tasks/:tid', superAdminOnly, async (req, res) => {
+  const tid = parse(id, req.params.tid);
+  const b = parse(z.object({ status: z.enum(['pending', 'in_progress', 'done', 'cancelled']), note: z.string().trim().max(1000).optional() }), req.body);
+  const t = await one<{ status: string }>(`SELECT status FROM arb_tasks WHERE id = $1`, [tid]);
+  if (!t) throw notFound('Tarefa não encontrada.');
+  if (['done', 'cancelled', 'failed'].includes(t.status) && ['pending', 'in_progress'].includes(b.status)) {
+    throw conflict('task_closed', 'Esta tarefa já foi encerrada. O Orquestrador abre uma nova se ainda for necessária.');
+  }
+  await q(`UPDATE arb_tasks SET status = $2, updated_by = $3, updated_at = now(),
+             finished_at = CASE WHEN $2 IN ('done', 'cancelled') THEN now() ELSE NULL END,
+             result = CASE WHEN $4::text IS NULL THEN result ELSE jsonb_build_object('note', $4::text) END
+           WHERE id = $1`, [tid, b.status, req.user!.id, b.note ?? null]);
+  res.json({ ok: true });
+});
+
+agencyRouter.post('/agents/run', superAdminOnly, async (req, res) => {
+  const b = parse(z.object({ job: z.enum(AGENT_JOBS) }), req.body);
+  res.status(202).json({ status: requestRun(b.job) });
 });

@@ -13,6 +13,7 @@ import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton } from '@/components/ui/States';
 import type { ArbCheckKey, ArbCheckResult, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
+import { AgencyActivity } from './AgencyActivity';
 import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from './shared';
 
 /**
@@ -195,6 +196,8 @@ function SiteEditor({ site }: { site: ArbSite }) {
               <Grid size={12}><TextField {...tf} multiline minRows={2} label="Observações" value={f.notes} onChange={(e) => set('notes', e.target.value)} /></Grid>
               <Grid size={12}><Typography variant="caption">Regra de encerramento: os criativos de maior custo são desativados um a um até sobrar um; a campanha é encerrada quando o ROI médio fica abaixo do ROI mínimo. A estrutura das campanhas é decidida pelo agente (ajustável em Skills dos agentes).</Typography></Grid>
             </Section>
+
+            <AgencyActivity siteId={site.id} siteActive={site.status === 'active'} />
 
             {isSuperAdmin && <Box><Button color="error" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => setDel(true)}>Remover site da Agência</Button></Box>}
           </Stack>

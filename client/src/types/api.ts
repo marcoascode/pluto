@@ -785,6 +785,8 @@ export interface MetaUploadResponse {
   failed: { index: number; filename: string; code: string; message: string }[];
 }
 
+/** 0.18.39 · Categoria especial do anúncio (Meta). EMPLOYMENT/HOUSING/CREDIT travam idade 18–65+ e todos os gêneros. */
+export type MetaSpecialCategory = 'EMPLOYMENT' | 'HOUSING' | 'CREDIT' | 'ISSUES_ELECTIONS_POLITICS';
 export interface MetaPublishRequest {
   adAccountId: string;
   pageId: string;
@@ -796,7 +798,7 @@ export interface MetaPublishRequest {
     dailyBudget: { usd: number | null; brl: number | null };
     audience: { countries: { code: string }[]; ageMin: number; ageMax: number; genders: 'all' };
   };
-  campaign: { name?: string; objective?: MetaSuggestion['objective']['value']; status: 'PAUSED' | 'ACTIVE' };
+  campaign: { name?: string; objective?: MetaSuggestion['objective']['value']; status: 'PAUSED' | 'ACTIVE'; specialAdCategories?: MetaSpecialCategory[] };
   adset: { dailyBudget?: number; optimizationGoal?: MetaSuggestion['objective']['optimizationGoal']; countries?: string[]; ageMin?: number; ageMax?: number; genders?: 'all' | 'male' | 'female';
     /** Omitido = posicionamentos automáticos (Advantage+). */
     publisherPlatforms?: MetaPlatform[]; positions?: Partial<Record<MetaPlatform, string[]>>; devicePlatforms?: (typeof META_DEVICES)[number][] };
@@ -1016,3 +1018,17 @@ export interface ArbRewardedTests {
   sites: { id: string; hostname: string; niche: ArbNiche }[];
   skillDefaults: { arms: ArbTrigger[]; minDays: number; minSessionsPerArm: number; minLiftPct: number; maxPagesPerSessionDropPct: number };
 }
+
+/* ----- 0.18.39 · Atividade dos agentes (Orquestrador e Otimizador no agendador) ----- */
+export type ArbTaskStatus = 'pending' | 'in_progress' | 'done' | 'failed' | 'cancelled';
+export interface ArbTask {
+  id: string; agent: string; kind: 'new_test' | 'new_topic'; status: ArbTaskStatus; title: string; payload: Record<string, any>; error: string | null;
+  createdBy: string; updatedByName: string | null; createdAt: string; updatedAt: string; finishedAt: string | null;
+}
+export interface ArbAgentEvent { id: string; agent: 'orchestrator' | 'optimizer'; level: 'info' | 'action' | 'warn' | 'error'; message: string; createdAt: string }
+export interface ArbOptimizerAction {
+  id: string; action: 'pause_ad' | 'end_campaign'; mode: 'auto' | 'suggest'; status: 'ok' | 'failed' | 'suggested'; reason: string;
+  metrics: Record<string, unknown>; error: string | null; metaCampaignId: string; metaAdId: string | null; createdAt: string;
+}
+export interface ArbAgentJob { id: 'agency.orchestrator' | 'agency.optimizer'; label: string; enabled: boolean; everyMinutes: number; lastRunAt: string | null; lastStatus: string | null; nextRunAt: string | null; lastMessage: string | null }
+export interface ArbActivity { tasks: ArbTask[]; events: ArbAgentEvent[]; actions: ArbOptimizerAction[]; jobs: ArbAgentJob[] }
