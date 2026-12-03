@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.50
+- **Atividade dos agentes · revisão da LP mais legível**: a revisão (da LP e dos anúncios) passa a ocupar uma linha inteira abaixo da tarefa, sem esticar a tabela para fora da tela. A prévia da LP abre numa janela própria (tela cheia no celular), com tipografia de leitura, título, slug e meta descrição.
+- **Correção · moeda do lance na Pesquisa de palavras-chave**: a moeda da conta do Google Ads era procurada com o nome de integração errado e vinha vazia (ex.: "lance de topo até 188.77"). Agora é lida da própria conta pelo Google Ads (com o cadastro da integração como reserva) e aparece ao lado do lance nas pautas novas.
+
 ## 0.18.49
 - **Correção · Pesquisa de palavras-chave e Gestor de mídia**: a pesquisa de pauta falhava com "For 'array' type, property 'maxItems' is not supported". A saída estruturada do Claude não aceita limite de quantidade em listas, e os pedidos de temas-semente (Pesquisa de palavras-chave) e de anúncios (Copywriter do Gestor de mídia) usavam esse limite; o Gestor de mídia falharia do mesmo jeito no primeiro teste. A quantidade agora vai na instrução e o próprio Pluto corta o excedente.
 

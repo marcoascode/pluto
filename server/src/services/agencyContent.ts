@@ -23,7 +23,7 @@ import { generateImage } from './agencyMediaBuyer.js';
 import { checkBlock, lpOf, TRIGGER_LABEL, type Trigger } from './rewardedBlock.js';
 import { generateBlock } from './rewardedBlockAi.js';
 import { defaultTrigger } from './rewardedTests.js';
-import { ctx as googleAdsCtx } from './sync/googleAds.js';
+import { ctx as googleAdsCtx, gaql } from './sync/googleAds.js';
 import { requestJson, SyncError } from './sync/http.js';
 import type { JobResult } from './sync/index.js';
 
@@ -148,6 +148,16 @@ const SEEDS_SCHEMA = (n: number) => ({
   properties: { seeds: { type: 'array', description: `De 1 a ${n} temas.`, items: { type: 'string', description: 'Tema-semente curto (2 a 4 palavras) no idioma do site.' } } },
 });
 
+/** Moeda da conta do Google Ads (GAQL na própria conta; sem resposta, a do cadastro da integração). */
+async function accountCurrency(c: { mcc: string; token: string }, cid: string): Promise<{ currency: string | null }> {
+  try {
+    const r = await gaql<{ customer: { currencyCode?: string } }>(c, cid, 'SELECT customer.currency_code FROM customer LIMIT 1');
+    if (r[0]?.customer?.currencyCode) return { currency: r[0].customer.currencyCode };
+  } catch { /* segue para o cadastro */ }
+  const a = await one<{ currency: string | null }>(`SELECT currency FROM integration_accounts WHERE provider = 'google-ads' AND external_id = $1 LIMIT 1`, [cid]).catch(() => null);
+  return { currency: a?.currency ?? null };
+}
+
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
 async function research(site: AgentSite, task: Task): Promise<string> {
@@ -178,7 +188,8 @@ async function research(site: AgentSite, task: Task): Promise<string> {
       headers: { Authorization: `Bearer ${c.token}`, 'developer-token': config.oauth.googleAdsDeveloperToken!, 'login-customer-id': c.mcc },
       body: { language: `languageConstants/${LANG_ID[lang] ?? 1000}`, geoTargetConstants: [`geoTargetConstants/${GEO[country]}`], keywordPlanNetwork: 'GOOGLE_SEARCH', keywordSeed: { keywords: seeds.seeds.slice(0, 20) }, pageSize: 500 },
     });
-  const cur = await one<{ currency: string | null }>(`SELECT currency FROM integration_accounts WHERE provider = 'google' AND external_id = $1 LIMIT 1`, [cid]).catch(() => null);
+  // 0.18.50: moeda real da conta (o Keyword Planner devolve os lances na moeda da conta do Google Ads)
+  const cur = await accountCurrency(c, cid);
   const micros = (v?: string) => (v == null ? null : Math.round(Number(v) / 10_000) / 100);
   const taken = [...inv.titles, ...old.map((o) => o.keyword)].map(norm);
   const covered = (k: string) => { const n = norm(k); return taken.some((t) => t.includes(n)) || inv.slugs.has(n.replace(/ /g, '-')); };
