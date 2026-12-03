@@ -1,6 +1,7 @@
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Divider, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Divider, IconButton, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography, useMediaQuery, type Theme } from '@mui/material';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { useAdminMutation, useAgencyActivity } from '@/hooks/queries';
@@ -83,15 +84,16 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
                 <TableHead><TableRow><TableCell>Tarefa</TableCell><TableCell>Agente</TableCell><TableCell>Situação</TableCell><TableCell>Aberta</TableCell>{isSuperAdmin && <TableCell align="right">Ações</TableCell>}</TableRow></TableHead>
                 <TableBody>{data.tasks.map((t) => {
                   const open = t.status === 'pending' || t.status === 'in_progress' || t.status === 'review';
+                  // 0.18.50: a revisão (anúncios ou LP) ocupa uma linha inteira abaixo da tarefa, sem esticar as colunas
+                  const review = (t.kind === 'new_test' && t.drafts.length > 0) || (t.kind === 'new_lp' && !!t.lp);
                   return (
-                    <TableRow key={t.id}>
-                      <TableCell sx={{ minWidth: 220 }}>
+                    <Fragment key={t.id}>
+                    <TableRow sx={review ? { '& > td': { borderBottom: 0 } } : undefined}>
+                      <TableCell sx={{ minWidth: 260, whiteSpace: 'normal' }}>
                         <Typography variant="body2">#{t.id} · {t.title}</Typography>
                         <TaskDetail t={t} />
                         {t.error && <Typography variant="caption" component="div" color="error" sx={{ overflowWrap: 'anywhere' }}>{t.error}</Typography>}
                         {t.result?.metaCampaignId && <Typography variant="caption" component="div" color="success.main">Campanha {t.result.metaCampaignId} · início {t.result.startTime}</Typography>}
-                        {t.kind === 'new_test' && t.drafts.length > 0 && <AdReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} />}
-                        {t.kind === 'new_lp' && t.lp && <LpReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} />}
                       </TableCell>
                       <TableCell>{AGENT_LABEL[t.agent] ?? t.agent}</TableCell>
                       <TableCell><Chip size="small" label={TASK_STATUS[t.status].label} color={TASK_STATUS[t.status].color} variant="outlined" /></TableCell>
@@ -102,6 +104,13 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
                         <Button size="small" color="inherit" disabled={setTask.isPending} onClick={() => doTask(t, 'cancelled')}>Cancelar</Button>
                       </>}</TableCell>}
                     </TableRow>
+                    {review && <TableRow><TableCell colSpan={isSuperAdmin ? 5 : 4} sx={{ pt: 0, whiteSpace: 'normal' }}>
+                      {/* largura 0 + mínimo 100%: o conteúdo da revisão quebra as linhas em vez de alargar a tabela */}
+                      <Box sx={{ width: 0, minWidth: '100%' }}>
+                        {t.kind === 'new_test' ? <AdReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} /> : <LpReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} />}
+                      </Box>
+                    </TableCell></TableRow>}
+                    </Fragment>
                   );
                 })}</TableBody>
               </Table></Box>
@@ -202,13 +211,21 @@ function LpReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; ca
   const lp = t.lp!;
   const review = t.status === 'review' && lp.status === 'review';
   const [open, setOpen] = useState(false);
+  const narrow = useMediaQuery((th: Theme) => th.breakpoints.down('sm'));
   const [notes, setNotes] = useState('');
   const inv = [qk.agencyActivity(siteId)];
   const publish = useAdminMutation(agencyApi.publishLp, inv);
   const rewrite = useAdminMutation(agencyApi.rewriteLp, inv);
-  const doc = `<!doctype html><html><head><meta charset="utf-8"><style>body{font:15px/1.6 system-ui,sans-serif;max-width:720px;margin:16px auto;padding:0 12px;color:#222}h1{font-size:24px}a{color:#1565c0}</style></head><body><h1>${lp.title.replace(/</g, '&lt;')}</h1>${lp.html}</body></html>`;
+  const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const doc = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    html{background:#fff}body{font:17px/1.7 Georgia,'Times New Roman',serif;max-width:720px;margin:0 auto;padding:24px 20px 48px;color:#1f2328}
+    h1,h2,h3{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.25;color:#111}
+    h1{font-size:30px;margin:0 0 8px}h2{font-size:23px;margin:32px 0 10px}h3{font-size:19px;margin:24px 0 8px}
+    p{margin:0 0 16px}ul,ol{margin:0 0 16px;padding-left:24px}li{margin:4px 0}a{color:#1565c0}strong{color:#111}
+    .meta{font:14px/1.5 system-ui,sans-serif;color:#57606a;margin:0 0 24px;padding-bottom:16px;border-bottom:1px solid #d0d7de}
+  </style></head><body><h1>${esc(lp.title)}</h1><div class="meta">/${esc(lp.slug)}/ · ${esc(lp.metaDescription)}</div>${lp.html}</body></html>`;
   return (
-    <Box sx={{ mt: 1, border: 1, borderColor: 'divider', borderRadius: 1, p: 1 }}>
+    <Box sx={{ mt: 1, border: 1, borderColor: 'divider', borderRadius: 1, p: 1, overflowWrap: 'anywhere' }}>
       <Typography variant="body2" sx={{ fontWeight: 600 }}>{lp.title}</Typography>
       <Typography variant="caption" component="div" color="text.secondary">/{lp.slug}/ · {lp.qa?.words ?? '?'} palavras · {lp.metaDescription}</Typography>
       <Typography variant="caption" component="div">Promessa: {lp.promise}</Typography>
@@ -217,8 +234,14 @@ function LpReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; ca
       {lp.qa && <Typography variant="caption" component="div" color={lp.qa.approved ? 'success.main' : 'warning.main'}>
         Editor/QA: {lp.qa.approved ? 'aprovada sem correções' : `corrigiu: ${lp.qa.issues.join('; ')}`}</Typography>}
       {lp.wpUrl && <Typography variant="caption" component="div">Publicada: <a href={lp.wpUrl} target="_blank" rel="noreferrer">{lp.wpUrl}</a>{t.result?.blockError ? ` · bloco rewarded não gerado: ${t.result.blockError}` : t.result?.blockId ? ' · bloco rewarded aguardando a Publeno' : ''}</Typography>}
-      <Button size="small" onClick={() => setOpen(!open)}>{open ? 'Esconder prévia' : 'Ver prévia da LP'}</Button>
-      {open && <Box component="iframe" title="Prévia da LP" sandbox="" srcDoc={doc} sx={{ width: '100%', height: 480, border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: '#fff' }} />}
+      <Button size="small" onClick={() => setOpen(true)}>Ver prévia da LP</Button>
+      <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="md" fullScreen={narrow}>
+        <DialogTitle sx={{ pr: 6 }}>Prévia da LP<Typography variant="caption" component="div">Como o texto fica para o leitor (o tema do WordPress muda fontes e cores).</Typography>
+          <IconButton aria-label="Fechar" onClick={() => setOpen(false)} sx={{ position: 'absolute', right: 8, top: 8 }}><CloseRoundedIcon /></IconButton></DialogTitle>
+        <DialogContent dividers sx={{ p: 0, bgcolor: '#fff' }}>
+          <Box component="iframe" title="Prévia da LP" sandbox="" srcDoc={doc} sx={{ display: 'block', width: '100%', height: narrow ? 'calc(100vh - 140px)' : '75vh', border: 0 }} />
+        </DialogContent>
+      </Dialog>
       {review && canAct && (
         <Stack spacing={1} sx={{ mt: 1 }}>
           <TextField size="small" multiline minRows={1} label="Observações para reescrever (opcional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
