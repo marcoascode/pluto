@@ -72,9 +72,9 @@ export async function aiSpendThisMonth(siteId: string): Promise<number> {
 }
 
 /** Conta de anúncio do site importada na sincronização da Meta do Pluto (sem ela não há custo nem receita por campanha). */
-export async function syncedMetaAccount(adAccountId: string | null): Promise<{ id: string; name: string; status: string | null; lastSyncAt: Date | null } | null> {
+export async function syncedMetaAccount(adAccountId: string | null): Promise<{ id: string; name: string; status: string | null; currency: string; lastSyncAt: Date | null } | null> {
   if (!adAccountId) return null;
-  return one(`SELECT id::text, name, status, last_sync_at AS "lastSyncAt" FROM integration_accounts WHERE provider = 'meta' AND external_id = $1 AND imported LIMIT 1`, [adAccountId]);
+  return one(`SELECT id::text, name, status, currency, last_sync_at AS "lastSyncAt" FROM integration_accounts WHERE provider = 'meta' AND external_id = $1 AND imported LIMIT 1`, [adAccountId]);
 }
 
 export const brl = (v: number) => `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

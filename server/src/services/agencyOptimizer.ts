@@ -1,17 +1,21 @@
 /**
- * 0.18.39 · Agência Autônoma — executor do Otimizador (job agency.optimizer, a cada hora).
+ * 0.18.39 · 0.18.40 · Agência Autônoma — executor do Otimizador (job agency.optimizer, a cada hora).
  *
- * Regra da empresa (Skill optimizer): ir desativando os criativos de MAIOR custo, um a um, até sobrar o mínimo
- * (minCreativesLeft, padrão 1); a campanha é encerrada quando o ROI médio continua abaixo do ROI mínimo do site,
- * inclusive com o último criativo.
+ * Regra da empresa (Skill optimizer):
+ *  - CORTE: ir desativando os criativos de MAIOR custo, um a um, até sobrar o mínimo (minCreativesLeft, padrão 1);
+ *    a campanha é encerrada quando o ROI médio continua abaixo do ROI mínimo do site, inclusive com o último criativo.
+ *  - ESCALA (0.18.40, liga com scaleMinRoiPct + scaleStepBrl): com o ROI ≥ scaleMinRoiPct, soma scaleStepBrl ao orçamento
+ *    diário, até scaleMaxBudgetBrl. Na Meta o orçamento fica no conjunto (ABO) ou na campanha (CBO), não no anúncio:
+ *    escala-se o conjunto/campanha onde estão os criativos que sobraram.
+ *  - QUEDA DEPOIS DA ESCALA: se, na análise seguinte a um aumento, o ROI fica abaixo de scaleMinRoiPct, onScaleDecline
+ *    decide: "revert" volta ao orçamento anterior ao aumento (o patamar que tinha ROI para escalar) ou "pause" pausa o
+ *    conjunto/campanha escalado. Depois de voltar, só escala de novo após scaleCooldownHours.
  *
  * Para cada campanha Meta ativa do site (conta de anúncio do site, domínio do site):
  *  - janela de avaliação = desde o início da campanha ou desde a última ação nela (cada passo tem amostra nova);
  *  - só decide com amostra mínima: minHoursBeforeAction horas de janela e minSpendBrl de gasto dos anúncios ativos;
  *  - ROI da janela = o mesmo ROI das telas do Pluto (receita líquida do revShare × cotação do ROI − Meta − IVA) ÷ gasto,
  *    somando as linhas dos anúncios ativos e as linhas da campanha sem anúncio identificado;
- *  - ROI ≥ mínimo: não mexe. Abaixo: pausa o anúncio ativo de maior gasto na janela; se já está no mínimo de
- *    criativos, pausa a campanha (encerrada, sem apagar nada).
  *  - mode "suggest" só registra a recomendação; "auto" (padrão) executa na Meta com o token do System User do site.
  *
  * Não age com dados velhos: a conta de anúncio precisa ter sincronizado nas últimas 3 horas.
@@ -22,22 +26,29 @@ import { one, q } from '../db.js';
 import { decrypt } from '../lib/crypto.js';
 import { today } from '../lib/dates.js';
 import { aggregate } from './metrics.js';
-import { graphPost, toHttpError } from './metaGraph.js';
+import { graphGet, graphList, graphPost, toHttpError } from './metaGraph.js';
 import { activeSites, agentEvent, brl, pct, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
 import type { JobResult } from './sync/index.js';
 
-export interface OptimizerParams { minCreativesLeft: number; mode: 'auto' | 'suggest'; minHoursBeforeAction: number; minSpendBrl: number; hoursBetweenActions: number }
-const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12 };
+export interface OptimizerParams {
+  minCreativesLeft: number; mode: 'auto' | 'suggest'; minHoursBeforeAction: number; minSpendBrl: number; hoursBetweenActions: number;
+  scaleMinRoiPct?: number; scaleStepBrl?: number; scaleMaxBudgetBrl?: number; onScaleDecline: 'revert' | 'pause'; scaleCooldownHours: number;
+}
+const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72 };
 const STALE_HOURS = 3;
 const TZ = config.appTz.replace(/[^A-Za-z0-9_/+-]/g, '');
 const HOUR = 3_600_000;
+
+type Action = 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause';
+type Outcome = 'waiting' | 'ok' | 'acted' | 'suggested' | 'failed';
+interface Account { id: string; name: string; currency: string }
 
 export async function runAgencyOptimizer(): Promise<JobResult> {
   const day = today();
   const sites = (await activeSites()).filter((s) => s.operation_start_date && s.operation_start_date <= day);
   if (!sites.length) return { status: 'skipped', message: 'nenhum site da Agência em operação' };
   const { params, version, invalid } = await skillParams<OptimizerParams>('optimizer');
-  if (invalid.length) await agentEvent(null, 'optimizer', 'warn', `Parâmetros da Skill Otimizador (v${version}) inválidos, usando os padrões: ${invalid.join('; ')}`, { dedupeKey: 'params', everyHours: 24 });
+  if (invalid.length) await agentEvent(null, 'optimizer', 'warn', `Parâmetros da Skill Otimizador (v${version}) inválidos, usando os padrões (escala desligada): ${invalid.join('; ')}`, { dedupeKey: 'params', everyHours: 24 });
 
   const notes: string[] = [];
   let failed = 0;
@@ -55,8 +66,9 @@ export async function runAgencyOptimizer(): Promise<JobResult> {
   return { status: failed === sites.length ? 'failed' : 'success', message: notes.join(' · ').slice(0, 500) };
 }
 
-interface Camp { id: string; external_id: string; name: string; first_date: string | null; last_action: Date | null }
+interface Camp { id: string; external_id: string; name: string; first_date: string | null }
 interface Ad { id: string; external_id: string; name: string }
+interface LastAction { action: Action; status: 'ok' | 'suggested'; created_at: Date; budget_level: 'campaign' | 'adset' | null; budget_object_id: string | null; budget_before_minor: string | null; budget_after_minor: string | null }
 
 async function optimizeSite(site: AgentSite, p: OptimizerParams): Promise<string> {
   if (!site.meta_token_enc || !site.meta_ad_account_id) return 'sem token ou conta de anúncio';
@@ -69,43 +81,45 @@ async function optimizeSite(site: AgentSite, p: OptimizerParams): Promise<string
     await agentEvent(site.id, 'optimizer', 'warn', `A conta de anúncio ${account.name} não sincroniza há mais de ${STALE_HOURS} h${account.status && account.status !== 'ok' ? ` (status: ${account.status})` : ''}: nenhuma decisão com dados velhos.`, { dedupeKey: 'stale', everyHours: 6 });
     return 'dados da Meta desatualizados';
   }
+  if (p.scaleMinRoiPct != null && p.scaleMinRoiPct <= site.min_roi_pct) {
+    await agentEvent(site.id, 'optimizer', 'warn', `Escala desligada neste site: o ROI de escala da Skill (${pct(p.scaleMinRoiPct)}) precisa ser maior que o ROI mínimo do site (${pct(site.min_roi_pct)}).`, { dedupeKey: 'scale-roi', everyHours: 24 });
+  }
 
   const camps = await q<Camp>(`
     SELECT c.id::text, c.external_id, c.name,
-           (SELECT min(m.date)::text FROM daily_metrics m WHERE m.campaign_id = c.id AND m.platform = 'meta' AND m.spend_brl > 0) AS first_date,
-           (SELECT max(x.created_at) FROM arb_optimizer_actions x WHERE x.meta_campaign_id = c.external_id AND x.status IN ('ok', 'suggested')) AS last_action
+           (SELECT min(m.date)::text FROM daily_metrics m WHERE m.campaign_id = c.id AND m.platform = 'meta' AND m.spend_brl > 0) AS first_date
       FROM campaigns c
      WHERE c.account_id = $1 AND c.platform = 'meta' AND c.status = 'ENABLED' AND c.domain_id = $2
      ORDER BY c.id`, [account.id, site.domain_id]);
   if (!camps.length) return 'nenhuma campanha ativa';
 
   const token = decrypt(site.meta_token_enc);
-  const out = { waiting: 0, ok: 0, acted: 0, suggested: 0, failed: 0 };
-  for (const c of camps) {
-    const r = await optimizeCampaign(site, p, token, c);
-    out[r]++;
-  }
-  const parts = [`${camps.length} campanha(s)`, out.ok && `${out.ok} acima do ROI mínimo`, out.waiting && `${out.waiting} aguardando amostra`,
+  const out: Record<Outcome, number> = { waiting: 0, ok: 0, acted: 0, suggested: 0, failed: 0 };
+  for (const c of camps) out[await optimizeCampaign(site, p, account, token, c)]++;
+  const parts = [`${camps.length} campanha(s)`, out.ok && `${out.ok} sem mudança`, out.waiting && `${out.waiting} aguardando amostra`,
     out.acted && `${out.acted} ação(ões)`, out.suggested && `${out.suggested} sugestão(ões)`, out.failed && `${out.failed} falha(s)`].filter(Boolean);
   return parts.join(', ');
 }
 
-async function optimizeCampaign(site: AgentSite, p: OptimizerParams, token: string, c: Camp): Promise<'waiting' | 'ok' | 'acted' | 'suggested' | 'failed'> {
+async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Account, token: string, c: Camp): Promise<Outcome> {
   if (!c.first_date) return 'waiting';
+  const last = await one<LastAction>(`
+    SELECT action, status, created_at, budget_level, budget_object_id, budget_before_minor::text, budget_after_minor::text
+      FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND status IN ('ok', 'suggested') ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
   const now = Date.now();
   // início da janela: última ação, ou o começo do primeiro dia com gasto (fuso do Pluto)
-  const startRow = c.last_action ? null : await one<{ t: Date }>(`SELECT ($1::date::timestamp AT TIME ZONE '${TZ}') AS t`, [c.first_date]);
-  const windowStart = c.last_action ? new Date(c.last_action) : new Date(startRow!.t);
+  const windowStart = last ? new Date(last.created_at)
+    : new Date((await one<{ t: Date }>(`SELECT ($1::date::timestamp AT TIME ZONE '${TZ}') AS t`, [c.first_date]))!.t);
   const hours = (now - windowStart.getTime()) / HOUR;
   if (hours < p.minHoursBeforeAction) return 'waiting';
-  if (c.last_action && (now - new Date(c.last_action).getTime()) / HOUR < p.hoursBetweenActions) return 'waiting';
+  if (last && hours < p.hoursBetweenActions) return 'waiting';
 
   const ads = await q<Ad>(`
     SELECT a.id::text, a.external_id, a.name FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id
      WHERE g.campaign_id = $1 AND a.status = 'ACTIVE' ORDER BY a.id`, [c.id]);
   if (!ads.length) return 'waiting';
 
-  const from = c.last_action ? (await one<{ d: string }>(`SELECT ($1::timestamptz AT TIME ZONE '${TZ}')::date::text AS d`, [windowStart]))!.d : c.first_date;
+  const from = last ? (await one<{ d: string }>(`SELECT ($1::timestamptz AT TIME ZONE '${TZ}')::date::text AS d`, [windowStart]))!.d : c.first_date;
   const to = today();
   const ids = ads.map((a) => a.id);
   const base = { from, to, domainIds: [site.domain_id], filter: null };
@@ -114,26 +128,98 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, token: stri
   const spend = camp?.spend ?? 0;
   if (spend < p.minSpendBrl) return 'waiting';
   const roi = camp?.roi ?? null;
-  const metrics = { from, to, spendBrl: spend, revenueBrl: camp?.revenueBrl ?? 0, profitBrl: camp?.profit ?? 0, roiPct: roi, minRoiPct: site.min_roi_pct, activeAds: ads.length, hoursInWindow: Math.round(hours) };
-  if (roi != null && roi >= site.min_roi_pct) return 'ok';
-
+  const metrics: Record<string, unknown> = { from, to, spendBrl: spend, revenueBrl: camp?.revenueBrl ?? 0, profitBrl: camp?.profit ?? 0, roiPct: roi, minRoiPct: site.min_roi_pct, activeAds: ads.length, hoursInWindow: Math.round(hours) };
   const roiText = `ROI ${pct(roi)} (mínimo ${pct(site.min_roi_pct)}) com ${brl(spend)} de gasto desde ${from.split('-').reverse().join('/')}`;
-  if (ads.length > p.minCreativesLeft) {
-    // anúncio de maior gasto na janela
-    const worst = ads.map((a) => ({ a, spend: perAd.get(a.id)?.spend ?? 0, roi: perAd.get(a.id)?.roi ?? null })).sort((x, y) => y.spend - x.spend)[0];
-    const reason = `${roiText}: pausar o anúncio de maior gasto, "${worst.a.name}" (${brl(worst.spend)}, ROI ${pct(worst.roi)}). Ficam ${ads.length - 1} anúncio(s) ativo(s).`;
-    return act(site, p, token, { campaign: c, ad: worst.a, action: 'pause_ad', reason, metrics: { ...metrics, adSpendBrl: worst.spend, adRoiPct: worst.roi } });
+  const scaleOn = p.scaleMinRoiPct != null && p.scaleStepBrl != null && p.scaleMinRoiPct > site.min_roi_pct;
+
+  // 1 · análise seguinte a um aumento: o ROI ainda justifica o patamar?
+  if (last?.action === 'scale_up' && last.budget_object_id && last.budget_before_minor != null) {
+    const bar = p.scaleMinRoiPct ?? site.min_roi_pct;
+    if (roi == null || roi < bar) {
+      const before = Number(last.budget_before_minor), after = Number(last.budget_after_minor);
+      const isCamp = last.budget_level === 'campaign';
+      const what = isCamp ? `a campanha "${c.name}" (CBO)` : `o conjunto ${last.budget_object_id}`;
+      const ofWhat = isCamp ? `da campanha "${c.name}" (CBO)` : `do conjunto ${last.budget_object_id}`;
+      const budget = { level: last.budget_level!, objectId: last.budget_object_id, beforeMinor: after, afterMinor: before };
+      if (p.onScaleDecline === 'revert') {
+        return act(site, p, token, { campaign: c, ad: null, action: 'scale_revert', objectId: last.budget_object_id, body: { daily_budget: before }, budget,
+          reason: `${roiText}, abaixo do ROI de escala (${pct(bar)}) depois do aumento: orçamento ${ofWhat} volta de ${brl(after / 100)} para ${brl(before / 100)}/dia.`, metrics });
+      }
+      return act(site, p, token, { campaign: c, ad: null, action: 'scale_pause', objectId: last.budget_object_id, body: { status: 'PAUSED' }, budget: { ...budget, afterMinor: after },
+        reason: `${roiText}, abaixo do ROI de escala (${pct(bar)}) depois do aumento para ${brl(after / 100)}/dia: pausar ${what}.`, metrics });
+    }
   }
-  const reason = `${roiText}, já com ${ads.length} criativo(s), o mínimo da Skill: encerrar a campanha "${c.name}" (pausada na Meta, nada é apagado).`;
-  return act(site, p, token, { campaign: c, ad: null, action: 'end_campaign', reason, metrics });
+
+  // 2 · abaixo do ROI mínimo: corta o criativo de maior gasto; no mínimo de criativos, encerra a campanha
+  if (roi == null || roi < site.min_roi_pct) {
+    if (ads.length > p.minCreativesLeft) {
+      const worst = ads.map((a) => ({ a, spend: perAd.get(a.id)?.spend ?? 0, roi: perAd.get(a.id)?.roi ?? null })).sort((x, y) => y.spend - x.spend)[0];
+      return act(site, p, token, { campaign: c, ad: worst.a, action: 'pause_ad', objectId: worst.a.external_id, body: { status: 'PAUSED' },
+        reason: `${roiText}: pausar o anúncio de maior gasto, "${worst.a.name}" (${brl(worst.spend)}, ROI ${pct(worst.roi)}). Ficam ${ads.length - 1} anúncio(s) ativo(s).`,
+        metrics: { ...metrics, adSpendBrl: worst.spend, adRoiPct: worst.roi } });
+    }
+    return act(site, p, token, { campaign: c, ad: null, action: 'end_campaign', objectId: c.external_id, body: { status: 'PAUSED' },
+      reason: `${roiText}, já com ${ads.length} criativo(s), o mínimo da Skill: encerrar a campanha "${c.name}" (pausada na Meta, nada é apagado).`, metrics });
+  }
+
+  // 3 · acima do ROI de escala: aumenta o orçamento
+  if (!scaleOn || roi < p.scaleMinRoiPct!) return 'ok';
+  const revert = await one<{ t: Date }>(`SELECT max(created_at) AS t FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND action = 'scale_revert' AND status IN ('ok', 'suggested')`, [c.external_id]);
+  if (revert?.t && (now - new Date(revert.t).getTime()) / HOUR < p.scaleCooldownHours) return 'ok';
+  if (account.currency !== 'BRL') {
+    await agentEvent(site.id, 'optimizer', 'warn', `Escala parada: a conta ${account.name} está em ${account.currency} e os valores de escala da Skill são em R$.`, { dedupeKey: 'scale-currency', everyHours: 24 });
+    return 'ok';
+  }
+  let b: Awaited<ReturnType<typeof currentBudget>>;
+  try { b = await currentBudget(token, c.external_id); } catch (e) { b = { error: toHttpError(e).message }; }
+  if ('error' in b) {
+    await agentEvent(site.id, 'optimizer', 'warn', `Campanha "${c.name}" com ${roiText} poderia escalar, mas ${b.error}`, { dedupeKey: `scale-budget:${c.external_id}`, everyHours: 24 });
+    return 'ok';
+  }
+  const maxMinor = Math.round((p.scaleMaxBudgetBrl ?? site.test_budget_brl * 10) * 100);
+  if (b.minor >= maxMinor) {
+    await agentEvent(site.id, 'optimizer', 'info', `Campanha "${c.name}" com ${roiText} já está no teto de escala (${brl(maxMinor / 100)}/dia).`, { dedupeKey: `scale-cap:${c.external_id}`, everyHours: 24 });
+    return 'ok';
+  }
+  const next = Math.min(b.minor + Math.round(p.scaleStepBrl! * 100), maxMinor);
+  const what = b.level === 'campaign' ? `da campanha "${c.name}" (CBO)` : `do conjunto "${b.name}"`;
+  return act(site, p, token, { campaign: c, ad: null, action: 'scale_up', objectId: b.objectId, body: { daily_budget: next },
+    budget: { level: b.level, objectId: b.objectId, beforeMinor: b.minor, afterMinor: next },
+    reason: `${roiText}, acima do ROI de escala (${pct(p.scaleMinRoiPct!)}): orçamento ${what} sobe de ${brl(b.minor / 100)} para ${brl(next / 100)}/dia.`, metrics });
 }
 
-async function act(site: AgentSite, p: OptimizerParams, token: string, x: { campaign: Camp; ad: Ad | null; action: 'pause_ad' | 'end_campaign'; reason: string; metrics: Record<string, unknown> }): Promise<'acted' | 'suggested' | 'failed'> {
-  const target = x.ad ? x.ad.external_id : x.campaign.external_id;
+/** Onde está o orçamento diário: na campanha (CBO) ou no único conjunto ativo (ABO). */
+async function currentBudget(token: string, campaignId: string): Promise<{ level: 'campaign' | 'adset'; objectId: string; name: string; minor: number } | { error: string }> {
+  const camp = await graphGet<{ name?: string; daily_budget?: string; lifetime_budget?: string }>(token, campaignId, { fields: 'name,daily_budget,lifetime_budget' });
+  if (camp.daily_budget && Number(camp.daily_budget) > 0) return { level: 'campaign', objectId: campaignId, name: camp.name ?? campaignId, minor: Number(camp.daily_budget) };
+  if (camp.lifetime_budget && Number(camp.lifetime_budget) > 0) return { error: 'ela usa orçamento total (vitalício), e a escala só mexe em orçamento diário.' };
+  const sets = (await graphList<{ id: string; name: string; daily_budget?: string; effective_status?: string }>(token, `${campaignId}/adsets`, { fields: 'id,name,daily_budget,effective_status' }))
+    .filter((s) => s.effective_status === 'ACTIVE' && Number(s.daily_budget ?? 0) > 0);
+  if (sets.length === 1) return { level: 'adset', objectId: sets[0].id, name: sets[0].name, minor: Number(sets[0].daily_budget) };
+  return { error: sets.length ? `tem ${sets.length} conjuntos ativos com orçamento próprio; a escala automática só trata campanha com orçamento na campanha (CBO) ou com um único conjunto ativo.` : 'não achei orçamento diário ativo na campanha nem nos conjuntos.' };
+}
+
+interface ActInput {
+  campaign: Camp; ad: Ad | null; action: Action; objectId: string; body: Record<string, unknown>; reason: string; metrics: Record<string, unknown>;
+  budget?: { level: 'campaign' | 'adset'; objectId: string; beforeMinor: number; afterMinor: number };
+}
+
+const ACTION_TEXT: Record<Action, [done: string, verb: string]> = {
+  pause_ad: ['Anúncio pausado', 'pausar o anúncio'],
+  end_campaign: ['Campanha encerrada', 'encerrar a campanha'],
+  scale_up: ['Orçamento aumentado', 'aumentar o orçamento'],
+  scale_revert: ['Orçamento de volta ao patamar anterior', 'voltar o orçamento'],
+  scale_pause: ['Escala pausada', 'pausar o que foi escalado'],
+};
+
+async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInput): Promise<'acted' | 'suggested' | 'failed'> {
   const record = (status: 'ok' | 'failed' | 'suggested', error: string | null) => q(`
-    INSERT INTO arb_optimizer_actions (site_id, campaign_id, ad_id, meta_campaign_id, meta_ad_id, action, mode, status, reason, metrics, error)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [site.id, x.campaign.id, x.ad?.id ?? null, x.campaign.external_id, x.ad?.external_id ?? null, x.action, p.mode, status, x.reason, JSON.stringify(x.metrics), error]);
+    INSERT INTO arb_optimizer_actions (site_id, campaign_id, ad_id, meta_campaign_id, meta_ad_id, action, mode, status, reason, metrics, error,
+                                       budget_level, budget_object_id, budget_before_minor, budget_after_minor)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+    [site.id, x.campaign.id, x.ad?.id ?? null, x.campaign.external_id, x.ad?.external_id ?? null, x.action, p.mode, status, x.reason, JSON.stringify(x.metrics), error,
+      x.budget?.level ?? null, x.budget?.objectId ?? null, x.budget?.beforeMinor ?? null, x.budget?.afterMinor ?? null]);
+  const [done, verb] = ACTION_TEXT[x.action];
 
   if (p.mode === 'suggest') {
     await record('suggested', null);
@@ -141,17 +227,20 @@ async function act(site: AgentSite, p: OptimizerParams, token: string, x: { camp
     return 'suggested';
   }
   try {
-    await graphPost(token, target, { status: 'PAUSED' });
+    await graphPost(token, x.objectId, x.body);
   } catch (e) {
     const msg = toHttpError(e).message;
     await record('failed', msg);
-    await agentEvent(site.id, 'optimizer', 'error', `Não consegui ${x.action === 'pause_ad' ? 'pausar o anúncio' : 'encerrar a campanha'} na Meta (${msg}). Decisão: ${x.reason}`, { dedupeKey: `fail:${target}`, everyHours: 6, data: x.metrics });
+    await agentEvent(site.id, 'optimizer', 'error', `Não consegui ${verb} na Meta (${msg}). Decisão: ${x.reason}`, { dedupeKey: `fail:${x.objectId}:${x.action}`, everyHours: 6, data: x.metrics });
     return 'failed';
   }
   // reflete já no Pluto (a próxima sincronização confirma) para a próxima execução não contar o objeto como ativo
-  if (x.ad) await q(`UPDATE ads SET status = 'PAUSED' WHERE id = $1`, [x.ad.id]);
-  else await q(`UPDATE campaigns SET status = 'PAUSED', updated_at = now() WHERE id = $1`, [x.campaign.id]);
+  if (x.action === 'pause_ad' && x.ad) await q(`UPDATE ads SET status = 'PAUSED' WHERE id = $1`, [x.ad.id]);
+  if (x.action === 'end_campaign' || (x.action === 'scale_pause' && x.budget?.level === 'campaign')) await q(`UPDATE campaigns SET status = 'PAUSED', updated_at = now() WHERE id = $1`, [x.campaign.id]);
+  if (x.action === 'scale_pause' && x.budget?.level === 'adset') {
+    await q(`UPDATE ads SET status = 'ADSET_PAUSED' WHERE ad_group_id IN (SELECT id FROM ad_groups WHERE campaign_id = $1 AND external_id = $2) AND status = 'ACTIVE'`, [x.campaign.id, x.objectId]);
+  }
   await record('ok', null);
-  await agentEvent(site.id, 'optimizer', 'action', x.action === 'pause_ad' ? `Anúncio pausado: ${x.reason}` : `Campanha encerrada: ${x.reason}`, { data: x.metrics });
+  await agentEvent(site.id, 'optimizer', 'action', `${done}: ${x.reason}`, { data: x.metrics });
   return 'acted';
 }

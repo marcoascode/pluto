@@ -8,7 +8,7 @@ import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ErrorBox } from '@/components/ui/States';
-import type { ArbAgentEvent, ArbAgentJob, ArbTask, ArbTaskStatus } from '@/types/api';
+import type { ArbAgentEvent, ArbAgentJob, ArbOptimizerAction, ArbTask, ArbTaskStatus } from '@/types/api';
 import { errMsg } from './shared';
 
 /**
@@ -23,6 +23,9 @@ const TASK_STATUS: Record<ArbTaskStatus, { label: string; color: 'default' | 'in
 };
 const LEVEL: Record<ArbAgentEvent['level'], { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
   info: { label: 'info', color: 'default' }, action: { label: 'ação', color: 'success' }, warn: { label: 'aviso', color: 'warning' }, error: { label: 'erro', color: 'error' },
+};
+const ACTION_LABEL: Record<ArbOptimizerAction['action'], string> = {
+  pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada',
 };
 const fmtDate = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -45,7 +48,7 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
       <Typography variant="h3" sx={{ mb: 0.5 }}>Atividade dos agentes</Typography>
       <Typography variant="caption" component="div" sx={{ mb: 1.5 }}>
         O Orquestrador mantém o portfólio de testes do site e abre tarefas para os outros agentes; o Otimizador pausa o anúncio de maior gasto
-        e encerra a campanha quando o ROI fica abaixo do mínimo. Parâmetros em <Box component={RouterLink} to="/agencia/skills" sx={{ color: 'inherit' }}>Skills dos agentes</Box>.
+        e encerra a campanha quando o ROI fica abaixo do mínimo, e aumenta o orçamento quando o ROI passa do ROI de escala. Parâmetros em <Box component={RouterLink} to="/agencia/skills" sx={{ color: 'inherit' }}>Skills dos agentes</Box>.
       </Typography>
       {!siteActive && <Alert severity="info" variant="outlined" sx={{ mb: 1.5 }}>O site não está em operação: os agentes não agem nele.</Alert>}
       {msg && <Alert severity="info" variant="outlined" onClose={() => setMsg('')} sx={{ mb: 1.5 }}>{msg}</Alert>}
@@ -99,7 +102,7 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
             <Stack spacing={0.75} divider={<Divider flexItem />}>{data.actions.map((a) => (
               <Box key={a.id}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-                  <Chip size="small" variant="outlined" label={a.action === 'pause_ad' ? 'Anúncio pausado' : 'Campanha encerrada'}
+                  <Chip size="small" variant="outlined" label={ACTION_LABEL[a.action]}
                     color={a.status === 'ok' ? 'success' : a.status === 'failed' ? 'error' : 'default'} />
                   {a.status === 'suggested' && <Chip size="small" label="só sugestão" />}
                   <Typography variant="caption">{fmtDate(a.createdAt)} · campanha {a.metaCampaignId}{a.metaAdId ? ` · anúncio ${a.metaAdId}` : ''}</Typography>
