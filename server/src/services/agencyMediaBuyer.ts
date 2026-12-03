@@ -122,7 +122,8 @@ const COPY_SCHEMA = (n: number) => ({
   type: 'object', additionalProperties: false, required: ['ads'],
   properties: {
     ads: {
-      type: 'array', minItems: n, maxItems: n,
+      // a saída estruturada não aceita minItems/maxItems: a quantidade vai na descrição e o código usa só os n primeiros
+      type: 'array', description: `Exatamente ${n} anúncio(s), cada um com um ângulo diferente.`,
       items: {
         type: 'object', additionalProperties: false, required: ['angle', 'primaryText', 'headline', 'description', 'cta', 'imagePrompt'],
         properties: {

@@ -144,7 +144,8 @@ async function siteInventory(site: AgentSite) {
 
 const SEEDS_SCHEMA = (n: number) => ({
   type: 'object', additionalProperties: false, required: ['seeds'],
-  properties: { seeds: { type: 'array', minItems: 1, maxItems: n, items: { type: 'string', description: 'Tema-semente curto (2 a 4 palavras) no idioma do site.' } } },
+  // a saída estruturada não aceita minItems/maxItems: o limite vai na descrição e o código corta no excedente
+  properties: { seeds: { type: 'array', description: `De 1 a ${n} temas.`, items: { type: 'string', description: 'Tema-semente curto (2 a 4 palavras) no idioma do site.' } } },
 });
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -165,7 +166,8 @@ async function research(site: AgentSite, task: Task): Promise<string> {
       'Cada tema vira uma LP nova (guia de uma página) do site; evite o que o site já cobre. Responda só com o JSON pedido.', DATA_NOTE].join('\n'),
     `<site>${site.hostname} · nicho ${site.niche}</site>\n<pautas_existentes>\n${[...inv.titles, ...old.map((o) => o.keyword)].slice(0, 300).join('\n') || '(nenhuma)'}\n</pautas_existentes>\n<categorias>\n${inv.categories.map((c) => `${c.name} (${c.count})`).join('\n')}\n</categorias>`,
     SEEDS_SCHEMA(params.seedsPerRequest ?? 8), 2000);
-  if (!seeds.seeds?.length) throw new Error('a IA não propôs temas');
+  seeds.seeds = (seeds.seeds ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, params.seedsPerRequest ?? 8);
+  if (!seeds.seeds.length) throw new Error('a IA não propôs temas');
 
   // Keyword Planner
   const c = await googleAdsCtx();
