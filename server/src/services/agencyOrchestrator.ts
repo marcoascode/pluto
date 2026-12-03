@@ -87,7 +87,10 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
   const port = await one<{ active: number; open: number; today: number }>(`
     SELECT (SELECT count(*) FROM campaigns c JOIN integration_accounts a ON a.id = c.account_id
              WHERE c.platform = 'meta' AND c.status = 'ENABLED' AND c.domain_id = $2 AND a.external_id = $3)::int AS active,
-           (SELECT count(*) FROM arb_tasks t WHERE t.site_id = $1 AND t.kind = 'new_test' AND t.status IN ('pending', 'in_progress'))::int AS open,
+           (SELECT count(*) FROM arb_tasks t WHERE t.site_id = $1 AND t.kind = 'new_test'
+             AND (t.status IN ('pending', 'in_progress', 'review')
+            OR (t.status = 'done' AND t.result ? 'metaCampaignId'
+                AND NOT EXISTS (SELECT 1 FROM campaigns c2 WHERE c2.platform = 'meta' AND c2.external_id = t.result->>'metaCampaignId'))))::int AS open,
            (SELECT count(*) FROM arb_tasks t WHERE t.site_id = $1 AND t.kind = 'new_test' AND t.created_by = 'orchestrator'
              AND t.created_at >= (date_trunc('day', now() AT TIME ZONE '${TZ}') AT TIME ZONE '${TZ}'))::int AS today`,
     [site.id, site.domain_id, site.meta_ad_account_id]);
@@ -102,11 +105,15 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
   }
 
   // 3 · LPs prontas: bloco rewarded ativo, sem campanha ativa apontando para ela e sem teste aberto
+  //     (0.18.43: teste publicado pelo Gestor de mídia conta como aberto até a campanha chegar na sincronização da Meta)
   const lps = await q<{ lp_path: string; lp_url: string }>(`
     SELECT b.lp_path, min(b.lp_url) AS lp_url
       FROM arb_rewarded_blocks b
      WHERE b.site_id = $1 AND b.status = 'active'
-       AND NOT EXISTS (SELECT 1 FROM arb_tasks t WHERE t.site_id = b.site_id AND t.dedupe_key = 'lp:' || b.lp_path AND t.status IN ('pending', 'in_progress'))
+       AND NOT EXISTS (SELECT 1 FROM arb_tasks t WHERE t.site_id = b.site_id AND t.dedupe_key = 'lp:' || b.lp_path
+                     AND (t.status IN ('pending', 'in_progress', 'review')
+            OR (t.status = 'done' AND t.result ? 'metaCampaignId'
+                AND NOT EXISTS (SELECT 1 FROM campaigns c2 WHERE c2.platform = 'meta' AND c2.external_id = t.result->>'metaCampaignId'))))
        AND NOT EXISTS (
          SELECT 1 FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id JOIN campaigns c ON c.id = g.campaign_id
           WHERE c.platform = 'meta' AND c.status = 'ENABLED' AND c.domain_id = $2
@@ -122,7 +129,7 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
     };
     const ins = await one<{ id: string }>(`
       INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'media-buyer', 'new_test', $2, $3, $4)
-      ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress') DO NOTHING RETURNING id::text`,
+      ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
       [site.id, `Novo teste: ${site.hostname}${lp.lp_path || '/'}`, JSON.stringify(payload), `lp:${lp.lp_path}`]);
     if (ins) {
       await agentEvent(site.id, 'orchestrator', 'action',
@@ -136,7 +143,7 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
   if (missing > 0) {
     await one<{ id: string }>(`
       INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'keyword-research', 'new_topic', $2, $3, 'topic')
-      ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress') DO NOTHING RETURNING id::text`,
+      ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
       [site.id, `Nova pauta para ${site.hostname}`, JSON.stringify({ niche: site.niche, languages: site.languages, countries: site.target_geos, needed: missing })]);
     await agentEvent(site.id, 'orchestrator', 'warn',
       `Faltam ${missing} LP(s) pronta(s) para completar o portfólio. LP pronta = LP com bloco rewarded ativo (Rewarded das LPs) e sem campanha ativa. Pedido de pauta nova na fila da Pesquisa de palavras-chave.`,

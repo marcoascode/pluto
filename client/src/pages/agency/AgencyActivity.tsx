@@ -18,7 +18,7 @@ import { errMsg } from './shared';
  */
 const AGENT_LABEL: Record<string, string> = { orchestrator: 'Orquestrador', optimizer: 'Otimizador', 'media-buyer': 'Gestor de mídia', 'keyword-research': 'Pesquisa de palavras-chave' };
 const TASK_STATUS: Record<ArbTaskStatus, { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
-  pending: { label: 'Na fila', color: 'warning' }, in_progress: { label: 'Em andamento', color: 'info' }, done: { label: 'Concluída', color: 'success' },
+  pending: { label: 'Na fila', color: 'warning' }, in_progress: { label: 'Em andamento', color: 'info' }, review: { label: 'Aguardando revisão', color: 'warning' }, done: { label: 'Concluída', color: 'success' },
   failed: { label: 'Falhou', color: 'error' }, cancelled: { label: 'Cancelada', color: 'default' },
 };
 const LEVEL: Record<ArbAgentEvent['level'], { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
@@ -27,6 +27,7 @@ const LEVEL: Record<ArbAgentEvent['level'], { label: string; color: 'default' | 
 const ACTION_LABEL: Record<ArbOptimizerAction['action'], string> = {
   pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada', scale_duplicate: 'Campanha duplicada',
 };
+const JOB_LABEL: Record<ArbAgentJob['id'], string> = { 'agency.orchestrator': 'Orquestrador', 'agency.optimizer': 'Otimizador', 'agency.media-buyer': 'Gestor de mídia' };
 const fmtDate = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
 export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteActive: boolean }) {
@@ -41,13 +42,13 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
     onSuccess: () => { setMsg('Execução iniciada. A atividade atualiza em instantes.'); setTimeout(() => refetch(), 5000); },
     onError: (e) => setMsg(errMsg(e, 'Não foi possível iniciar.')),
   });
-  const doTask = (t: ArbTask, status: Exclude<ArbTaskStatus, 'failed'>) => setTask.mutate({ id: t.id, status }, { onError: (e) => setMsg(errMsg(e, 'Não foi possível alterar a tarefa.')) });
+  const doTask = (t: ArbTask, status: Exclude<ArbTaskStatus, 'failed' | 'review'>) => setTask.mutate({ id: t.id, status }, { onError: (e) => setMsg(errMsg(e, 'Não foi possível alterar a tarefa.')) });
 
   return (
     <Card><CardContent>
       <Typography variant="h3" sx={{ mb: 0.5 }}>Atividade dos agentes</Typography>
       <Typography variant="caption" component="div" sx={{ mb: 1.5 }}>
-        O Orquestrador mantém o portfólio de testes do site e abre tarefas para os outros agentes; o Otimizador pausa o anúncio de maior gasto
+        O Orquestrador mantém o portfólio de testes do site e abre tarefas para os outros agentes; o Gestor de mídia escreve os anúncios, gera as imagens e, depois da sua aprovação, cria a campanha na Meta; o Otimizador pausa o anúncio de maior gasto
         e encerra a campanha quando o ROI fica abaixo do mínimo, e escala (aumenta o orçamento ou duplica a campanha) quando o ROI passa do ROI de escala. Parâmetros em <Box component={RouterLink} to="/agencia/skills" sx={{ color: 'inherit' }}>Skills dos agentes</Box>.
       </Typography>
       {!siteActive && <Alert severity="info" variant="outlined" sx={{ mb: 1.5 }}>O site não está em operação: os agentes não agem nele.</Alert>}
@@ -58,7 +59,7 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
             {data.jobs.map((j) => (
               <Box key={j.id} sx={{ flex: 1, border: 1, borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{j.id === 'agency.orchestrator' ? 'Orquestrador' : 'Otimizador'}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{JOB_LABEL[j.id]}</Typography>
                   {isSuperAdmin && <Button size="small" startIcon={<PlayArrowRoundedIcon />} disabled={run.isPending || !j.enabled} onClick={() => doRun(j.id)}>Rodar agora</Button>}
                 </Stack>
                 <Typography variant="caption" component="div">
@@ -75,19 +76,22 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
               <Box sx={{ overflowX: 'auto' }}><Table size="small">
                 <TableHead><TableRow><TableCell>Tarefa</TableCell><TableCell>Agente</TableCell><TableCell>Situação</TableCell><TableCell>Aberta</TableCell>{isSuperAdmin && <TableCell align="right">Ações</TableCell>}</TableRow></TableHead>
                 <TableBody>{data.tasks.map((t) => {
-                  const open = t.status === 'pending' || t.status === 'in_progress';
+                  const open = t.status === 'pending' || t.status === 'in_progress' || t.status === 'review';
                   return (
                     <TableRow key={t.id}>
                       <TableCell sx={{ minWidth: 220 }}>
                         <Typography variant="body2">#{t.id} · {t.title}</Typography>
                         <TaskDetail t={t} />
+                        {t.error && <Typography variant="caption" component="div" color="error" sx={{ overflowWrap: 'anywhere' }}>{t.error}</Typography>}
+                        {t.result?.metaCampaignId && <Typography variant="caption" component="div" color="success.main">Campanha {t.result.metaCampaignId} · início {t.result.startTime}</Typography>}
+                        {t.kind === 'new_test' && t.drafts.length > 0 && <AdReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} />}
                       </TableCell>
                       <TableCell>{AGENT_LABEL[t.agent] ?? t.agent}</TableCell>
                       <TableCell><Chip size="small" label={TASK_STATUS[t.status].label} color={TASK_STATUS[t.status].color} variant="outlined" /></TableCell>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(t.createdAt)}</TableCell>
                       {isSuperAdmin && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{open && <>
                         {t.status === 'pending' && <Button size="small" disabled={setTask.isPending} onClick={() => doTask(t, 'in_progress')}>Assumir</Button>}
-                        <Button size="small" color="success" disabled={setTask.isPending} onClick={() => doTask(t, 'done')}>Concluir</Button>
+                        {t.status !== 'review' && <Button size="small" color="success" disabled={setTask.isPending} onClick={() => doTask(t, 'done')}>Concluir</Button>}
                         <Button size="small" color="inherit" disabled={setTask.isPending} onClick={() => doTask(t, 'cancelled')}>Cancelar</Button>
                       </>}</TableCell>}
                     </TableRow>
@@ -129,6 +133,57 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
         </Stack>
       )}
     </CardContent></Card>
+  );
+}
+
+const CTA_LABEL: Record<string, string> = { LEARN_MORE: 'Saiba mais', SEE_DETAILS: 'Ver detalhes', APPLY_NOW: 'Candidate-se', SIGN_UP: 'Cadastre-se', GET_OFFER: 'Obter oferta', SEE_MORE: 'Ver mais' };
+
+/**
+ * 0.18.43 · Revisão dos anúncios gerados pelo Gestor de mídia: cada anúncio entra ou não; "Publicar" cria a campanha na
+ * Meta só com os aprovados; "Gerar de novo" descarta todos e devolve a tarefa à fila.
+ */
+function AdReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; canAct: boolean; onMsg: (m: string) => void }) {
+  const review = t.status === 'review';
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(t.drafts.filter((d) => d.status !== 'rejected').map((d) => d.id)));
+  const inv = [qk.agencyActivity(siteId)];
+  const publish = useAdminMutation(agencyApi.publishTask, inv);
+  const regen = useAdminMutation(agencyApi.regenerateTask, inv);
+  const toggle = (id: string) => setChosen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const shown = review ? t.drafts : t.drafts.filter((d) => d.status === 'approved');
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+        {shown.map((d) => {
+          const on = review ? chosen.has(d.id) : true;
+          return (
+            <Box key={d.id} sx={{ width: 220, border: 1, borderColor: on ? 'success.main' : 'divider', borderRadius: 1, p: 1, opacity: on ? 1 : 0.55 }}>
+              {d.imageUrl && <Box component="img" src={d.imageUrl} alt="" sx={{ width: '100%', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: 0.5, display: 'block' }} />}
+              <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>A{d.seq} · {d.angle}</Typography>
+              <Typography variant="caption" component="div" sx={{ whiteSpace: 'pre-wrap', maxHeight: 120, overflowY: 'auto' }}>{d.primaryText}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>{d.headline}</Typography>
+              <Typography variant="caption" component="div" color="text.secondary">{d.description} · botão {CTA_LABEL[d.cta] ?? d.cta}</Typography>
+              {review && canAct && <Button size="small" sx={{ mt: 0.5 }} color={on ? 'inherit' : 'success'} onClick={() => toggle(d.id)}>{on ? 'Tirar' : 'Incluir'}</Button>}
+            </Box>
+          );
+        })}
+      </Stack>
+      {review && canAct && (
+        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+          <Button size="small" variant="contained" disabled={!chosen.size || publish.isPending || regen.isPending}
+            onClick={() => publish.mutate({ id: t.id, approvedIds: [...chosen] }, {
+              onSuccess: (r) => onMsg(`Campanha ${r.metaCampaignId} criada na Meta com ${r.adIds.length} anúncio(s). Início ${r.startTime}.`),
+              onError: (e) => onMsg(errMsg(e, 'Não foi possível publicar.')),
+            })}>
+            {publish.isPending ? 'Publicando…' : `Publicar ${chosen.size} anúncio(s) na Meta`}
+          </Button>
+          <Button size="small" color="inherit" disabled={publish.isPending || regen.isPending}
+            onClick={() => regen.mutate(t.id, { onSuccess: () => onMsg('Anúncios descartados. O Gestor de mídia gera outros em instantes.'), onError: (e) => onMsg(errMsg(e, 'Não foi possível pedir outra geração.')) })}>
+            Descartar e gerar de novo
+          </Button>
+          <Typography variant="caption" color="text.secondary">A campanha é criada ativa, com início na data e hora da tarefa (ou no mesmo horário do próximo dia, se já passou).</Typography>
+        </Stack>
+      )}
+    </Box>
   );
 }
 

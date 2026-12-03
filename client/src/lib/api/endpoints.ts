@@ -287,7 +287,9 @@ export const agencyApi = {
   syncCosts: () => api.post<{ status: 'started' | 'queued' }>('/agency/costs/sync', {}),
   /* 0.18.39 · Atividade dos agentes */
   activity: (siteId: string) => api.get<T.ArbActivity>(`/agency/sites/${siteId}/activity`),
-  setTaskStatus: (a: { id: string; status: Exclude<T.ArbTaskStatus, 'failed'>; note?: string }) => { const { id, ...b } = a; return api.put<{ ok: true }>(`/agency/tasks/${id}`, b); },
+  setTaskStatus: (a: { id: string; status: Exclude<T.ArbTaskStatus, 'failed' | 'review'>; note?: string }) => { const { id, ...b } = a; return api.put<{ ok: true }>(`/agency/tasks/${id}`, b); },
+  publishTask: (a: { id: string; approvedIds: string[] }) => api.post<{ metaCampaignId: string; adsetIds: string[]; adIds: string[]; startTime: string }>(`/agency/tasks/${a.id}/publish`, { approvedIds: a.approvedIds }),
+  regenerateTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/regenerate`, {}),
   runAgent: (job: T.ArbAgentJob['id']) => api.post<{ status: 'started' | 'queued' }>('/agency/agents/run', { job }),
   /* 0.18.35 · 0.18.36 · rewarded por LP e testes de gatilho por nicho */
   rewarded: (siteId: string) => api.get<T.ArbRewardedList>(`/agency/sites/${siteId}/rewarded`),

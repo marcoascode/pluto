@@ -44,6 +44,8 @@ const mediaBuyer = z.object({
   }).partial().strict(),
   optimizationEvent: pixelEvent,
   alternativeEvent: pixelEvent.nullable(),
+  /** 0.18.43 · executor do Gestor de mídia */
+  requireReview: z.boolean(),
 }).partial().strict().superRefine((p, ctx) => {
   const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
   if (p.ageMin != null && p.ageMax != null && p.ageMin > p.ageMax) add('ageMin', `idade mínima (${p.ageMin}) maior que a máxima (${p.ageMax})`);
@@ -129,16 +131,17 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'bidTarget', type: 'número', description: 'Valor-alvo das outras estratégias de lance (moeda da conta; ROAS mínimo no MIN_ROAS).' },
     { key: 'adSetsPerCampaign', type: '1 a 10', description: 'Conjuntos por campanha.' },
     { key: 'adSetNamePattern', type: 'texto com {n}', description: 'Nome dos conjuntos, ex.: "CJ{n}" → CJ1, CJ2…' },
-    { key: 'adsPerAdSet', type: '1 a 20', description: 'Anúncios por conjunto.' },
+    { key: 'adsPerAdSet', type: '1 a 20', description: 'Anúncios por conjunto. O Gestor de mídia gera este número de anúncios (texto + imagem) por teste; padrão 3.' },
     { key: 'imageFormats', type: '{ "feed": "4:5" | "1:1", "storiesReels": "9:16" }', description: 'Proporção das imagens por posicionamento.' },
     { key: 'geo', type: '"site" ou ["US", …]', description: '"site" usa os países-alvo do cadastro do site.' },
     { key: 'ageMin / ageMax', type: '18 a 65', description: 'Faixa de idade (65 = 65+). Na categoria especial Emprego a Meta trava em 18–65+.' },
     { key: 'advantageAudience', type: 'true | false', description: 'Público Advantage+ (aberto).' },
     { key: 'interests', type: '["…"]', description: 'Interesses (vazio com o Público Advantage+).' },
-    { key: 'placements', type: '"automatic" | "manual"', description: 'Posicionamentos Advantage+ (automáticos) ou manuais.' },
+    { key: 'placements', type: '"automatic" | "manual"', description: 'Posicionamentos Advantage+ (automáticos) ou manuais. No Gestor de mídia, manual = só Facebook (todas as posições do Facebook), celular e computador, como as campanhas da empresa.' },
     { key: 'attribution', type: '{ "clickDays": 1|7, "viewDays": 0|1, "engagedViewDays": 0|1 }', description: 'Janela de atribuição (0 = desligado).' },
-    { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização.' },
+    { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização. Vazio: o Gestor de mídia usa a conversão personalizada do pixel do site para o domínio (de preferência a de AdImpression).' },
     { key: 'alternativeEvent', type: 'evento, ID ou null', description: 'Evento alternativo para testes (ex.: "AdImpression").' },
+    { key: 'requireReview', type: 'true | false', description: 'Padrão true: os anúncios gerados (texto e imagem) esperam a aprovação de um SuperAdmin na Atividade dos agentes antes de ir para a Meta. false: o Gestor de mídia publica sozinho.' },
   ],
   'rewarded-quiz': [
     { key: 'defaultTrigger', type: '"quiz" | "element_custom" | "element_custom_user"', description: 'Gatilho das LPs novas enquanto não houver vencedor de teste para o site ou o nicho.' },

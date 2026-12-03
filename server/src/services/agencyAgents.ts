@@ -50,7 +50,7 @@ export interface EventOpts {
 }
 
 /** Grava uma atividade do agente. Devolve false quando o aviso foi suprimido por já ter sido dado na janela. */
-export async function agentEvent(siteId: string | null, agent: 'orchestrator' | 'optimizer', level: EventLevel, message: string, o: EventOpts = {}): Promise<boolean> {
+export async function agentEvent(siteId: string | null, agent: 'orchestrator' | 'optimizer' | 'media-buyer', level: EventLevel, message: string, o: EventOpts = {}): Promise<boolean> {
   if (o.dedupeKey) {
     const recent = await one<{ id: string }>(
       `SELECT id::text FROM arb_agent_events WHERE site_id IS NOT DISTINCT FROM $1::bigint AND dedupe_key = $2 AND message = $3
