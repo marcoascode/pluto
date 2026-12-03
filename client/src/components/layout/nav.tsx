@@ -10,6 +10,7 @@ import PaidOutlinedIcon from '@mui/icons-material/PaidOutlined';
 import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import PowerOutlinedIcon from '@mui/icons-material/PowerOutlined';
+import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
 import AccountBalanceWalletOutlinedIcon from '@mui/icons-material/AccountBalanceWalletOutlined';
 import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
 import SellOutlinedIcon from '@mui/icons-material/SellOutlined';
@@ -44,6 +45,7 @@ export const NAV_MAIN: { title: string | null; items: NavItem[] }[] = [
   { title: 'Agência Autônoma', items: [
     { to: '/agencia/sites', label: 'Sites da Agência', icon: <SmartToyOutlinedIcon />, agency: true },
     { to: '/agencia/skills', label: 'Skills dos agentes', icon: <PsychologyOutlinedIcon />, agency: true },
+    { to: '/agencia/testes-rewarded', label: 'Testes de gatilho', icon: <ScienceOutlinedIcon />, agency: true },
     { to: '/agencia/despesas', label: 'Despesas de API', icon: <RequestQuoteOutlinedIcon />, agency: true },
   ] },
   { title: 'Domínios', items: [

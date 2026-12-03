@@ -7,7 +7,9 @@
  */
 import { one, q, tx } from '../db.js';
 
-export interface SkillSeed { key: string; name: string; description: string; base: string; params?: Record<string, unknown> }
+/** previousBases: bases padrão de versões anteriores do Pluto. Se a versão vigente de uma Skill ainda é uma delas (ninguém
+ *  editou a base), o boot grava uma versão nova com a base atual, mantendo as diretrizes e os parâmetros. */
+export interface SkillSeed { key: string; name: string; description: string; base: string; params?: Record<string, unknown>; previousBases?: string[] }
 
 const COMMON = `
 ## Regras que valem para todos os agentes
@@ -15,6 +17,49 @@ const COMMON = `
 - Anúncio reprovado por política nunca é republicado em outra conta: corrige-se o conteúdo ou o caso vai para um humano.
 - Diretrizes da empresa prevalecem sobre esta base sempre que houver conflito.
 - Toda ação deve ser registrada com o motivo, para o log e as notificações do painel.`;
+
+/** 0.18.36 · Configurador do rewarded: três gatilhos e teste por nicho (substitui a base só-quiz da 0.18.35). */
+const REWARDED_BASE = `# Rewarded: gatilho e configuração
+## Papel do rewarded
+É o primeiro bloco que o visitante vê e o que mais rende no site. O visitante pode recusar o anúncio; quem aceita assiste
+a um anúncio curto e recebe o conteúdo (ou segue para o "algo a mais"). Cada LP tem o seu bloco, preso a ela pela
+segmentação "Somente" + caminho da página, nome "pluto-{slug}-{gatilho}".
+## Os três gatilhos
+- **Quiz**: perguntas leves antes do conteúdo → tela final → anúncio. Alcança quase todo visitante; parte desiste na entrada.
+- **Elemento Customizado (card)**: card da Publeno sobre um elemento da página (seletor CSS; "body" = página inteira), com
+  recuo do topo (%) e trava de rolagem opcional. Aparece para quem chega até o elemento, depois de ler parte do conteúdo.
+- **Elemento próprio**: o anúncio abre no clique de um botão da LP com a classe swp-run-rewarded. Alcance menor e intenção
+  alta. O botão vai, de preferência, no link para o "algo a mais" (ex.: "See open jobs"), e o Publicador WordPress o insere.
+## Qual gatilho usar
+- LP nova: o gatilho padrão do site ou do nicho (vencedor do último teste); sem teste decidido, o parâmetro defaultTrigger.
+- Não escolher por gosto: o gatilho é decidido por teste (abaixo).
+## Teste de gatilho por nicho
+- Compara 2 ou 3 gatilhos juntando as LPs de um nicho (de um site ou de todos os sites do nicho). LP isolada só tem teste
+  próprio quando tiver escala (milhares de sessões por versão).
+- Cada visitante vê sempre a mesma versão, sorteada de forma justa (A/B da Publeno ou rastreador do Pluto). Nunca dividir
+  por anúncio da Meta: a Meta entrega cada anúncio a públicos diferentes.
+- Métrica: receita por mil sessões de cada versão (rewarded + display + Publeno Ads). Controles: páginas por sessão,
+  taxa de recompensa e, do lado da Meta, reprovação de anúncio e custo por clique.
+- Decidir só com as travas do parâmetro "test" cumpridas (dias, sessões por versão, vantagem mínima, queda máxima de
+  páginas por sessão). Empate técnico: fica o gatilho que dá melhor experiência (menos interrupção).
+- O vencedor vira o gatilho padrão das LPs novas do escopo. Repetir o teste quando o tráfego ou o nicho mudar muito.
+## Textos (todos os gatilhos)
+- No idioma da LP, naturais, curtos e legíveis no celular. Dizer com honestidade que um anúncio curto libera o conteúdo.
+- Os textos do card e do quiz aceitam parâmetros da URL: {nome}, {dor}, {cidade}… (com padrão: {cidade|your area}).
+  Usar só parâmetros que os anúncios do Pluto enviam e sempre com texto padrão.
+- Quiz: 2 a 4 perguntas leves sobre o tema da LP; alternativas até ~40 caracteres; nenhuma resposta "errada".
+- Card: título até ~70 caracteres, descrição até ~160 dizendo o que o visitante ganha, botão até ~30.
+- Elemento próprio: rótulo do botão até ~40 caracteres, coerente com o destino.
+## Proibido
+- Perguntas ou textos sobre atributos pessoais ou dados sensíveis (idade, saúde, renda, situação de emprego, etnia,
+  religião, orientação, deficiência) e qualquer coisa que pareça triagem ou candidatura.
+- Prometer o que a LP não entrega (emprego garantido, aprovação, dinheiro, prêmio, resultado personalizado inexistente).
+- Imitar marca, órgão público ou recrutador; urgência falsa; esconder que há um anúncio; tirar o X de fechar.
+- Captura de e-mail no quiz: desligada até o Auditor legal liberar o site para isso.
+## Configuração na Publeno
+- A Publeno ainda não aceita gravar o rewarded pela API: o Pluto gera o roteiro e um humano configura no painel.
+  A campanha da LP só é criada com o bloco do gatilho padrão (ou as versões do teste em andamento) ativo.
+${COMMON}`;
 
 export const SKILL_SEEDS: SkillSeed[] = [
   {
@@ -98,6 +143,43 @@ ${COMMON}`,
 - Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
 - Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
 ${COMMON}`,
+  },
+  {
+    key: 'rewarded-quiz', name: 'Configurador do rewarded', description: 'Escolhe e monta o gatilho do rewarded de cada LP (quiz, card ou elemento próprio) e conduz os testes de gatilho por nicho.',
+    base: REWARDED_BASE,
+    params: {
+      defaultTrigger: 'quiz', questions: 3, alternativesPerQuestion: 3, frequency: 0, device: 'all', waitAdReady: false, showCloseButton: true,
+      card: { selector: 'body', offsetPct: 0, lockScroll: false },
+      ownElement: { placement: 'more_link' },
+      test: { arms: ['quiz', 'element_custom', 'element_custom_user'], minDays: 14, minSessionsPerArm: 3000, minLiftPct: 10, maxPagesPerSessionDropPct: 15 },
+    },
+    previousBases: [`# Quiz do rewarded
+## Papel do quiz
+O rewarded é o primeiro bloco que o visitante vê, antes do conteúdo da LP. O gatilho é um quiz curto da Publeno:
+perguntas → tela final → anúncio premiado que libera o conteúdo (o visitante pode recusar o anúncio).
+É o bloco mais importante do site: um quiz que ninguém termina não gera impressão.
+## Como montar
+- 2 a 4 perguntas leves, sobre o tema da LP, que deixam o visitante mais interessado no conteúdo prometido.
+- Alternativas curtas (até ~40 caracteres) e perguntas de até ~90 caracteres, legíveis no celular.
+- Nada de pergunta "certa ou errada": toda alternativa leva adiante; o resultado é sempre o conteúdo da LP.
+- Tela final: uma frase que confirma que o conteúdo está pronto e um botão claro (ex.: "See the full guide").
+- Mensagem do anúncio: dizer com honestidade que um anúncio curto libera o conteúdo.
+- Escrever no idioma da LP, de forma natural, sem tradução literal.
+## Proibido
+- Perguntas sobre atributos pessoais ou dados sensíveis (idade, saúde, renda, situação de emprego do visitante, etnia,
+  religião, orientação, deficiência) e qualquer pergunta que pareça triagem ou candidatura.
+- Prometer o que a LP não entrega (emprego garantido, aprovação, dinheiro, prêmio, resultado personalizado inexistente).
+- Imitar marca, órgão público ou empresa de recrutamento; urgência falsa; esconder que há um anúncio.
+- Captura de e-mail: fica desligada até o Auditor legal liberar o site para isso.
+## Configuração na Publeno
+- Um bloco por LP, gatilho "Quiz", nome "pluto-{slug}", segmentação "Somente" com o caminho da LP, status Ativo.
+- Destino padrão vazio (o visitante continua na LP e o conteúdo é liberado).
+- A Publeno ainda não aceita gravar o rewarded pela API: o Pluto gera o roteiro e um humano configura no painel.
+  A campanha da LP só é criada depois que o quiz estiver confirmado como ativo.
+## Acompanhamento
+- Funil pelo Journey 360 da Publeno: "rewarded concluído" (recompensa ÷ quiz exibido) por página.
+- Quiz com conclusão baixa: reescrever perguntas mais leves ou com menos passos e testar contra o atual (teste A/B da Publeno).
+${COMMON}`],
   },
   {
     key: 'legal-auditor', name: 'Auditor legal do site', description: 'Audita política de privacidade, termos e conformidade antes das campanhas.',
@@ -203,9 +285,15 @@ ${COMMON}`,
   },
 ];
 
-/** Garante que todas as Skills existam com a versão 1 (base). Não mexe nas que já existem. */
+/**
+ * Garante que todas as Skills existam com a versão 1 (base). Nas que já existem, só atualiza a base quando a versão vigente
+ * ainda é uma base padrão antiga do Pluto (previousBases): grava uma versão nova com a base atual, as mesmas diretrizes e os
+ * mesmos parâmetros, acrescidos dos parâmetros novos que faltarem. Base editada por alguém nunca é trocada.
+ */
+let upgraded = false;
 export async function ensureSkills(): Promise<void> {
   const have = new Set((await q<{ key: string }>('SELECT key FROM arb_skills')).map((r) => r.key));
+  if (!upgraded) { upgraded = true; await upgradeBases(have); }
   const missing = SKILL_SEEDS.filter((s) => !have.has(s.key));
   if (!missing.length) return;
   await tx(async (c) => {
@@ -218,4 +306,17 @@ export async function ensureSkills(): Promise<void> {
         [s.key, s.base.trim(), JSON.stringify(s.params ?? {})], c);
     }
   });
+}
+
+async function upgradeBases(have: Set<string>) {
+  for (const seed of SKILL_SEEDS.filter((x) => x.previousBases?.length && have.has(x.key))) {
+    await tx(async (c) => {
+      const cur = await one<{ version: number; base: string; guidelines: string; params: Record<string, unknown> }>(
+        `SELECT version, base, guidelines, params FROM arb_skill_versions WHERE skill_key = $1 ORDER BY version DESC LIMIT 1 FOR UPDATE`, [seed.key], c);
+      if (!cur || !seed.previousBases!.some((b) => b.trim() === cur.base.trim())) return;
+      const params = { ...(seed.params ?? {}), ...(cur.params ?? {}) };
+      await q(`INSERT INTO arb_skill_versions (skill_key, version, base, guidelines, params, note) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [seed.key, cur.version + 1, seed.base.trim(), cur.guidelines, JSON.stringify(params), 'Base padrão atualizada pelo Pluto (diretrizes e parâmetros mantidos)'], c);
+    });
+  }
 }

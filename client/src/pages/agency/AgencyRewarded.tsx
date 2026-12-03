@@ -1,0 +1,453 @@
+import { Alert, Box, Button, Card, CardContent, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Snackbar, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography } from '@mui/material';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
+import ContentCopyRoundedIcon from '@mui/icons-material/ContentCopyRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
+import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
+import { useMemo, useState, type ReactNode } from 'react';
+import { Link as RouterLink, useParams } from 'react-router-dom';
+import { useAuth } from '@/context/AuthContext';
+import { useAdminMutation, useAgencyRewarded } from '@/hooks/queries';
+import { agencyApi } from '@/lib/api/endpoints';
+import { qk } from '@/lib/api/keys';
+import { relTime } from '@/lib/format';
+import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton, Tag } from '@/components/ui/States';
+import type { ArbBlockConfig, ArbCardConfig, ArbOwnConfig, ArbQuizConfig, ArbQuizQuestion, ArbQuizStatus, ArbRewardedBlock, ArbRewardedList, ArbTrigger } from '@/types/api';
+import { errMsg, TRIGGER_HELP, TRIGGER_LABEL, TRIGGER_SHORT, TRIGGERS } from './shared';
+
+/**
+ * 0.18.35 · 0.18.36 · Agência Autônoma → rewarded de cada LP (/agencia/sites/:id/rewarded): quiz, card (Elemento Customizado)
+ * ou Elemento próprio. A Publeno ainda não grava o rewarded pela API: o agente (ou um SuperAdmin) monta o bloco aqui, alguém
+ * configura no painel da Publeno seguindo a aba "Copiar para a Publeno" e um SuperAdmin confirma quando está ativo.
+ * Com um teste de gatilho em andamento, cada LP do escopo precisa de um bloco ativo de cada versão.
+ */
+const STATUS: Record<ArbQuizStatus, { label: string; tone: 'na' | 'warn' | 'pos' | 'accent' }> = {
+  draft: { label: 'Rascunho', tone: 'na' },
+  review: { label: 'Configurar na Publeno', tone: 'warn' },
+  active: { label: 'Ativo na Publeno', tone: 'pos' },
+  archived: { label: 'Arquivado', tone: 'na' },
+};
+const SOURCE_LABEL = { site: 'vencedor do teste do site', niche: 'vencedor do teste do nicho', skill: 'parâmetro da Skill, ainda sem teste decidido' } as const;
+const pct = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(1).replace('.', ',')}%`);
+
+export default function AgencyRewarded() {
+  const { id = '' } = useParams();
+  const { data, error, refetch } = useAgencyRewarded(id);
+  if (error) return <ErrorBox error={error} retry={() => refetch()} />;
+  if (!data) return <PageSkeleton />;
+  return <BlockList siteId={id} data={data} />;
+}
+
+function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) {
+  const { isSuperAdmin } = useAuth();
+  const [toast, setToast] = useState('');
+  const [creating, setCreating] = useState<{ lpUrl?: string; trigger?: ArbTrigger } | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const metrics = useAdminMutation(agencyApi.rewardedMetrics, [qk.agencyRewarded(siteId)]);
+  const open = data.blocks.find((x) => x.id === openId) ?? null;
+  const pending = data.blocks.filter((x) => x.status === 'review').length;
+  // LPs sem bloco de alguma versão do teste em andamento
+  const missing = useMemo(() => {
+    if (!data.runningTest) return [];
+    const byLp = new Map<string, { lpUrl: string; triggers: Set<ArbTrigger> }>();
+    for (const b of data.blocks) {
+      if (b.status === 'archived') continue;
+      const e = byLp.get(b.lpPath) ?? { lpUrl: b.lpUrl, triggers: new Set<ArbTrigger>() };
+      e.triggers.add(b.trigger); byLp.set(b.lpPath, e);
+    }
+    return [...byLp.entries()].map(([lpPath, e]) => ({ lpPath, lpUrl: e.lpUrl, missing: data.runningTest!.arms.filter((a) => !e.triggers.has(a)) })).filter((x) => x.missing.length);
+  }, [data]);
+
+  return (
+    <>
+      <PageHead crumb={<Box component={RouterLink} to={`/agencia/sites/${siteId}`} sx={{ color: 'inherit' }}>{data.hostname}</Box>} title="Rewarded das LPs"
+        sub="O bloco que o visitante vê primeiro. Cada LP tem o seu, com o gatilho escolhido por teste."
+        right={<>
+          <Button component={RouterLink} to="/agencia/testes-rewarded" startIcon={<ScienceOutlinedIcon />}>Testes de gatilho</Button>
+          <Button variant="outlined" startIcon={metrics.isPending ? <CircularProgress size={16} /> : <InsightsRoundedIcon />} disabled={metrics.isPending || !data.blocks.length}
+            onClick={() => metrics.mutate(siteId, {
+              onSuccess: (r) => setToast(`Funil atualizado: ${r.found} de ${r.updated} blocos com dados no Journey 360 (últimos 7 dias).`),
+              onError: (e) => setToast(errMsg(e, 'Não foi possível ler o Journey 360 da Publeno.')),
+            })}>Atualizar funil</Button>
+          {isSuperAdmin && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setCreating({})}>Novo bloco</Button>}
+        </>} />
+
+      <Alert severity="info" variant="outlined" sx={{ mb: 1.75 }}>
+        Gatilho padrão das LPs novas: <b>{TRIGGER_LABEL[data.defaultTrigger.trigger]}</b> ({SOURCE_LABEL[data.defaultTrigger.source]}).
+        A Publeno ainda não grava o rewarded pela API: <b>Rascunho</b> → <b>Configurar na Publeno</b> (alguém cria o bloco no painel, em Domínio → Rewarded,
+        seguindo a aba “Copiar para a Publeno”) → <b>Ativo na Publeno</b> (um SuperAdmin confirma). A campanha da LP só deve ser criada com o bloco ativo.
+      </Alert>
+      {data.runningTest && <Alert severity={missing.length ? 'warning' : 'success'} sx={{ mb: 1.75 }}
+        action={<Button color="inherit" size="small" component={RouterLink} to="/agencia/testes-rewarded">Ver teste</Button>}>
+        Teste em andamento: <b>{data.runningTest.name}</b> ({data.runningTest.arms.map((a) => TRIGGER_SHORT[a]).join(' × ')}).
+        {missing.length ? ' Estas LPs ainda não têm todas as versões:' : ' Todas as LPs têm um bloco de cada versão.'}
+        {missing.length > 0 && <Stack spacing={0.5} sx={{ mt: 0.75 }}>
+          {missing.map((m) => <Stack key={m.lpPath} direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+            <span>{m.lpPath}</span>
+            {m.missing.map((t) => isSuperAdmin
+              ? <Button key={t} size="small" variant="outlined" color="inherit" onClick={() => setCreating({ lpUrl: m.lpUrl, trigger: t })}>+ {TRIGGER_SHORT[t]}</Button>
+              : <Tag key={t} tone="warn">falta {TRIGGER_SHORT[t]}</Tag>)}
+          </Stack>)}
+        </Stack>}
+      </Alert>}
+      {pending > 0 && <Alert severity="warning" sx={{ mb: 1.75 }}>{pending === 1 ? '1 bloco aguarda' : `${pending} blocos aguardam`} configuração no painel da Publeno.</Alert>}
+
+      <Card><CardContent sx={{ p: 0, '&:last-child': { pb: 0 } }}>
+        {!data.blocks.length
+          ? <Typography sx={{ p: 2.5 }} color="text.secondary">Nenhum bloco ainda. {isSuperAdmin ? 'Use “Novo bloco” e informe a URL da LP.' : ''}</Typography>
+          : <Box sx={{ overflowX: 'auto' }}><Table size="small">
+            <TableHead><TableRow>
+              <TableCell>LP</TableCell><TableCell>Gatilho</TableCell><TableCell>Situação</TableCell><TableCell>Origem</TableCell>
+              <TableCell align="right">Pageviews da LP</TableCell><TableCell align="right">Rewarded concluído</TableCell><TableCell>Atualizado</TableCell>
+            </TableRow></TableHead>
+            <TableBody>
+              {data.blocks.map((x) => (
+                <TableRow key={x.id} hover sx={{ cursor: 'pointer', opacity: x.status === 'archived' ? 0.6 : 1 }} onClick={() => setOpenId(x.id)}>
+                  <TableCell sx={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.lpPath}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{TRIGGER_SHORT[x.trigger]}</TableCell>
+                  <TableCell><Stack direction="row" spacing={0.75}><Tag tone={STATUS[x.status].tone}>{STATUS[x.status].label}</Tag>
+                    {x.check.errors.length > 0 && <Tag tone="neg">{x.check.errors.length} problema{x.check.errors.length > 1 ? 's' : ''}</Tag>}</Stack></TableCell>
+                  <TableCell>{x.source === 'ai' ? `IA${x.skillVersion ? ` · Skill v${x.skillVersion}` : ''}` : 'Manual'}</TableCell>
+                  <TableCell align="right">{x.metrics ? (x.metrics.found ? x.metrics.pageViews.toLocaleString('pt-BR') : 'sem dados') : '—'}</TableCell>
+                  <TableCell align="right">{pct(x.metrics?.rewardedCompletionPct)}</TableCell>
+                  <TableCell>{relTime(x.updatedAt)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table></Box>}
+      </CardContent></Card>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+        Pageviews e rewarded concluído são da página inteira (somam os gatilhos ativos nela). A comparação entre gatilhos fica em Testes de gatilho.
+      </Typography>
+
+      {creating && <CreateDialog siteId={siteId} initial={creating} defaultTrigger={data.defaultTrigger.trigger} onClose={() => setCreating(null)}
+        onCreated={(b) => { setCreating(null); setOpenId(b.id); }} />}
+      {open && <BlockDialog key={`${open.id}-${open.updatedAt}`} block={open} siteId={siteId} limits={data.limits} onClose={() => setOpenId(null)} toast={setToast} />}
+      <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast('')} message={toast} />
+    </>
+  );
+}
+
+function CreateDialog({ siteId, initial, defaultTrigger, onClose, onCreated }: { siteId: string; initial: { lpUrl?: string; trigger?: ArbTrigger }; defaultTrigger: ArbTrigger; onClose: () => void; onCreated: (b: ArbRewardedBlock) => void }) {
+  const [lpUrl, setLpUrl] = useState(initial.lpUrl ?? '');
+  const [trigger, setTrigger] = useState<ArbTrigger>(initial.trigger ?? defaultTrigger);
+  const [notes, setNotes] = useState('');
+  const [err, setErr] = useState('');
+  const inv = [qk.agencyRewarded(siteId)];
+  const gen = useAdminMutation(agencyApi.generateBlock, inv);
+  const blank = useAdminMutation(agencyApi.createBlock, inv);
+  const busy = gen.isPending || blank.isPending;
+  const fail = (e: unknown) => setErr(errMsg(e, 'Não foi possível criar o bloco.'));
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Novo bloco rewarded</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ pt: 1 }}>
+          <TextField label="URL da LP" placeholder="https://…" value={lpUrl} onChange={(e) => setLpUrl(e.target.value)} autoFocus={!initial.lpUrl} fullWidth size="small"
+            helperText="Página já publicada, no domínio do site. O bloco fica preso a este caminho." />
+          <TextField select label="Gatilho" value={trigger} onChange={(e) => setTrigger(e.target.value as ArbTrigger)} fullWidth size="small" helperText={TRIGGER_HELP[trigger]}>
+            {TRIGGERS.map((t) => <MenuItem key={t} value={t}>{TRIGGER_LABEL[t]}{t === defaultTrigger ? ' (padrão)' : ''}</MenuItem>)}
+          </TextField>
+          <TextField label="Observações para a IA (opcional)" value={notes} onChange={(e) => setNotes(e.target.value)} fullWidth size="small" multiline minRows={2}
+            helperText="Ex.: ângulo do anúncio que leva a esta LP. A IA segue a Skill “Configurador do rewarded”." />
+          {err && <Alert severity="error">{err}</Alert>}
+          {gen.isPending && <Alert severity="info" icon={<CircularProgress size={18} />}>Lendo a LP e gerando o bloco com a chave do Claude do site…</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>Cancelar</Button>
+        <Button disabled={busy || !lpUrl.trim()} onClick={() => { setErr(''); blank.mutate({ siteId, lpUrl: lpUrl.trim(), trigger }, { onSuccess: onCreated, onError: fail }); }}>Em branco</Button>
+        <Button variant="contained" startIcon={<AutoAwesomeRoundedIcon />} disabled={busy || !lpUrl.trim()}
+          onClick={() => { setErr(''); gen.mutate({ siteId, lpUrl: lpUrl.trim(), trigger, notes: notes.trim() || undefined }, { onSuccess: onCreated, onError: fail }); }}>Gerar com IA</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewardedBlock; siteId: string; limits: ArbRewardedList['limits']; onClose: () => void; toast: (m: string) => void }) {
+  const { isSuperAdmin } = useAuth();
+  const ro = !isSuperAdmin || block.status === 'archived';
+  const [tab, setTab] = useState<'edit' | 'sheet'>(block.status === 'review' ? 'sheet' : 'edit');
+  const [c, setC] = useState<ArbBlockConfig>(block.config);
+  const [del, setDel] = useState(false);
+  const [confirmActive, setConfirmActive] = useState(false);
+  const inv = [qk.agencyRewarded(siteId)];
+  const save = useAdminMutation(agencyApi.saveBlock, inv);
+  const status = useAdminMutation(agencyApi.setBlockStatus, inv);
+  const regen = useAdminMutation(agencyApi.generateBlock, inv);
+  const remove = useAdminMutation(agencyApi.deleteBlock, inv);
+  const dirty = JSON.stringify(c) !== JSON.stringify(block.config);
+  const busy = save.isPending || status.isPending || regen.isPending || remove.isPending;
+  const fail = (m: string) => (e: unknown) => toast(errMsg(e, m));
+  const doSave = () => save.mutate({ id: block.id, config: c }, { onSuccess: () => toast(block.status === 'active' ? 'Salvo. Como o bloco estava ativo, voltou para “Configurar na Publeno”.' : 'Bloco salvo.'), onError: fail('Não foi possível salvar.') });
+  const doStatus = (s: ArbQuizStatus, msg: string) => status.mutate({ id: block.id, status: s }, { onSuccess: () => toast(msg), onError: fail('Não foi possível mudar a situação.') });
+  const tf = { size: 'small' as const, fullWidth: true, disabled: ro };
+  const copy = (v: string) => { void navigator.clipboard?.writeText(v).then(() => toast('Copiado.')).catch(() => toast('Não foi possível copiar.')); };
+  const set = (patch: Partial<ArbBlockConfig>) => setC((x) => ({ ...x, ...patch }) as ArbBlockConfig);
+
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} maxWidth="lg" fullWidth>
+      <DialogTitle>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+          <span>{block.lpPath}</span><Tag tone="accent">{TRIGGER_SHORT[block.trigger]}</Tag><Tag tone={STATUS[block.status].tone}>{STATUS[block.status].label}</Tag>
+        </Stack>
+        <Typography variant="caption" color="text.secondary" component="div">
+          <Box component="a" href={block.lpUrl} target="_blank" rel="noreferrer" sx={{ color: 'inherit' }}>{block.lpUrl}</Box>
+          {block.source === 'ai' && ` · gerado pela IA${block.skillVersion ? ` (Skill v${block.skillVersion})` : ''}`}
+          {block.activatedAt && ` · confirmado ativo ${relTime(block.activatedAt)}${block.activatedBy ? ` por ${block.activatedBy}` : ''}`}
+        </Typography>
+      </DialogTitle>
+      <DialogContent dividers>
+        <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
+          <Tab value="edit" label={TRIGGER_LABEL[block.trigger]} />
+          <Tab value="sheet" label="Copiar para a Publeno" />
+        </Tabs>
+
+        {block.aiRationale && tab === 'edit' && <Alert severity="info" variant="outlined" sx={{ mb: 1.5 }}>IA: {block.aiRationale}</Alert>}
+        {block.check.errors.length > 0 && <Alert severity="error" sx={{ mb: 1.5 }}><b>A Publeno recusaria este bloco:</b><br />{block.check.errors.join(' · ')}</Alert>}
+        {block.check.warnings.length > 0 && <Alert severity="warning" variant="outlined" sx={{ mb: 1.5 }}>{block.check.warnings.join(' · ')}</Alert>}
+        {dirty && <Alert severity="info" sx={{ mb: 1.5 }}>Alterações não salvas: a conferência e o roteiro valem para a versão salva.</Alert>}
+        {block.metrics && tab === 'edit' && <Alert severity={block.metrics.found ? 'success' : 'info'} variant="outlined" sx={{ mb: 1.5 }}>
+          {block.metrics.found
+            ? <>Journey 360 da LP ({block.metrics.period.start} a {block.metrics.period.end}): {block.metrics.pageViews.toLocaleString('pt-BR')} pageviews · rewarded concluído {pct(block.metrics.rewardedCompletionPct)} · rolagem média {pct(block.metrics.avgScrollPct)}</>
+            : <>Sem dados desta LP no Journey 360 entre {block.metrics.period.start} e {block.metrics.period.end}{block.metrics.truncated ? ' (a Publeno só devolve as 500 páginas mais vistas)' : ''}.</>}
+          {block.metricsAt && <Typography variant="caption" component="span"> · lido {relTime(block.metricsAt)}</Typography>}
+        </Alert>}
+
+        {tab === 'edit' ? (
+          <Stack spacing={2}>
+            <Grid container spacing={1.5}>
+              <Grid size={{ xs: 12, sm: 5 }}><TextField {...tf} label="Nome do bloco na Publeno" value={c.config_name} onChange={(e) => set({ config_name: e.target.value })} /></Grid>
+              <Grid size={{ xs: 6, sm: 2 }}><TextField {...tf} select label="Status" value={c.status} onChange={(e) => set({ status: e.target.value as '0' | '1' })}>
+                <MenuItem value="1">Ativo</MenuItem><MenuItem value="0">Inativo</MenuItem></TextField></Grid>
+              <Grid size={{ xs: 6, sm: 3 }}><TextField {...tf} select label="Frequência" value={c.frequency} onChange={(e) => set({ frequency: e.target.value as ArbBlockConfig['frequency'] })}>
+                <MenuItem value="0">A cada atualização</MenuItem><MenuItem value="1">1 minuto</MenuItem><MenuItem value="5">5 minutos</MenuItem>
+                <MenuItem value="10">10 minutos</MenuItem><MenuItem value="30">30 minutos</MenuItem><MenuItem value="60">1 hora</MenuItem></TextField></Grid>
+              {c.trigger !== 'element_custom_user' && <Grid size={{ xs: 6, sm: 2 }}><TextField {...tf} select label="Dispositivo" value={c.device} onChange={(e) => set({ device: e.target.value as ArbQuizConfig['device'] })}>
+                <MenuItem value="all">Todos</MenuItem><MenuItem value="desktop">Desktop</MenuItem><MenuItem value="smartphone">Mobile</MenuItem></TextField></Grid>}
+            </Grid>
+            {c.trigger === 'quiz' && <QuizEditor c={c} setC={(f) => setC((x) => f(x as ArbQuizConfig))} tf={tf} ro={ro} limits={limits} />}
+            {c.trigger === 'element_custom' && <CardEditor c={c} set={(p) => set(p)} tf={tf} />}
+            {c.trigger === 'element_custom_user' && <OwnEditor c={c} set={(p) => set(p)} tf={tf} html={block.ownElementHtml} copy={copy} />}
+            {c.trigger !== 'element_custom_user' && <Grid container spacing={1.5}>
+              <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} select label="X de fechar" value={c.show_modal_close_button} onChange={(e) => set({ show_modal_close_button: e.target.value as '0' | '1' })}
+                helperText="Mantenha visível: o visitante precisa poder recusar."><MenuItem value="1">Mostrar</MenuItem><MenuItem value="0">Esconder</MenuItem></TextField></Grid>
+              <Grid size={{ xs: 12, sm: 8 }}><TextField size="small" fullWidth label="Páginas (segmentação “Somente”)" value={block.lpPath} disabled /></Grid>
+            </Grid>}
+            <Typography variant="caption" color="text.secondary">
+              Textos aceitam parâmetros do link do anúncio: {'{dor}'}, {'{cidade|your area}'}… (o valor depois da barra é usado quando o link não traz o parâmetro).
+            </Typography>
+          </Stack>
+        ) : (
+          <Stack spacing={1.5}>
+            <Typography variant="body2" color="text.secondary">
+              No painel da Publeno: Domínio → <b>Rewarded</b> → adicionar bloco. Preencha os campos abaixo, na ordem.
+              {block.trigger === 'quiz' && ' As perguntas vão no editor do quiz (“Criar perguntas” / fluxograma).'}
+              {block.trigger === 'element_custom_user' && ' O botão da seção “Na LP” vai na página, no WordPress.'}
+              {' '}Depois de salvar lá, volte aqui e use <b>Confirmar ativo na Publeno</b>.
+            </Typography>
+            <Box sx={{ overflowX: 'auto' }}><Table size="small">
+              <TableHead><TableRow><TableCell>Seção</TableCell><TableCell>Campo</TableCell><TableCell>Valor</TableCell><TableCell /></TableRow></TableHead>
+              <TableBody>
+                {block.sheet.map((r, i) => (
+                  <TableRow key={i}>
+                    <TableCell sx={{ color: 'text.secondary', whiteSpace: 'nowrap' }}>{r.section}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.field}</TableCell>
+                    <TableCell sx={{ wordBreak: 'break-word', fontFamily: r.key === 'pluto_html' ? 'monospace' : undefined }}>{r.value || <Typography variant="caption" color="text.secondary">(vazio)</Typography>}</TableCell>
+                    <TableCell padding="checkbox">{r.value && <IconButton size="small" aria-label="Copiar" onClick={() => copy(r.value.replace(/ {3}→ .*$/, ''))}><ContentCopyRoundedIcon fontSize="small" /></IconButton>}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table></Box>
+            <Box><Button size="small" startIcon={<ContentCopyRoundedIcon />} onClick={() => copy(JSON.stringify(block.publenoPayload, null, 2))}>Copiar JSON do bloco (formato da Publeno)</Button></Box>
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
+        {isSuperAdmin && (block.status === 'draft' || block.status === 'archived') && <Button color="error" disabled={busy} onClick={() => setDel(true)}>Apagar</Button>}
+        {isSuperAdmin && block.status !== 'archived' && <Button startIcon={regen.isPending ? <CircularProgress size={16} /> : <AutoAwesomeRoundedIcon />} disabled={busy || dirty}
+          title={dirty ? 'Salve ou descarte as alterações antes' : 'Substitui o bloco por uma nova versão da IA'}
+          onClick={() => regen.mutate({ siteId, quizId: block.id }, { onSuccess: () => toast('Bloco refeito pela IA.'), onError: fail('Não foi possível refazer com a IA.') })}>Refazer com IA</Button>}
+        <Box sx={{ flex: 1 }} />
+        <Button onClick={onClose} disabled={busy}>Fechar</Button>
+        {isSuperAdmin && block.status !== 'archived' && <Button variant="outlined" disabled={!dirty || busy} onClick={doSave}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>}
+        {isSuperAdmin && <StatusButtons status={block.status} busy={busy || dirty} hasErrors={block.check.errors.length > 0}
+          go={(s, msg) => (s === 'active' ? setConfirmActive(true) : doStatus(s, msg))} />}
+      </DialogActions>
+
+      <ConfirmDialog open={confirmActive} title="Confirmar ativo na Publeno" confirmLabel="Confirmar" danger={false} busy={status.isPending}
+        onClose={() => setConfirmActive(false)} onConfirm={() => { setConfirmActive(false); doStatus('active', 'Bloco confirmado como ativo na Publeno.'); }}>
+        Confirme que o bloco “{block.config.config_name}” foi salvo no painel da Publeno com estes valores, com segmentação “Somente” em {block.lpPath} e status Ativo
+        {block.trigger === 'element_custom_user' ? ', e que o botão com a classe swp-run-rewarded está publicado na LP' : ''}. A partir daqui a LP pode receber campanha.
+      </ConfirmDialog>
+      <ConfirmDialog open={del} title="Apagar bloco" busy={remove.isPending} onClose={() => setDel(false)}
+        onConfirm={() => remove.mutate(block.id, { onSuccess: () => { setDel(false); toast('Bloco apagado.'); onClose(); }, onError: fail('Não foi possível apagar.') })}>
+        O bloco {TRIGGER_SHORT[block.trigger]} de {block.lpPath} será apagado. Isto não mexe no painel da Publeno.
+      </ConfirmDialog>
+    </Dialog>
+  );
+}
+
+type TF = { size: 'small'; fullWidth: boolean; disabled: boolean };
+const ALPHA = 'abcdefghijklmnopqrstuvwxyz0123456789';
+function newId(prefix: 'q' | 'a', qs: ArbQuizQuestion[]) {
+  const taken = new Set(qs.flatMap((q) => [q.id, ...q.alternatives.map((a) => a.id)]));
+  for (;;) { let s = prefix; for (let i = 0; i < 6; i++) s += ALPHA[Math.floor(Math.random() * ALPHA.length)]; if (!taken.has(s)) return s; }
+}
+function ColorField({ label, value, onChange, tf }: { label: string; value: string; onChange: (v: string) => void; tf: TF }) {
+  return <TextField {...tf} label={label} placeholder="#RRGGBB" value={value} onChange={(e) => onChange(e.target.value.trim())}
+    slotProps={{ input: { startAdornment: /^#[0-9a-fA-F]{6}$/.test(value) ? <Box sx={{ width: 14, height: 14, borderRadius: 0.5, bgcolor: value, mr: 1, flex: 'none', border: 1, borderColor: 'divider' }} /> : undefined } }} />;
+}
+
+function QuizEditor({ c, setC, tf, ro, limits }: { c: ArbQuizConfig; setC: (f: (x: ArbQuizConfig) => ArbQuizConfig) => void; tf: TF; ro: boolean; limits: ArbRewardedList['limits'] }) {
+  const set = <K extends keyof ArbQuizConfig>(k: K, v: ArbQuizConfig[K]) => setC((x) => ({ ...x, [k]: v }));
+  const setQ = (i: number, f: (q: ArbQuizQuestion) => ArbQuizQuestion) => setC((x) => ({ ...x, questions: x.questions.map((q, k) => (k === i ? f(q) : q)) }));
+  return (
+    <Stack spacing={2}>
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} select label="Quando exibir o quiz" value={c.quiz_wait_ad_ready} onChange={(e) => set('quiz_wait_ad_ready', e.target.value as '0' | '1')}>
+          <MenuItem value="0">Na hora (recomendado)</MenuItem><MenuItem value="1">Só com o anúncio pronto</MenuItem></TextField></Grid>
+      </Grid>
+      <Typography variant="h3">Perguntas ({c.questions.length} de {limits.maxQuestions})</Typography>
+      {c.questions.map((q, i) => (
+        <Card key={q.id} variant="outlined"><CardContent>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+            <TextField {...tf} label={`Pergunta ${i + 1}`} value={q.question} onChange={(e) => setQ(i, (x) => ({ ...x, question: e.target.value }))}
+              helperText={`${[...q.question].length}/${limits.maxQuestionLength}`} />
+            {!ro && <Tooltip title="Remover pergunta"><span><IconButton disabled={c.questions.length <= 1}
+              onClick={() => setC((x) => ({ ...x, questions: x.questions.filter((_, k) => k !== i).map((y) => ({ ...y, alternatives: y.alternatives.map((a) => (a.goto === q.id ? { ...a, goto: '' } : a)) })) }))}>
+              <DeleteOutlineRoundedIcon /></IconButton></span></Tooltip>}
+          </Stack>
+          <Stack spacing={1} sx={{ mt: 1, pl: { sm: 2 } }}>
+            {q.alternatives.map((a, k) => (
+              <Grid container spacing={1} key={a.id} sx={{ alignItems: 'center' }}>
+                <Grid size={{ xs: 12, sm: 5 }}><TextField {...tf} label={`Alternativa ${k + 1}`} value={a.text}
+                  onChange={(e) => setQ(i, (x) => ({ ...x, alternatives: x.alternatives.map((y, m) => (m === k ? { ...y, text: e.target.value } : y)) }))} /></Grid>
+                <Grid size={{ xs: 10, sm: a.goto === 'url' ? 3 : 6 }}><TextField {...tf} select label="Depois desta resposta" value={a.goto} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+                  onChange={(e) => setQ(i, (x) => ({ ...x, alternatives: x.alternatives.map((y, m) => (m === k ? { ...y, goto: e.target.value, url: e.target.value === 'url' ? y.url : '' } : y)) }))}>
+                  <MenuItem value="">{i === c.questions.length - 1 ? 'Finalizar (destino padrão)' : 'Próxima pergunta'}</MenuItem>
+                  {c.questions.map((o, n) => (n !== i ? <MenuItem key={o.id} value={o.id}>Ir para a pergunta {n + 1}</MenuItem> : null))}
+                  <MenuItem value="end">Finalizar (destino padrão)</MenuItem>
+                  <MenuItem value="url">Finalizar num link</MenuItem>
+                </TextField></Grid>
+                {a.goto === 'url' && <Grid size={{ xs: 10, sm: 3 }}><TextField {...tf} label="Link" placeholder="https://…" value={a.url}
+                  onChange={(e) => setQ(i, (x) => ({ ...x, alternatives: x.alternatives.map((y, m) => (m === k ? { ...y, url: e.target.value } : y)) }))} /></Grid>}
+                {!ro && <Grid size={{ xs: 2, sm: 1 }}><IconButton size="small" disabled={q.alternatives.length <= 1} aria-label="Remover alternativa"
+                  onClick={() => setQ(i, (x) => ({ ...x, alternatives: x.alternatives.filter((_, m) => m !== k) }))}><DeleteOutlineRoundedIcon fontSize="small" /></IconButton></Grid>}
+              </Grid>
+            ))}
+            {!ro && <Box><Button size="small" startIcon={<AddRoundedIcon />} disabled={q.alternatives.length >= limits.maxAlternatives}
+              onClick={() => setQ(i, (x) => ({ ...x, alternatives: [...x.alternatives, { id: newId('a', c.questions), text: '', goto: '', url: '' }] }))}>Alternativa</Button></Box>}
+          </Stack>
+        </CardContent></Card>
+      ))}
+      {!ro && <Box><Button startIcon={<AddRoundedIcon />} disabled={c.questions.length >= limits.maxQuestions}
+        onClick={() => setC((x) => ({ ...x, questions: [...x.questions, { id: newId('q', x.questions), question: '', alternatives: [{ id: newId('a', x.questions), text: '', goto: '', url: '' }] }] }))}>Pergunta</Button></Box>}
+
+      <Typography variant="h3">Textos</Typography>
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Mensagem de carregamento" value={c.message_loading} onChange={(e) => set('message_loading', e.target.value)} /></Grid>
+        <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Mensagem do anúncio" value={c.message_view_ad} onChange={(e) => set('message_view_ad', e.target.value)} /></Grid>
+        <Grid size={{ xs: 12, sm: 8 }}><TextField {...tf} label="Mensagem da tela final" value={c.message_congratulation} onChange={(e) => set('message_congratulation', e.target.value)} /></Grid>
+        <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="Botão da tela final" value={c.button_text_congratulation} onChange={(e) => set('button_text_congratulation', e.target.value)} /></Grid>
+      </Grid>
+
+      <Typography variant="h3">Destino</Typography>
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} select label="Destino padrão" value={c.quiz_destination_mode} onChange={(e) => set('quiz_destination_mode', e.target.value as 'link' | 'replace')}>
+          <MenuItem value="link">Link fixo</MenuItem><MenuItem value="replace">Substituir trecho da URL atual</MenuItem></TextField></Grid>
+        {c.quiz_destination_mode === 'link'
+          ? <Grid size={{ xs: 12, sm: 8 }}><TextField {...tf} label="Link de destino" placeholder="Vazio: o visitante continua na LP" value={c.quiz_destination_link} onChange={(e) => set('quiz_destination_link', e.target.value)} /></Grid>
+          : <>
+            <Grid size={{ xs: 6, sm: 4 }}><TextField {...tf} label="Trecho a buscar" value={c.quiz_url_search} onChange={(e) => set('quiz_url_search', e.target.value)} /></Grid>
+            <Grid size={{ xs: 6, sm: 4 }}><TextField {...tf} label="Substituir por" placeholder="(vazio = remover)" value={c.quiz_url_replace} onChange={(e) => set('quiz_url_replace', e.target.value)} /></Grid>
+          </>}
+      </Grid>
+
+      <Typography variant="h3">Cores (em branco = padrão da Publeno)</Typography>
+      <Grid container spacing={1.5}>
+        {([['color_button', 'Botão'], ['color_text_button', 'Texto do botão'], ['color_quiz_background', 'Fundo do card'],
+          ['color_quiz_overlay', 'Fundo da tela'], ['color_quiz_progress', 'Barra de progresso'], ['color_quiz_text', 'Texto da pergunta']] as const).map(([k, label]) => (
+          <Grid key={k} size={{ xs: 6, sm: 4, md: 2 }}><ColorField tf={tf} label={label} value={c[k]} onChange={(v) => set(k, v)} /></Grid>
+        ))}
+      </Grid>
+    </Stack>
+  );
+}
+
+function CardEditor({ c, set, tf }: { c: ArbCardConfig; set: (p: Partial<ArbCardConfig>) => void; tf: TF }) {
+  return (
+    <Stack spacing={2}>
+      <Typography variant="h3">Onde o card aparece</Typography>
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 12, sm: 5 }}><TextField {...tf} label="Elemento (seletor CSS)" value={c.element_custom} onChange={(e) => set({ element_custom: e.target.value })}
+          helperText='"body" = página inteira; ".entry-content" = o artigo' /></Grid>
+        <Grid size={{ xs: 6, sm: 3 }}><TextField {...tf} type="number" label="Recuo do topo (%)" value={c.element_custom_offset}
+          onChange={(e) => set({ element_custom_offset: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))) })} slotProps={{ htmlInput: { min: 0, max: 100 } }} /></Grid>
+        <Grid size={{ xs: 6, sm: 4 }}><TextField {...tf} select label="Travar rolagem" value={c.element_custom_lock_scroll} onChange={(e) => set({ element_custom_lock_scroll: e.target.value as '0' | '1' })}>
+          <MenuItem value="0">Não travar (recomendado)</MenuItem><MenuItem value="1">Travar enquanto o card estiver na tela</MenuItem></TextField></Grid>
+      </Grid>
+      <Typography variant="h3">Textos do card</Typography>
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 12, sm: 8 }}><TextField {...tf} label="Título" value={c.title} onChange={(e) => set({ title: e.target.value })} helperText={`${[...c.title].length} caracteres (ideal: até 70)`} /></Grid>
+        <Grid size={{ xs: 12, sm: 4 }}><TextField {...tf} label="Texto do botão" value={c.text_button} onChange={(e) => set({ text_button: e.target.value })} /></Grid>
+        <Grid size={12}><TextField {...tf} label="Descrição" value={c.description} onChange={(e) => set({ description: e.target.value })} multiline minRows={2} /></Grid>
+        <Grid size={{ xs: 12, sm: 5 }}><TextField {...tf} label="Texto do carregamento" value={c.message_loading} onChange={(e) => set({ message_loading: e.target.value })} /></Grid>
+        <Grid size={{ xs: 12, sm: 5 }}><TextField {...tf} label="Mensagem do anúncio" value={c.message_view_ad} onChange={(e) => set({ message_view_ad: e.target.value })} /></Grid>
+        <Grid size={{ xs: 12, sm: 2 }}><TextField {...tf} label="Ícone (emoji)" value={c.icon} onChange={(e) => set({ icon: e.target.value, icon_type: e.target.value.trim() ? 'emoji' : '' })} /></Grid>
+      </Grid>
+      <Typography variant="h3">Aparência</Typography>
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 6, sm: 3 }}><TextField {...tf} select label="Tamanho do botão" value={c.button_size} onChange={(e) => set({ button_size: e.target.value as ArbCardConfig['button_size'] })}>
+          <MenuItem value="normal">Normal</MenuItem><MenuItem value="large">Grande</MenuItem><MenuItem value="full">Largura total</MenuItem></TextField></Grid>
+        <Grid size={{ xs: 6, sm: 3 }}><TextField {...tf} select label="Cantos do botão" value={c.button_shape} onChange={(e) => set({ button_shape: e.target.value as ArbCardConfig['button_shape'] })}>
+          <MenuItem value="rounded">Arredondados</MenuItem><MenuItem value="square">Retos</MenuItem></TextField></Grid>
+        <Grid size={{ xs: 6, sm: 3 }}><TextField {...tf} select label="Contorno do botão" value={c.button_border} onChange={(e) => set({ button_border: e.target.value as '0' | '1' })}>
+          <MenuItem value="0">Sem contorno</MenuItem><MenuItem value="1">Com contorno</MenuItem></TextField></Grid>
+        {c.button_border === '1' && <Grid size={{ xs: 6, sm: 3 }}><ColorField tf={tf} label="Cor do contorno" value={c.button_border_color} onChange={(v) => set({ button_border_color: v })} /></Grid>}
+        {([['element_custom_background', 'Fundo do bloco'], ['color_button', 'Botão'], ['color_text_button', 'Texto do botão'], ['color_title', 'Título'],
+          ['color_description', 'Descrição'], ['color_ad_message', 'Mensagem do anúncio']] as const).map(([k, label]) => (
+          <Grid key={k} size={{ xs: 6, sm: 4, md: 2 }}><ColorField tf={tf} label={label} value={c[k]} onChange={(v) => set({ [k]: v } as Partial<ArbCardConfig>)} /></Grid>
+        ))}
+      </Grid>
+    </Stack>
+  );
+}
+
+function OwnEditor({ c, set, tf, html, copy }: { c: ArbOwnConfig; set: (p: Partial<ArbOwnConfig>) => void; tf: TF; html: string | null; copy: (v: string) => void }) {
+  return (
+    <Stack spacing={2}>
+      <Alert severity="info" variant="outlined">
+        Na Publeno, este gatilho só tem nome, segmentação, status e frequência. O que faz o anúncio abrir é o botão abaixo,
+        publicado na LP com a classe <code>swp-run-rewarded</code>.
+      </Alert>
+      <Typography variant="h3">Botão na LP</Typography>
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 12, sm: 5 }}><TextField {...tf} label="Texto do botão" value={c.pluto_label} onChange={(e) => set({ pluto_label: e.target.value })} helperText="Ex.: See open cleaning jobs" /></Grid>
+        <Grid size={{ xs: 12, sm: 7 }}><TextField {...tf} select label="Onde colocar" value={c.pluto_placement} onChange={(e) => set({ pluto_placement: e.target.value as ArbOwnConfig['pluto_placement'] })}>
+          <MenuItem value="more_link">No link para o “algo a mais” (ex.: ver vagas da área)</MenuItem>
+          <MenuItem value="after_intro">Logo depois da introdução</MenuItem><MenuItem value="end">No fim do conteúdo</MenuItem></TextField></Grid>
+        <Grid size={12}><TextField {...tf} label="Link do botão (opcional)" placeholder="https://… (vazio = não sai da página)" value={c.pluto_href} onChange={(e) => set({ pluto_href: e.target.value })} /></Grid>
+      </Grid>
+      {html && <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <Box component="code" sx={{ p: 1, borderRadius: 1, bgcolor: 'action.hover', flex: 1, wordBreak: 'break-all', fontSize: 13 }}>{html}</Box>
+        <IconButton aria-label="Copiar HTML" onClick={() => copy(html)}><ContentCopyRoundedIcon fontSize="small" /></IconButton>
+      </Stack>}
+      {html && <Typography variant="caption" color="text.secondary">HTML da versão salva. Cole no bloco “HTML personalizado” do WordPress, no lugar indicado.</Typography>}
+    </Stack>
+  );
+}
+
+function StatusButtons({ status, busy, hasErrors, go }: { status: ArbQuizStatus; busy: boolean; hasErrors: boolean; go: (s: ArbQuizStatus, msg: string) => void }): ReactNode {
+  const why = hasErrors ? 'Corrija os problemas antes' : '';
+  switch (status) {
+    case 'draft': return <Button variant="contained" disabled={busy || hasErrors} title={why} onClick={() => go('review', 'Enviado para configuração na Publeno.')}>Enviar para configurar na Publeno</Button>;
+    case 'review': return <>
+      <Button disabled={busy} onClick={() => go('draft', 'Voltou para rascunho.')}>Voltar para rascunho</Button>
+      <Button variant="contained" color="success" disabled={busy || hasErrors} title={why} onClick={() => go('active', '')}>Confirmar ativo na Publeno</Button>
+    </>;
+    case 'active': return <Button color="warning" disabled={busy} onClick={() => go('archived', 'Bloco arquivado. Lembre de desativar o bloco no painel da Publeno.')}>Arquivar</Button>;
+    case 'archived': return <Button disabled={busy} onClick={() => go('draft', 'Voltou para rascunho.')}>Voltar para rascunho</Button>;
+  }
+}

@@ -58,7 +58,39 @@ const optimizer = z.object({
   minCreativesLeft: int(1, 10),
 }).partial().strict();
 
-const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer };
+/** 0.18.35 · 0.18.36 · Configurador do rewarded: três gatilhos e travas do teste por nicho (limites do painel da Publeno). */
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'cor: use #RRGGBB, ex.: "#1A73E8"');
+const TRIGGER = z.enum(['quiz', 'element_custom', 'element_custom_user']);
+const rewardedQuiz = z.object({
+  defaultTrigger: TRIGGER,
+  questions: int(1, 20),
+  alternativesPerQuestion: int(2, 8),
+  frequency: z.number().refine((n) => [0, 1, 5, 10, 30, 60].includes(n), 'use 0 (a cada atualização), 1, 5, 10, 30 ou 60 minutos'),
+  device: z.enum(['all', 'desktop', 'smartphone']),
+  waitAdReady: z.boolean(),
+  showCloseButton: z.literal(true, { error: 'o X de fechar fica sempre visível: o visitante precisa poder recusar o anúncio' }),
+  colors: z.object({
+    button: color, buttonText: color, quizBackground: color, quizOverlay: color, quizProgress: color, quizText: color,
+    title: color, description: color, adMessage: color, cardBackground: color,
+  }).partial().strict(),
+  card: z.object({
+    selector: z.string().trim().min(1).max(200).refine((v) => !/[<>{}]/.test(v), 'seletor CSS sem HTML, ex.: ".entry-content"'),
+    offsetPct: int(0, 100),
+    lockScroll: z.boolean(),
+    buttonSize: z.enum(['normal', 'large', 'full']),
+    buttonShape: z.enum(['rounded', 'square']),
+  }).partial().strict(),
+  ownElement: z.object({ placement: z.enum(['more_link', 'after_intro', 'end']) }).partial().strict(),
+  test: z.object({
+    arms: z.array(TRIGGER).min(2, 'um teste compara pelo menos 2 gatilhos').max(3).refine((a) => new Set(a).size === a.length, 'gatilho repetido'),
+    minDays: int(1, 120),
+    minSessionsPerArm: int(100, 10_000_000),
+    minLiftPct: z.number().min(0, 'mínimo 0').max(500, 'máximo 500'),
+    maxPagesPerSessionDropPct: z.number().min(0, 'mínimo 0').max(100, 'máximo 100'),
+  }).partial().strict(),
+}).partial().strict();
+
+const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, 'rewarded-quiz': rewardedQuiz };
 
 export interface ParamDoc { key: string; type: string; description: string }
 /** Lista mostrada na tela das Skills (um item por parâmetro aceito). */
@@ -84,6 +116,19 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização.' },
     { key: 'alternativeEvent', type: 'evento, ID ou null', description: 'Evento alternativo para testes (ex.: "AdImpression").' },
   ],
+  'rewarded-quiz': [
+    { key: 'defaultTrigger', type: '"quiz" | "element_custom" | "element_custom_user"', description: 'Gatilho das LPs novas enquanto não houver vencedor de teste para o site ou o nicho.' },
+    { key: 'questions', type: '1 a 20', description: 'Quiz: quantas perguntas (recomendado: 2 a 4).' },
+    { key: 'alternativesPerQuestion', type: '2 a 8', description: 'Quiz: alternativas por pergunta.' },
+    { key: 'frequency', type: '0 | 1 | 5 | 10 | 30 | 60', description: 'Intervalo mínimo (minutos) para o bloco voltar ao mesmo visitante; 0 = a cada atualização.' },
+    { key: 'device', type: '"all" | "desktop" | "smartphone"', description: 'Em quais dispositivos o quiz ou o card aparece.' },
+    { key: 'waitAdReady', type: 'true | false', description: 'Quiz: true = só mostra com o anúncio pronto (menos quizzes); false = na hora (recomendado).' },
+    { key: 'showCloseButton', type: 'true', description: 'X de fechar no quiz e no card: sempre true (o visitante pode recusar).' },
+    { key: 'colors', type: '{ "button", "buttonText", "quizBackground", "quizOverlay", "quizProgress", "quizText", "title", "description", "adMessage", "cardBackground": "#RRGGBB" }', description: 'Cores padrão (em branco = padrão da Publeno).' },
+    { key: 'card', type: '{ "selector", "offsetPct": 0-100, "lockScroll", "buttonSize": "normal"|"large"|"full", "buttonShape": "rounded"|"square" }', description: 'Card do Elemento Customizado: seletor CSS do elemento coberto ("body" = página inteira), recuo do topo e trava de rolagem.' },
+    { key: 'ownElement', type: '{ "placement": "more_link" | "after_intro" | "end" }', description: 'Elemento próprio: onde o botão swp-run-rewarded vai na LP.' },
+    { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct" }', description: 'Padrões dos testes de gatilho por nicho: versões e travas para decidir o vencedor.' },
+  ],
   optimizer: [
     { key: 'minCreativesLeft', type: '1 a 10', description: 'Quantos criativos sobram ao desativar os de maior custo.' },
   ],
@@ -97,7 +142,7 @@ function message(i: z.core.$ZodIssue): string {
   const pre = at ? `${at}: ` : '';
   switch (i.code) {
     case 'unrecognized_keys': return `${i.keys.map((k) => (at ? `${at}.${k}` : k)).join(', ')}: parâmetro desconhecido (confira a grafia)`;
-    case 'invalid_value': return `${pre}use um destes valores: ${i.values.map((v) => JSON.stringify(v)).join(', ')}`;
+    case 'invalid_value': return i.message && !/^Invalid/i.test(i.message) ? `${pre}${i.message}` : `${pre}use um destes valores: ${i.values.map((v) => JSON.stringify(v)).join(', ')}`;
     case 'invalid_type': {
       const custom = i.message && !/^Invalid input/i.test(i.message) ? i.message : null;
       const t: Record<string, string> = { number: 'um número', string: 'um texto entre aspas', boolean: 'true ou false', object: 'um objeto { … }', array: 'uma lista [ … ]', null: 'null' };

@@ -39,6 +39,8 @@ const AgencySites = lazy(() => import('@/pages/agency/AgencySites'));
 const AgencySite = lazy(() => import('@/pages/agency/AgencySite'));
 const AgencySkills = lazy(() => import('@/pages/agency/AgencySkills'));
 const AgencyCosts = lazy(() => import('@/pages/agency/AgencyCosts'));
+const AgencyRewarded = lazy(() => import('@/pages/agency/AgencyRewarded'));
+const AgencyRewardedTests = lazy(() => import('@/pages/agency/AgencyRewardedTests'));
 const FinanceCash = lazy(() => import('@/pages/finance/Cash'));
 const FinanceCosts = lazy(() => import('@/pages/finance/Costs'));
 const FinanceCommissions = lazy(() => import('@/pages/finance/Commissions'));
@@ -114,7 +116,9 @@ export default function App() {
           <Route index element={<Navigate to="sites" replace />} />
           <Route path="sites" element={AG(<AgencySites />)} />
           <Route path="sites/:id" element={AG(<AgencySite />)} />
+          <Route path="sites/:id/rewarded" element={AG(<AgencyRewarded />)} />
           <Route path="skills" element={AG(<AgencySkills />)} />
+          <Route path="testes-rewarded" element={AG(<AgencyRewardedTests />)} />
           <Route path="despesas" element={AG(<AgencyCosts />)} />
         </Route>
         <Route path="empresas/:id" element={S(<CompanyOverview />)} />

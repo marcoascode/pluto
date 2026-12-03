@@ -18,6 +18,7 @@
  *  POST   /agency/skills/:key/params/validate   0.18.33 · confere os Parâmetros (JSON) sem salvar → { errors }
  *  GET    /agency/costs?from&to                 0.18.31 · despesas de API por site (Claude), dia a dia e no mês contra o teto
  *  POST   /agency/costs/sync                    0.18.31 · lê de novo o custo na Anthropic (job agency.costs)
+ *  …/rewarded                                   0.18.35 · quiz do rewarded por LP (ver routes/agencyRewarded.ts)
  */
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
@@ -29,8 +30,11 @@ import { ensureSkills } from '../services/agencySkills.js';
 import { adminClient } from '../services/agencyCosts.js';
 import { PARAM_DOCS, validateSkillParams } from '../services/agencySkillParams.js';
 import { requestRun } from '../services/sync/index.js';
+import { rewardedRouter } from './agencyRewarded.js';
 
 export const agencyRouter = Router();
+/* 0.18.35 · quiz do rewarded por LP (rotas em agencyRewarded.ts) */
+agencyRouter.use(rewardedRouter);
 
 const superAdminOnly = (req: Request, _res: Response, next: NextFunction) =>
   req.user?.role === 'superadmin' ? next() : next(new HttpError(403, 'superadmin_only', 'Só o SuperAdmin pode alterar o cadastro da Agência e as Skills.'));

@@ -1,0 +1,352 @@
+/**
+ * 0.18.35 · 0.18.36 · Agência Autônoma — bloco rewarded por LP (quiz, card ou elemento próprio) e testes de gatilho por nicho.
+ * Montado dentro de /agency. Ler: quem tem a flag da Agência. Criar, gerar, editar, mudar situação e decidir: também SuperAdmin.
+ *
+ *  GET    /agency/sites/:id/rewarded               blocos do site, gatilho padrão e teste em andamento
+ *  POST   /agency/sites/:id/rewarded               rascunho em branco { lpUrl, trigger? } (sem trigger = o padrão)
+ *  POST   /agency/sites/:id/rewarded/generate      rascunho pela IA { lpUrl, trigger?, notes?, quizId? } (quizId = refazer)
+ *  POST   /agency/sites/:id/rewarded/metrics       funil das LPs no Journey 360 da Publeno (MCP, só leitura)
+ *  PUT    /agency/rewarded/:qid                    salva a configuração { config } (bloco ativo volta para "review")
+ *  PUT    /agency/rewarded/:qid/status             draft | review | active | archived
+ *  DELETE /agency/rewarded/:qid                    apaga um rascunho ou um arquivado
+ *
+ *  GET    /agency/rewarded-tests                   testes, gatilhos padrão por nicho/site e padrões da Skill
+ *  POST   /agency/rewarded-tests                   cria um teste planejado { niche, siteId?, name?, arms?, travas? }
+ *  PUT    /agency/rewarded-tests/:tid              altera o teste (versões e travas só enquanto planejado) e os resultados
+ *  PUT    /agency/rewarded-tests/:tid/status       running (inicia) | cancelled
+ *  POST   /agency/rewarded-tests/:tid/decide       { winner, note } → decidido; o vencedor vira o gatilho padrão do escopo
+ *  DELETE /agency/rewarded-tests/:tid              apaga um teste planejado ou cancelado
+ */
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { one, q, tx } from '../db.js';
+import { conflict, HttpError, notFound, parse } from '../lib/http.js';
+import { blankConfig, blockConfigSchema, checkBlock, lpOf, normPath, ownElementHtml, parseConfig, pasteSheet, QUIZ_LIMITS, toPublenoPayload, TRIGGERS, type Trigger } from '../services/rewardedBlock.js';
+import { generateBlock } from '../services/rewardedBlockAi.js';
+import { defaultTrigger, evaluateTest, testDefaults, type TestRow } from '../services/rewardedTests.js';
+import { fetchPublenoDomains, publenoToken } from '../services/sync/publeno.js';
+import { journeyArticles } from '../services/sync/publenoMcp.js';
+import { normHost } from '../services/sync/common.js';
+
+export const rewardedRouter = Router();
+
+const superAdminOnly = (req: Request, _res: Response, next: NextFunction) =>
+  req.user?.role === 'superadmin' ? next() : next(new HttpError(403, 'superadmin_only', 'Só o SuperAdmin pode alterar o rewarded e os testes.'));
+const id = z.string().regex(/^\d+$/, 'id inválido');
+const trigger = z.enum(TRIGGERS);
+const NICHES = ['jobs', 'courses', 'games', 'other'] as const;
+
+/* ======================= blocos por LP ======================= */
+interface Row {
+  id: string; site_id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown; status: 'draft' | 'review' | 'active' | 'archived';
+  source: 'manual' | 'ai'; skill_version: number | null; ai_model: string | null; ai_rationale: string | null;
+  metrics: unknown; metrics_at: string | null; activated_at: string | null; activated_by_name: string | null; created_at: string; updated_at: string;
+}
+const ROW_SQL = `
+  SELECT r.id::text, r.site_id::text, r.lp_url, r.lp_path, r.trigger, r.config, r.status, r.source, r.skill_version, r.ai_model, r.ai_rationale,
+         r.metrics, r.metrics_at, r.activated_at, u.name AS activated_by_name, r.created_at, r.updated_at
+    FROM arb_rewarded_blocks r LEFT JOIN users u ON u.id = r.activated_by`;
+
+const rawPath = (url: string) => { try { return new URL(url).pathname || '/'; } catch { return '/'; } };
+function view(r: Row) {
+  const cfg = parseConfig(r.config);
+  return {
+    id: r.id, siteId: r.site_id, lpUrl: r.lp_url, lpPath: r.lp_path, trigger: r.trigger, status: r.status, source: r.source,
+    config: cfg, check: checkBlock(cfg), sheet: pasteSheet(cfg, rawPath(r.lp_url)), publenoPayload: toPublenoPayload(cfg, rawPath(r.lp_url)),
+    ownElementHtml: cfg.trigger === 'element_custom_user' ? ownElementHtml(cfg) : null,
+    skillVersion: r.skill_version, aiModel: r.ai_model, aiRationale: r.ai_rationale,
+    metrics: r.metrics, metricsAt: r.metrics_at, activatedAt: r.activated_at, activatedBy: r.activated_by_name, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+async function siteOf(siteId: string) {
+  const s = await one<{ id: string; hostname: string; niche: string; publeno_domain_id: string | null }>(
+    `SELECT s.id::text, d.hostname, s.niche, d.publeno_domain_id::text FROM arb_sites s JOIN domains d ON d.id = s.domain_id WHERE s.id = $1`, [siteId]);
+  if (!s) throw notFound('Site da Agência não encontrado.');
+  return s;
+}
+async function blockOf(qid: string) {
+  const r = await one<Row>(`${ROW_SQL} WHERE r.id = $1`, [qid]);
+  if (!r) throw notFound('Bloco não encontrado.');
+  return r;
+}
+function lpOrThrow(url: string, hostname: string) {
+  try { return lpOf(url, hostname); } catch (e) { throw new HttpError(422, 'invalid_lp', (e as Error).message); }
+}
+/** A LP já tem um bloco deste gatilho em uso (o índice único parcial também garante). */
+async function assertFreeLp(siteId: string, path: string, t: Trigger, exceptId?: string) {
+  const other = await one(`SELECT id FROM arb_rewarded_blocks WHERE site_id = $1 AND lp_path = $2 AND trigger = $3 AND status <> 'archived' AND ($4::bigint IS NULL OR id <> $4::bigint)`,
+    [siteId, path, t, exceptId ?? null]);
+  if (other) throw conflict('duplicate_lp', 'Esta LP já tem um bloco deste gatilho em uso. Edite o existente ou arquive-o antes.');
+}
+
+/** Teste em andamento que vale para o site (do próprio site ou do nicho inteiro). */
+async function runningTestFor(site: { id: string; niche: string }) {
+  return one<{ id: string; name: string; arms: Trigger[]; site_id: string | null }>(
+    `SELECT id::text, name, arms, site_id::text FROM arb_rewarded_tests WHERE status = 'running' AND niche = $1 AND (site_id = $2 OR site_id IS NULL)
+      ORDER BY site_id NULLS LAST LIMIT 1`, [site.niche, site.id]);
+}
+
+rewardedRouter.get('/sites/:id/rewarded', async (req, res) => {
+  const site = await siteOf(parse(id, req.params.id));
+  const rows = await q<Row>(`${ROW_SQL} WHERE r.site_id = $1 ORDER BY (r.status = 'archived'), r.lp_path, r.trigger`, [site.id]);
+  res.json({
+    hostname: site.hostname, niche: site.niche, limits: QUIZ_LIMITS,
+    defaultTrigger: await defaultTrigger(site.id, site.niche), runningTest: await runningTestFor(site),
+    blocks: rows.map(view),
+  });
+});
+
+rewardedRouter.post('/sites/:id/rewarded', superAdminOnly, async (req, res) => {
+  const site = await siteOf(parse(id, req.params.id));
+  const b = parse(z.object({ lpUrl: z.string().trim().min(8).max(2000), trigger: trigger.optional() }), req.body);
+  const t = b.trigger ?? (await defaultTrigger(site.id, site.niche)).trigger;
+  const lp = lpOrThrow(b.lpUrl, site.hostname);
+  await assertFreeLp(site.id, lp.path, t);
+  const r = await one<{ id: string }>(`INSERT INTO arb_rewarded_blocks (site_id, lp_url, lp_path, trigger, config, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text`,
+    [site.id, lp.url, lp.path, t, JSON.stringify(blankConfig(t, lp.rawPath)), req.user!.id]);
+  res.status(201).json(view(await blockOf(r!.id)));
+});
+
+rewardedRouter.post('/sites/:id/rewarded/generate', superAdminOnly, async (req, res) => {
+  const site = await siteOf(parse(id, req.params.id));
+  const b = parse(z.object({ lpUrl: z.string().trim().min(8).max(2000).optional(), trigger: trigger.optional(), notes: z.string().max(1000).optional(), quizId: id.optional() }), req.body);
+  const existing = b.quizId ? await blockOf(b.quizId) : null;
+  if (existing && existing.site_id !== site.id) throw notFound('Bloco não encontrado.');
+  if (existing?.status === 'archived') throw conflict('archived', 'Este bloco está arquivado. Volte-o para rascunho antes de refazer.');
+  const lpUrl = existing?.lp_url ?? b.lpUrl;
+  if (!lpUrl) throw new HttpError(422, 'invalid_input', 'Informe a URL da LP.');
+  const t = existing?.trigger ?? b.trigger ?? (await defaultTrigger(site.id, site.niche)).trigger;
+  const lp = lpOrThrow(lpUrl, site.hostname);
+  if (!existing) await assertFreeLp(site.id, lp.path, t);
+  const g = await generateBlock(site.id, lp, t, b.notes);
+  let qid: string;
+  if (existing) {
+    // refazer um bloco ativo muda o que está na Publeno: volta para "review"
+    await q(`UPDATE arb_rewarded_blocks SET config = $2, source = 'ai', skill_version = $3, ai_model = $4, ai_rationale = $5,
+               status = CASE WHEN status = 'active' THEN 'review' ELSE status END, updated_at = now() WHERE id = $1`,
+      [existing.id, JSON.stringify(g.config), g.skillVersion, g.model, g.rationale]);
+    qid = existing.id;
+  } else {
+    const r = await one<{ id: string }>(`INSERT INTO arb_rewarded_blocks (site_id, lp_url, lp_path, trigger, config, source, skill_version, ai_model, ai_rationale, created_by)
+      VALUES ($1, $2, $3, $4, $5, 'ai', $6, $7, $8, $9) RETURNING id::text`,
+      [site.id, lp.url, lp.path, t, JSON.stringify(g.config), g.skillVersion, g.model, g.rationale, req.user!.id]);
+    qid = r!.id;
+  }
+  res.status(existing ? 200 : 201).json(view(await blockOf(qid)));
+});
+
+rewardedRouter.put('/rewarded/:qid', superAdminOnly, async (req, res) => {
+  const r = await blockOf(parse(id, req.params.qid));
+  if (r.status === 'archived') throw conflict('archived', 'Bloco arquivado: volte-o para rascunho antes de editar.');
+  const b = parse(z.object({ config: blockConfigSchema }), req.body);
+  if (b.config.trigger !== r.trigger) throw new HttpError(422, 'invalid_input', 'O gatilho de um bloco não muda: crie um bloco do outro gatilho para a LP.');
+  await q(`UPDATE arb_rewarded_blocks SET config = $2, status = CASE WHEN status = 'active' THEN 'review' ELSE status END, updated_at = now() WHERE id = $1`,
+    [r.id, JSON.stringify(b.config)]);
+  res.json(view(await blockOf(r.id)));
+});
+
+const NEXT: Record<Row['status'], Row['status'][]> = {
+  draft: ['review', 'archived'],
+  review: ['draft', 'active', 'archived'],
+  active: ['review', 'archived'],
+  archived: ['draft'],
+};
+rewardedRouter.put('/rewarded/:qid/status', superAdminOnly, async (req, res) => {
+  const r = await blockOf(parse(id, req.params.qid));
+  const b = parse(z.object({ status: z.enum(['draft', 'review', 'active', 'archived']) }), req.body);
+  if (b.status === r.status) { res.json(view(r)); return; }
+  if (!NEXT[r.status].includes(b.status)) throw conflict('invalid_transition', `Não dá para passar de "${r.status}" para "${b.status}".`);
+  if (b.status === 'review' || b.status === 'active') {
+    const c = checkBlock(parseConfig(r.config));
+    if (c.errors.length) throw new HttpError(422, 'invalid_block', `Corrija o bloco antes: ${c.errors.join(' · ')}`);
+  }
+  if (b.status === 'draft' && r.status === 'archived') await assertFreeLp(r.site_id, r.lp_path, r.trigger, r.id);
+  await q(`UPDATE arb_rewarded_blocks SET status = $2,
+             activated_by = CASE WHEN $2 = 'active' THEN $3::bigint ELSE activated_by END,
+             activated_at = CASE WHEN $2 = 'active' THEN now() ELSE activated_at END,
+             updated_at = now() WHERE id = $1`, [r.id, b.status, req.user!.id]);
+  res.json(view(await blockOf(r.id)));
+});
+
+rewardedRouter.delete('/rewarded/:qid', superAdminOnly, async (req, res) => {
+  const r = await blockOf(parse(id, req.params.qid));
+  if (r.status !== 'draft' && r.status !== 'archived') throw conflict('in_use', 'Só rascunhos e arquivados podem ser apagados. Arquive o bloco antes.');
+  await q(`DELETE FROM arb_rewarded_blocks WHERE id = $1`, [r.id]);
+  res.status(204).end();
+});
+
+/** id do domínio na Publeno: o ligado pela integração ou, se faltar, o de mesmo hostname na lista da Publeno. */
+async function publenoDomainId(site: { hostname: string; publeno_domain_id: string | null }): Promise<number> {
+  if (site.publeno_domain_id) return Number(site.publeno_domain_id);
+  const list = await fetchPublenoDomains(await publenoToken());
+  const found = list.find((d) => d.host === normHost(site.hostname));
+  if (!found || !/^\d+$/.test(found.id)) throw new HttpError(404, 'publeno_domain', `O domínio ${site.hostname} não aparece na conta da Publeno.`);
+  return Number(found.id);
+}
+
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+rewardedRouter.post('/sites/:id/rewarded/metrics', async (req, res) => {
+  const site = await siteOf(parse(id, req.params.id));
+  const b = parse(z.object({ days: z.number().int().min(1).max(90).default(7) }), req.body ?? {});
+  const end = new Date();
+  const start = new Date(end.getTime() - (b.days - 1) * 86_400_000);
+  let data: Awaited<ReturnType<typeof journeyArticles>>;
+  try { data = await journeyArticles(await publenoDomainId(site), isoDay(start), isoDay(end)); } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(502, 'publeno_mcp', (e as Error).message);
+  }
+  const byPath = new Map(data.articles.map((a) => [normPath(a.path), a]));
+  const rows = await q<{ id: string; lp_path: string }>(`SELECT id::text, lp_path FROM arb_rewarded_blocks WHERE site_id = $1 AND status <> 'archived'`, [site.id]);
+  let found = 0;
+  for (const r of rows) {
+    const a = byPath.get(r.lp_path);
+    if (a) found++;
+    // métricas da PÁGINA (somam todos os gatilhos ativos nela); a divisão por versão vem dos resultados do teste
+    const m = {
+      period: { start: isoDay(start), end: isoDay(end) }, found: !!a, truncated: data.truncated,
+      pageViews: a?.page_views ?? 0, visitors: a?.visitors ?? 0, rewardedCompletionPct: a?.rewarded_completion_pct ?? null,
+      impressionsPerPv: a?.impressions_per_pv ?? null, avgScrollPct: a?.avg_scroll_pct ?? null,
+    };
+    await q(`UPDATE arb_rewarded_blocks SET metrics = $2, metrics_at = now() WHERE id = $1`, [r.id, JSON.stringify(m)]);
+  }
+  res.json({ updated: rows.length, found, articles: data.articles.length, truncated: data.truncated });
+});
+
+/* ======================= testes de gatilho por nicho ======================= */
+interface TestDbRow extends TestRow {
+  id: string; niche: string; site_id: string | null; hostname: string | null; name: string; split_method: string; status: string;
+  winner: Trigger | null; decision_note: string | null; notes: string | null; decided_by_name: string | null; created_at: string; updated_at: string;
+}
+const TEST_SQL = `
+  SELECT t.id::text, t.niche, t.site_id::text, d.hostname, t.name, t.arms, t.split_method, t.status, t.min_days, t.min_sessions_per_arm,
+         t.min_lift_pct::float, t.max_pps_drop_pct::float, t.results, t.winner, t.decision_note, t.notes, t.started_at, t.ended_at,
+         u.name AS decided_by_name, t.created_at, t.updated_at
+    FROM arb_rewarded_tests t LEFT JOIN arb_sites s ON s.id = t.site_id LEFT JOIN domains d ON d.id = s.domain_id LEFT JOIN users u ON u.id = t.decided_by`;
+
+/** Cobertura: LPs do escopo e quantas têm um bloco ATIVO de cada versão do teste. */
+async function coverage(t: TestDbRow) {
+  const rows = await q<{ lp: string; triggers: Trigger[] }>(`
+    SELECT b.site_id::text || ':' || b.lp_path AS lp, array_agg(DISTINCT b.trigger) FILTER (WHERE b.status = 'active') AS triggers
+      FROM arb_rewarded_blocks b JOIN arb_sites s ON s.id = b.site_id
+     WHERE b.status <> 'archived' AND s.niche = $1 AND ($2::bigint IS NULL OR b.site_id = $2::bigint)
+     GROUP BY 1`, [t.niche, t.site_id]);
+  const complete = rows.filter((r) => t.arms.every((a) => (r.triggers ?? []).includes(a))).length;
+  return { lps: rows.length, complete };
+}
+async function testView(t: TestDbRow) {
+  return {
+    id: t.id, niche: t.niche, siteId: t.site_id, hostname: t.hostname, name: t.name, arms: t.arms, splitMethod: t.split_method, status: t.status,
+    minDays: t.min_days, minSessionsPerArm: t.min_sessions_per_arm, minLiftPct: Number(t.min_lift_pct), maxPagesPerSessionDropPct: Number(t.max_pps_drop_pct),
+    results: t.results ?? {}, winner: t.winner, decisionNote: t.decision_note, notes: t.notes, startedAt: t.started_at, endedAt: t.ended_at,
+    decidedBy: t.decided_by_name, createdAt: t.created_at, updatedAt: t.updated_at,
+    evaluation: evaluateTest(t), coverage: await coverage(t),
+  };
+}
+async function testOf(tid: string) {
+  const t = await one<TestDbRow>(`${TEST_SQL} WHERE t.id = $1`, [tid]);
+  if (!t) throw notFound('Teste não encontrado.');
+  return t;
+}
+
+rewardedRouter.get('/rewarded-tests', async (_req, res) => {
+  const tests = await q<TestDbRow>(`${TEST_SQL} ORDER BY (t.status = 'running') DESC, (t.status = 'planned') DESC, t.updated_at DESC`);
+  const defaults = await q(`
+    SELECT r.niche, r.site_id::text AS "siteId", d.hostname, r.trigger, r.test_id::text AS "testId", u.name AS "decidedBy", r.decided_at AS "decidedAt"
+      FROM arb_rewarded_defaults r LEFT JOIN arb_sites s ON s.id = r.site_id LEFT JOIN domains d ON d.id = s.domain_id LEFT JOIN users u ON u.id = r.decided_by
+     ORDER BY r.niche, d.hostname NULLS FIRST`);
+  const sites = await q(`SELECT s.id::text, d.hostname, s.niche FROM arb_sites s JOIN domains d ON d.id = s.domain_id ORDER BY d.hostname`);
+  res.json({ tests: await Promise.all(tests.map(testView)), defaults, sites, skillDefaults: await testDefaults() });
+});
+
+const armsSchema = z.array(trigger).min(2, 'um teste compara pelo menos 2 gatilhos').max(3).refine((a) => new Set(a).size === a.length, 'gatilho repetido');
+const gatesSchema = {
+  minDays: z.number().int().min(1).max(120).optional(),
+  minSessionsPerArm: z.number().int().min(100).max(10_000_000).optional(),
+  minLiftPct: z.number().min(0).max(500).optional(),
+  maxPagesPerSessionDropPct: z.number().min(0).max(100).optional(),
+};
+
+rewardedRouter.post('/rewarded-tests', superAdminOnly, async (req, res) => {
+  const b = parse(z.object({
+    niche: z.enum(NICHES), siteId: id.nullable().optional(), name: z.string().trim().max(120).optional(), arms: armsSchema.optional(),
+    splitMethod: z.enum(['publeno_ab', 'pluto_tracker', 'manual']).optional(), notes: z.string().max(2000).optional(), ...gatesSchema,
+  }), req.body);
+  if (b.siteId) {
+    const s = await siteOf(b.siteId);
+    if (s.niche !== b.niche) throw new HttpError(422, 'invalid_input', `O site ${s.hostname} é do nicho "${s.niche}".`);
+  }
+  const d = await testDefaults();
+  const arms = b.arms ?? d.arms;
+  const r = await one<{ id: string }>(`
+    INSERT INTO arb_rewarded_tests (niche, site_id, name, arms, split_method, min_days, min_sessions_per_arm, min_lift_pct, max_pps_drop_pct, notes, created_by)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id::text`,
+    [b.niche, b.siteId ?? null, b.name?.trim() || `Gatilho do rewarded · ${b.niche} · ${arms.join(' × ')}`, arms, b.splitMethod ?? 'publeno_ab',
+      b.minDays ?? d.minDays, b.minSessionsPerArm ?? d.minSessionsPerArm, b.minLiftPct ?? d.minLiftPct, b.maxPagesPerSessionDropPct ?? d.maxPagesPerSessionDropPct,
+      b.notes ?? null, req.user!.id]);
+  res.status(201).json(await testView(await testOf(r!.id)));
+});
+
+const armResult = z.object({
+  sessions: z.number().int().min(0).max(1e10), revenueUsd: z.number().min(0).max(1e9), pageViews: z.number().int().min(0).max(1e11),
+  rewards: z.number().int().min(0).max(1e10).nullable().optional(), source: z.string().max(200).nullable().optional(),
+});
+rewardedRouter.put('/rewarded-tests/:tid', superAdminOnly, async (req, res) => {
+  const t = await testOf(parse(id, req.params.tid));
+  const b = parse(z.object({
+    name: z.string().trim().min(1).max(120).optional(), arms: armsSchema.optional(), splitMethod: z.enum(['publeno_ab', 'pluto_tracker', 'manual']).optional(),
+    notes: z.string().max(2000).nullable().optional(), results: z.record(trigger, armResult).optional(), ...gatesSchema,
+  }), req.body);
+  if (t.status === 'decided' || t.status === 'cancelled') throw conflict('closed', 'Teste encerrado: crie um teste novo.');
+  if (t.status === 'running' && (b.arms || b.minDays != null || b.minSessionsPerArm != null || b.minLiftPct != null || b.maxPagesPerSessionDropPct != null || b.splitMethod))
+    throw conflict('running', 'Com o teste em andamento só mudam o nome, as notas e os resultados (mudar versões ou travas invalidaria a comparação).');
+  const arms = b.arms ?? t.arms;
+  if (b.results && Object.keys(b.results).some((k) => !arms.includes(k as Trigger))) throw new HttpError(422, 'invalid_input', 'Resultado de um gatilho que não está no teste.');
+  const now = new Date().toISOString();
+  const results = b.results ? Object.fromEntries(Object.entries(b.results).map(([k, v]) => [k, { ...v, updatedAt: now }])) : t.results;
+  await q(`UPDATE arb_rewarded_tests SET name = $2, arms = $3, split_method = $4, notes = $5, results = $6, min_days = $7, min_sessions_per_arm = $8,
+             min_lift_pct = $9, max_pps_drop_pct = $10, updated_at = now() WHERE id = $1`,
+    [t.id, b.name ?? t.name, arms, b.splitMethod ?? t.split_method, b.notes === undefined ? t.notes : b.notes, JSON.stringify(results),
+      b.minDays ?? t.min_days, b.minSessionsPerArm ?? t.min_sessions_per_arm, b.minLiftPct ?? t.min_lift_pct, b.maxPagesPerSessionDropPct ?? t.max_pps_drop_pct]);
+  res.json(await testView(await testOf(t.id)));
+});
+
+rewardedRouter.put('/rewarded-tests/:tid/status', superAdminOnly, async (req, res) => {
+  const t = await testOf(parse(id, req.params.tid));
+  const b = parse(z.object({ status: z.enum(['running', 'cancelled']) }), req.body);
+  if (b.status === 'running') {
+    if (t.status !== 'planned') throw conflict('invalid_transition', 'Só um teste planejado pode ser iniciado.');
+    const other = await one(`SELECT id FROM arb_rewarded_tests WHERE status = 'running' AND niche = $1 AND COALESCE(site_id, 0) = COALESCE($2::bigint, 0)`, [t.niche, t.site_id]);
+    if (other) throw conflict('running', 'Já há um teste em andamento neste nicho/site. Decida ou cancele o outro antes.');
+    await q(`UPDATE arb_rewarded_tests SET status = 'running', started_at = now(), updated_at = now() WHERE id = $1`, [t.id]);
+  } else {
+    if (t.status !== 'planned' && t.status !== 'running') throw conflict('invalid_transition', 'Este teste já foi encerrado.');
+    await q(`UPDATE arb_rewarded_tests SET status = 'cancelled', ended_at = CASE WHEN started_at IS NULL THEN NULL ELSE now() END, updated_at = now() WHERE id = $1`, [t.id]);
+  }
+  res.json(await testView(await testOf(t.id)));
+});
+
+rewardedRouter.post('/rewarded-tests/:tid/decide', superAdminOnly, async (req, res) => {
+  const t = await testOf(parse(id, req.params.tid));
+  const b = parse(z.object({ winner: trigger, note: z.string().trim().min(3, 'registre o motivo da decisão').max(2000), override: z.boolean().optional() }), req.body);
+  if (t.status !== 'running') throw conflict('invalid_transition', 'Só um teste em andamento pode ser decidido.');
+  if (!t.arms.includes(b.winner)) throw new HttpError(422, 'invalid_input', 'O vencedor precisa ser uma das versões do teste.');
+  const ev = evaluateTest(t);
+  // decidir contra as travas (ou contra a líder) é possível, mas tem de ser explícito e fica registrado na nota
+  if (!b.override && (!ev.ready || ev.suggestedWinner !== b.winner))
+    throw new HttpError(422, 'gates_not_met', ev.ready ? `As travas indicam ${ev.suggestedWinner}. Para escolher outro, confirme a decisão manual.` : `Travas ainda não cumpridas: ${ev.gates.filter((g) => !g.ok).map((g) => `${g.label} (${g.detail})`).join(' · ')}.`);
+  await tx(async (c) => {
+    await q(`UPDATE arb_rewarded_tests SET status = 'decided', winner = $2, decision_note = $3, decided_by = $4, ended_at = now(), updated_at = now() WHERE id = $1`,
+      [t.id, b.winner, b.override ? `[decisão manual] ${b.note}` : b.note, req.user!.id], c);
+    await q(`DELETE FROM arb_rewarded_defaults WHERE niche = $1 AND COALESCE(site_id, 0) = COALESCE($2::bigint, 0)`, [t.niche, t.site_id], c);
+    await q(`INSERT INTO arb_rewarded_defaults (niche, site_id, trigger, test_id, decided_by) VALUES ($1, $2, $3, $4, $5)`, [t.niche, t.site_id, b.winner, t.id, req.user!.id], c);
+  });
+  res.json(await testView(await testOf(t.id)));
+});
+
+rewardedRouter.delete('/rewarded-tests/:tid', superAdminOnly, async (req, res) => {
+  const t = await testOf(parse(id, req.params.tid));
+  if (t.status !== 'planned' && t.status !== 'cancelled') throw conflict('in_use', 'Só testes planejados ou cancelados podem ser apagados.');
+  await q(`DELETE FROM arb_rewarded_tests WHERE id = $1`, [t.id]);
+  res.status(204).end();
+});
