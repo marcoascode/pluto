@@ -13,6 +13,7 @@ import { errorHandler, HttpError, notFoundHandler } from './lib/http.js';
 import { hideAgencyMiddleware } from './lib/hideAgency.js';
 import { requireAgency, requireAuth, requireCashflow, requireFreshMfa, requireGoogleAdsEdit, requireMetaCampaigns, requireMfaSetupDone } from './auth/session.js';
 import { googleAdsEditRouter } from './routes/googleAdsEdit.js';
+import { metaAdsEditRouter } from './routes/metaAdsEdit.js';
 import { authRouter } from './routes/auth.js';
 import { meRouter } from './routes/me.js';
 import { metricsRouter } from './routes/metrics.js';
@@ -70,6 +71,7 @@ export function createApp() {
   app.use('/meta', requireMetaCampaigns, metaRouter);   // 0.18: só com can_create_meta_campaigns
   app.use('/cashflow', requireCashflow, cashflowRouter);   // 0.18.14: só com can_use_cashflow
   app.use('/google-ads', requireGoogleAdsEdit, requireFreshMfa, googleAdsEditRouter);   // 0.18.20: edição Google Ads (flag + 2FA recente p/ Gestor/Gerente)
+  app.use('/meta-ads', requireMetaCampaigns, requireFreshMfa, metaAdsEditRouter);   // 0.18.59: pausar/ativar/excluir campanha, conjunto e anúncio Meta (can_create_meta_campaigns)
   app.use('/agency', requireAgency, agencyRouter);   // 0.18.26: Agência Autônoma, só com can_use_arbitrage_agency
   app.use('/meta/oauth/callback', oauthCallbackErrors);   // callback do Facebook Login: erro (até 401/403) volta para a tela de Perfis
   app.use(metricsRouter);
