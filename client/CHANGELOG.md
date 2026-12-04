@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.54
+- **Correção · imagens dos anúncios em revisão quebradas** (Atividade dos agentes → Novo teste): a prévia usava a URL que a Meta devolve no upload, que fica no CDN da Meta (fbcdn.net). A política de segurança do Pluto só deixa o navegador carregar imagens do próprio Pluto, e essas URLs ainda expiram depois de um tempo. Agora a imagem é servida pelo Pluto (rota nova `GET /agency/sites/:id/ad-drafts/:draftId/image`): o servidor busca na Meta e repassa da memória, sem gravar em disco, e se a URL guardada expirou pede uma nova pelo image_hash da biblioteca da conta. Só busca em endereços da Meta.
+
 ## 0.18.53
 - **Correção · "Não foi possível abrir a LP: fetch failed"** (Gerar com IA do bloco rewarded, bloco automático ao publicar a LP e leitura da LP pelo Gestor de mídia): o Pluto se identificava como "Mozilla/5.0 (compatible; PlutoAgency/1.0)", e o anti-bot do servidor de alguns sites derruba a conexão de quem se apresenta assim. Agora se identifica como "PlutoAgency/1.0 (+https://app.plutomidia.com.br)" e tenta uma segunda identificação se a conexão cair. Quando ainda assim falhar, o erro diz o motivo (conexão derrubada, domínio não encontrado, certificado, tempo esgotado) em vez de "fetch failed".
 - O texto da LP lido pela IA decodifica setas e caracteres especiais (ex.: o "&rarr;" do botão do "algo a mais").

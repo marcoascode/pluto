@@ -35,13 +35,14 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { one, q, tx } from '../db.js';
-import { encrypt } from '../lib/crypto.js';
+import { decrypt, encrypt } from '../lib/crypto.js';
 import { addDays, today } from '../lib/dates.js';
 import { conflict, HttpError, notFound, parse } from '../lib/http.js';
 import { normCta } from '../services/lpCta.js';
 import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
 import { publishLp } from '../services/agencyContent.js';
 import { publishTask } from '../services/agencyMediaBuyer.js';
+import { graphGet } from '../services/metaGraph.js';
 import { ensureSkills } from '../services/agencySkills.js';
 import { adminClient } from '../services/agencyCosts.js';
 import { PARAM_DOCS, validateSkillParams } from '../services/agencySkillParams.js';
@@ -393,6 +394,46 @@ agencyRouter.post('/costs/sync', superAdminOnly, async (_req, res) => {
 /* ---------------- 0.18.39 · Atividade dos agentes ---------------- */
 const AGENT_JOBS = ['agency.orchestrator', 'agency.content', 'agency.media-buyer', 'agency.optimizer', 'agency.risk-guardian'] as const;
 
+/**
+ * 0.18.54 · Imagem de um anúncio em revisão. A URL que a Meta devolve no upload fica no CDN dela (*.fbcdn.net), que o CSP
+ * do Pluto não deixa o navegador carregar, e expira. Aqui o servidor busca a imagem na Meta e a repassa da memória (nada vai
+ * para o disco); se a URL guardada expirou, pede uma nova pelo image_hash da biblioteca da conta.
+ */
+const isMetaCdn = (u: string) => { try { const x = new URL(u); return x.protocol === 'https:' && /(^|\.)(fbcdn\.net|facebook\.com)$/.test(x.hostname); } catch { return false; } };
+async function metaImage(u: string | null): Promise<{ buf: Buffer; type: string } | null> {
+  if (!u || !isMetaCdn(u)) return null;
+  try {
+    const r = await fetch(u, { signal: AbortSignal.timeout(20_000), redirect: 'follow' });
+    const type = r.headers.get('content-type') ?? '';
+    if (!r.ok || !isMetaCdn(r.url || u) || !/^image\/(png|jpe?g|webp|gif)$/i.test(type.split(';')[0].trim())) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    return buf.length > 0 && buf.length <= 15_000_000 ? { buf, type: type.split(';')[0].trim() } : null;
+  } catch { return null; }
+}
+
+agencyRouter.get('/sites/:id/ad-drafts/:draftId/image', async (req, res) => {
+  const sid = parse(id, req.params.id);
+  const did = parse(id, req.params.draftId);
+  const d = await one<{ image_hash: string | null; image_url: string | null }>(`SELECT image_hash, image_url FROM arb_ad_drafts WHERE id = $1 AND site_id = $2`, [did, sid]);
+  if (!d?.image_hash) throw notFound('Imagem não encontrada.');
+  let img = await metaImage(d.image_url);
+  if (!img) {
+    const site = await loadSite(sid);
+    if (site.meta_token_enc && site.meta_ad_account_id) {
+      const r = await graphGet<{ data?: { hash?: string; url?: string }[] }>(decrypt(site.meta_token_enc), `act_${site.meta_ad_account_id.replace(/^act_/, '')}/adimages`,
+        { hashes: JSON.stringify([d.image_hash]), fields: 'hash,url' }).catch(() => null);
+      const url = r?.data?.find((x) => x.hash === d.image_hash)?.url ?? null;
+      img = await metaImage(url);
+      if (img && url) await q(`UPDATE arb_ad_drafts SET image_url = $2 WHERE id = $1`, [did, url]);
+    }
+  }
+  if (!img) throw notFound('A imagem não está disponível na biblioteca da conta de anúncio.');
+  res.setHeader('Content-Type', img.type);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.send(img.buf);
+});
+
 agencyRouter.get('/sites/:id/activity', async (req, res) => {
   const sid = parse(id, req.params.id);
   await loadSite(sid);
@@ -404,7 +445,8 @@ agencyRouter.get('/sites/:id/activity', async (req, res) => {
      ORDER BY (t.status IN ('pending', 'in_progress', 'review')) DESC, t.created_at DESC LIMIT 50`, [sid]);
   const drafts = await q<{ taskId: string }>(`
     SELECT d.id::text, d.task_id::text AS "taskId", d.seq, d.angle, d.headline, d.primary_text AS "primaryText", d.description, d.cta,
-           d.image_url AS "imageUrl", d.status, d.meta_ad_ids AS "metaAdIds"
+           CASE WHEN d.image_hash IS NOT NULL THEN '/api/agency/sites/' || d.site_id || '/ad-drafts/' || d.id || '/image' END AS "imageUrl",
+           d.status, d.meta_ad_ids AS "metaAdIds"
       FROM arb_ad_drafts d WHERE d.task_id = ANY($1::bigint[]) ORDER BY d.task_id, d.seq`, [tasks.map((t) => t.id)]);
   const lps = await q<{ taskId: string }>(`
     SELECT DISTINCT ON (l.task_id) l.id::text, l.task_id::text AS "taskId", l.keyword, l.title, l.slug, l.meta_description AS "metaDescription", l.promise,
