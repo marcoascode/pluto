@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.58
+- **Atividade dos agentes · "Rodar novamente"**: tarefa encerrada sem entregar o resultado (com falha, cancelada, ou concluída sem a campanha no Novo teste, sem a LP publicada na Nova LP ou sem a pauta escolhida na Nova pauta) ganha o botão **Rodar novamente**. A mesma tarefa volta para a fila e o agente roda na hora; anúncios ou LP gerados antes são descartados e, no Novo teste, o início da campanha passa para o dia seguinte, no horário do cadastro. Se já houver outra tarefa aberta para a mesma LP ou palavra-chave, o Pluto avisa qual é em vez de duplicar.
+- A situação "Concluída" de uma tarefa sem resultado aparece em amarelo, com o que faltou (ex.: "sem campanha criada").
+- **"Concluir" pede confirmação**: o botão fecha a tarefa sem o agente entregar nada (o Gestor de mídia só conclui sozinho depois de criar a campanha). A confirmação explica isso, para a tarefa não ser fechada por engano.
+
 ## 0.18.57
 - **Agência Autônoma · corte por custo reformulado** (Otimizador): o CPC sozinho não pega o criativo que gasta sem receber clique. A ordem agora é: (1) pausar na hora o anúncio com **pelo menos 10 impressões, nenhum clique no link e mais de R$ 10,00 de gasto**; (2) em seguida, o com **pelo menos 20 impressões e CPC acima de R$ 6,00**; (3) em seguida, o com **pelo menos 100 impressões e CPC acima de R$ 4,00**. Sem anúncio ativo sobrando, a campanha é encerrada. O CPC só conta com pelo menos um clique: anúncio sem clique é julgado pela regra de gasto (antes, o gasto todo contava como CPC).
 - Skill Otimizador → `costCuts` aceita `"maxClicks"` (a regra só vale para anúncio com até tantos cliques; 0 = nenhum clique). Padrão novo: `[{ "minImpressions": 10, "maxClicks": 0, "metric": "spend", "maxBrl": 10 }, { "minImpressions": 20, "metric": "cpc", "maxBrl": 6 }, { "minImpressions": 100, "metric": "cpc", "maxBrl": 4 }]`.

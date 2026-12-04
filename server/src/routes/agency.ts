@@ -499,6 +499,46 @@ agencyRouter.post('/tasks/:tid/regenerate', superAdminOnly, async (req, res) => 
   res.json({ ok: true });
 });
 
+/**
+ * 0.18.58 · "Rodar novamente": devolve à fila do agente uma tarefa encerrada sem entregar o resultado — falhou, foi
+ * cancelada, ou foi concluída sem a campanha (Novo teste), sem a LP publicada (Nova LP) ou sem a pauta escolhida (Nova
+ * pauta), por exemplo pelo botão "Concluir". A mesma tarefa volta a "Na fila" (o histórico fica nela) e o agente roda na
+ * hora. No Novo teste, o início passa para o dia seguinte, no horário do cadastro.
+ */
+export const RERUN_OUTCOME: Record<string, string> = { new_test: 'metaCampaignId', new_lp: 'url', new_topic: 'chosen' };
+agencyRouter.post('/tasks/:tid/rerun', superAdminOnly, async (req, res) => {
+  const tid = parse(id, req.params.tid);
+  const t = await one<{ id: string; site_id: string; kind: string; status: string; result: Record<string, unknown> | null; payload: Record<string, unknown>; dedupe_key: string | null }>(
+    `SELECT id::text, site_id::text, kind, status, result, payload, dedupe_key FROM arb_tasks WHERE id = $1`, [tid]);
+  if (!t) throw notFound('Tarefa não encontrada.');
+  const outcome = RERUN_OUTCOME[t.kind];
+  if (!outcome) throw conflict('task_not_rerunnable', 'Este tipo de tarefa não pode ser rodado de novo.');
+  const delivered = t.status === 'done' && t.result != null && outcome in t.result;
+  if (!['failed', 'cancelled', 'done'].includes(t.status) || delivered) {
+    throw conflict('task_not_rerunnable', delivered ? 'Esta tarefa já entregou o resultado.' : 'A tarefa ainda está aberta.');
+  }
+  const site = await loadSite(t.site_id);
+  if (site.status !== 'active') throw conflict('site_not_active', 'O site precisa estar "Em operação" para os agentes agirem nele.');
+  if (t.dedupe_key) {
+    const other = await one<{ id: string }>(`SELECT id::text FROM arb_tasks WHERE site_id = $1 AND dedupe_key = $2 AND id <> $3 AND status IN ('pending', 'in_progress', 'review') LIMIT 1`,
+      [t.site_id, t.dedupe_key, tid]);
+    if (other) throw conflict('task_duplicate', `Já existe a tarefa #${other.id} aberta para o mesmo item; acompanhe por ela.`);
+  }
+  const prev = t.payload.start as { time?: string } | undefined;
+  const payload = t.kind === 'new_test' ? { ...t.payload, start: { date: addDays(today(), 1), time: prev?.time ?? site.campaign_start_time } } : t.payload;
+  await tx(async (c) => {
+    await q(`UPDATE arb_tasks SET status = 'pending', error = NULL, result = NULL, finished_at = NULL, payload = $2, updated_by = $3, updated_at = now() WHERE id = $1`,
+      [tid, JSON.stringify(payload), req.user!.id], c);
+    if (t.kind === 'new_test') await q(`UPDATE arb_ad_drafts SET status = 'rejected' WHERE task_id = $1 AND status IN ('draft', 'approved')`, [tid], c);
+    if (t.kind === 'new_lp') await q(`UPDATE arb_lp_drafts SET status = 'rejected' WHERE task_id = $1 AND status = 'review'`, [tid], c);
+  });
+  const agent = t.kind === 'new_test' ? 'media-buyer' : 'content';
+  await q(`INSERT INTO arb_agent_events (site_id, agent, level, message) VALUES ($1, $2, 'info', $3)`,
+    [t.site_id, agent, `Tarefa #${tid} devolvida à fila por ${req.user!.name ?? 'um SuperAdmin'} (Rodar novamente; estava ${t.status === 'done' ? 'concluída sem resultado' : t.status === 'failed' ? 'com falha' : 'cancelada'}).`]);
+  requestRun(t.kind === 'new_test' ? 'agency.media-buyer' : 'agency.content');
+  res.json({ ok: true });
+});
+
 agencyRouter.get('/notifications', async (req, res) => {
   const unread = req.query.unread === '1';
   const items = await q(`
