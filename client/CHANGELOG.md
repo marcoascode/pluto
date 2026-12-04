@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.60
+- **Permissão própria "Editar Meta Ads"** (`can_edit_meta_ads`): pausar, ativar e excluir campanha, conjunto e anúncio na tela Meta Ads deixa de depender de "Criar Campanha Meta" e passa a ter uma flag só para isso. Só o **SuperAdmin** liga/desliga, na coluna nova **Editar Meta Ads** em Usuários (rota `PUT /admin/users/:id/meta-ads-edit`; Admin recebe 403). Ninguém recebe a flag automaticamente: quem já usava o botão pela 0.18.59 precisa recebê-la.
+- Como no Google Ads, **Gestor e Gerente** com a flag são obrigados a ativar a verificação em duas etapas e a confirmar o código (válido por 15 min) antes de alterar. Admin e SuperAdmin não são obrigados.
+- Dar ou tirar a permissão fica no registro de segurança ("Recebeu/Perdeu a permissão de editar Meta Ads"). Migração `051_meta_ads_edit_flag.sql`.
+
 ## 0.18.59
 - **Meta Ads · pausar, ativar ou excluir pela tela** (como no Google Ads): na tela Meta Ads, o botão à esquerda do nome abre o menu **Pausar / Ativar / Excluir** da **campanha**, do **conjunto** (ad set) e do **anúncio** (abra a campanha e o conjunto pela seta). Verde = ativo, amarelo = pausado, cinza = ativo mas com a campanha ou o conjunto acima pausado. Toda ação pede confirmação; excluir é definitivo na Meta e pede o nome digitado. Depois de enviar, o Pluto relê o status na Meta e atualiza a tela.
 - Só para quem tem a permissão **Criar campanhas Meta** (`can_create_meta_campaigns`, atribuída pelo SuperAdmin), dentro do alcance de contas/domínios do usuário. Mesmo limite de alterações por hora do Google Ads e o mesmo pedido do código de 2 etapas quando exigido.

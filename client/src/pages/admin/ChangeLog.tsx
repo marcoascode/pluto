@@ -23,6 +23,7 @@ const EVENT: Record<string, string> = {
   mfa_enabled: 'Ativou o 2FA', mfa_disabled: 'Desativou o 2FA', mfa_reset: 'Teve o 2FA resetado', mfa_locked: 'Bloqueado por códigos errados (15 min)',
   mfa_recovery_used: 'Usou um código de recuperação', mfa_login: 'Entrou com código', mfa_step_up: 'Confirmou o código para editar',
   google_ads_edit_granted: 'Recebeu a permissão de editar Google Ads', google_ads_edit_revoked: 'Perdeu a permissão de editar Google Ads',
+  meta_ads_edit_granted: 'Recebeu a permissão de editar Meta Ads', meta_ads_edit_revoked: 'Perdeu a permissão de editar Meta Ads',
 };
 const STATUS: Record<GadsLogRow['status'], [string, 'pos' | 'warn' | 'neg' | undefined]> = { ok: ['Aplicado', 'pos'], partial: ['Parcial', 'warn'], error: ['Recusado', 'neg'], validated: ['Validado (teste)', undefined] };
 const when = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });

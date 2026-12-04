@@ -73,6 +73,9 @@ function UsersTab() {
   // 0.18.18: edição de campanhas Google Ads — só o SuperAdmin vê e altera; quem recebe precisa ativar o 2FA no próximo acesso
   const gadsFlag = useAdminMutation(adminApi.setGoogleAdsEdit, [qk.users]);
   const toggleGads = (u: User, enabled: boolean) => gadsFlag.mutate({ id: u.id, enabled }, { onSuccess: () => setToast(`${enabled ? `Edição de Google Ads liberada para ${u.name}${u.mfaEnabled || (u.role !== 'gestor' && u.role !== 'gerente') ? '' : ' (vai ativar o 2FA no próximo acesso)'}` : `Edição de Google Ads removida de ${u.name}`}`), onError: (e) => setToast(e instanceof ApiError ? e.message : 'Não foi possível alterar a permissão.') });
+  // 0.18.60: edição de campanhas Meta Ads (pausar/ativar/excluir) — mesma regra do Google Ads
+  const metaEditFlag = useAdminMutation(adminApi.setMetaAdsEdit, [qk.users]);
+  const toggleMetaEdit = (u: User, enabled: boolean) => metaEditFlag.mutate({ id: u.id, enabled }, { onSuccess: () => setToast(`${enabled ? `Edição de Meta Ads liberada para ${u.name}${u.mfaEnabled || (u.role !== 'gestor' && u.role !== 'gerente') ? '' : ' (vai ativar o 2FA no próximo acesso)'}` : `Edição de Meta Ads removida de ${u.name}`}`), onError: (e) => setToast(e instanceof ApiError ? e.message : 'Não foi possível alterar a permissão.') });
   const mfaReset = useAdminMutation(adminApi.resetMfa, [qk.users]);
   // 0.18.26: flag da Agência Autônoma — só o SuperAdmin vê e altera
   const agencyFlag = useAdminMutation(adminApi.setAgency, [qk.users]);
@@ -94,7 +97,7 @@ function UsersTab() {
         <Typography variant="caption">O convite com a senha temporária é enviado pelo servidor.</Typography>
       </Stack>
       <TableContainer component={Card}><Table>
-        <TableHead><TableRow>{[...['Nome', 'E-mail', 'Permissão', 'Acesso', 'Sócio de', 'Status'], ...(isSuperAdmin ? ['Criar Campanha Meta', 'Fluxo de caixa', 'Editar Google Ads', 'Agência Autônoma'] : []), '2FA', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+        <TableHead><TableRow>{[...['Nome', 'E-mail', 'Permissão', 'Acesso', 'Sócio de', 'Status'], ...(isSuperAdmin ? ['Criar Campanha Meta', 'Fluxo de caixa', 'Editar Google Ads', 'Editar Meta Ads', 'Agência Autônoma'] : []), '2FA', ''].map((h) => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
         <TableBody>{data.users.map((u) => (
           <TableRow key={u.id}>
             <TableCell><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><Avatar sx={avatarSx}>{initials(u.name)}</Avatar><span>{u.name}</span></Stack></TableCell>
@@ -129,13 +132,21 @@ function UsersTab() {
             )}
             {isSuperAdmin && (
               <TableCell>
+                <Tooltip title={u.status === 'disabled' && !u.canEditMetaAds ? 'Usuário desativado não pode receber essa permissão' : 'Libera pausar, ativar e excluir campanhas, conjuntos e anúncios Meta pelo dash (tela Meta Ads) nas contas do usuário. Gestor e Gerente precisam ativar a verificação em duas etapas.'}>
+                  <span><Switch size="small" checked={!!u.canEditMetaAds} disabled={metaEditFlag.isPending || (u.status === 'disabled' && !u.canEditMetaAds)}
+                    onChange={(_, v) => toggleMetaEdit(u, v)} slotProps={{ input: { 'aria-label': `Editar Meta Ads para ${u.name}` } }} /></span>
+                </Tooltip>
+              </TableCell>
+            )}
+            {isSuperAdmin && (
+              <TableCell>
                 <Tooltip title={u.status === 'disabled' && !u.canUseAgency ? 'Usuário desativado não pode receber essa permissão' : 'Libera a Agência Autônoma de Arbitragem (/agencia) para este usuário'}>
                   <span><Switch size="small" checked={!!u.canUseAgency} disabled={agencyFlag.isPending || (u.status === 'disabled' && !u.canUseAgency)}
                     onChange={(_, v) => toggleAgency(u, v)} slotProps={{ input: { 'aria-label': `Agência Autônoma para ${u.name}` } }} /></span>
                 </Tooltip>
               </TableCell>
             )}
-            <TableCell>{u.mfaEnabled ? <Tag tone="pos">Ativo</Tag> : u.mfaRequired ? <Tooltip title="Vai ativar no próximo acesso (obrigatório para Gestor e Gerente que editam Google Ads)"><span><Tag tone="warn">Pendente</Tag></span></Tooltip> : <Typography variant="caption">—</Typography>}</TableCell>
+            <TableCell>{u.mfaEnabled ? <Tag tone="pos">Ativo</Tag> : u.mfaRequired ? <Tooltip title="Vai ativar no próximo acesso (obrigatório para Gestor e Gerente que editam Google Ads ou Meta Ads)"><span><Tag tone="warn">Pendente</Tag></span></Tooltip> : <Typography variant="caption">—</Typography>}</TableCell>
             <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
               {u.status === 'invited' && <Tooltip title="Reenviar convite"><IconButton size="small" aria-label={`Reenviar convite para ${u.name}`} onClick={() => resend.mutate(u.id, { onSuccess: () => setToast(`Convite reenviado para ${u.email}`), onError: (e) => setToast(e instanceof ApiError ? e.message : 'Falhou') })}><ForwardToInboxOutlinedIcon fontSize="small" /></IconButton></Tooltip>}{' '}
               {u.mfaEnabled && <><Tooltip title="Resetar 2FA (perdeu o celular)"><span><IconButton size="small" aria-label={`Resetar 2FA de ${u.name}`} disabled={u.role === 'superadmin' && !isSuperAdmin} onClick={() => setResetMfa(u)}><PhonelinkLockOutlinedIcon fontSize="small" /></IconButton></span></Tooltip>{' '}</>}

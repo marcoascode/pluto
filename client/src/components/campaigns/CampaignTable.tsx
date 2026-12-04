@@ -53,7 +53,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
   const [countries, setCountries] = useState<CampaignRow | null>(null);
   const [saved, setSaved] = useState('');
   // 0.18.20: edição na linha (Google Ads) — quem tem a permissão; Gestor/Gerente confirmam o código se passou de 15 min
-  const { canEditGoogleAds, canMetaCampaigns } = useAuth();
+  const { canEditGoogleAds, canEditMetaAds } = useAuth();
   const qc = useQueryClient();
   const { guard, dialog: mfaDialog } = useMfaStepUp();
   const gadsOn = campaigns.some((c) => c.platform === 'google' && c.gads !== undefined);
@@ -69,7 +69,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
     setSaved(r.status === 'validated' ? 'Modo de teste: o Google Ads validou, mas nada mudou na conta.' : `Campanha ${verb} no Google Ads${r.readError ? ' (confira no próximo sync)' : ''}: ${c.name}`);
     await qc.invalidateQueries({ queryKey: ['campaigns'] });
   };
-  // 0.18.59: o mesmo na Meta, para campanha, conjunto e anúncio (flag can_create_meta_campaigns)
+  // 0.18.59: o mesmo na Meta, para campanha, conjunto e anúncio (0.18.60: flag can_edit_meta_ads)
   const runMeta: MetaRunRow = async (level, c, row, action, confirmName) => {
     const r = await guard(() => (action === 'DELETE' ? metaAdsApi.remove(level, c.id, row.id, confirmName ?? '') : metaAdsApi.setStatus(level, c.id, row.id, action)));
     const [label, g] = META_LABEL[level];
@@ -77,7 +77,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
     setSaved(`${label} ${verb}${g} na Meta${r.readError ? ' (confira no próximo sync)' : ''}: ${row.name}`);
     await Promise.all([qc.invalidateQueries({ queryKey: ['campaigns'] }), qc.invalidateQueries({ queryKey: ['children'] })]);
   };
-  const metaOn = canMetaCampaigns ? runMeta : undefined;
+  const metaOn = canEditMetaAds ? runMeta : undefined;
   const statusMenu = (c: CampaignRow) => (gadsOn && canEditGoogleAds && c.platform === 'google' ? <CampaignStatusMenu c={c} onRun={runStatus} />
     : metaOn && c.platform === 'meta' ? <MetaStatusMenu level="campaign" name={c.name} sub={c.accountName} status={c.status === 'ENABLED' ? 'ACTIVE' : c.status} onRun={(a, n) => metaOn('campaign', c, c, a, n)} /> : null);
   const gadsCells = (c: CampaignRow) => gadsOn ? GADS_HEADERS.map(([f]) => <TableCell key={f} align="right" sx={{ whiteSpace: 'nowrap' }}><GadsCell c={c} field={f} canEdit={canEditGoogleAds} onSave={saveGads} /></TableCell>) : null;

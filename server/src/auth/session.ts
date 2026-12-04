@@ -23,11 +23,13 @@ export interface SessionUser {
   canUseCashflow: boolean;
   /** 0.18.18: libera a edição de campanhas Google Ads pelo dash. Só o SuperAdmin atribui. Exige 2FA ativo. */
   canEditGoogleAds: boolean;
+  /** 0.18.60: libera pausar/ativar/excluir campanha, conjunto e anúncio Meta pelo dash. Só o SuperAdmin atribui. Exige 2FA ativo. */
+  canEditMetaAds: boolean;
   /** 0.18.26: libera a Agência Autônoma de Arbitragem (/agencia). Só o SuperAdmin atribui. */
   canUseAgency: boolean;
   /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
   mfaEnabled: boolean;
-  /** 0.18.19: 2FA obrigatório — Gestor ou Gerente com can_edit_google_ads (Admin e SuperAdmin nunca são obrigados). */
+  /** 0.18.19: 2FA obrigatório — Gestor ou Gerente com can_edit_google_ads ou (0.18.60) can_edit_meta_ads (Admin e SuperAdmin nunca são obrigados). */
   mfaRequired: boolean;
   /** 0.18.18: precisa ativar o 2FA antes de usar o dash (obrigado e ainda não ativou). */
   mfaSetupRequired: boolean;
@@ -45,9 +47,9 @@ declare global {
 
 export const USER_SQL = `
   SELECT u.id::text, u.name, u.email, u.role, u.status, u.must_change_password AS "mustChangePassword", u.is_main_admin AS "isMainAdmin", u.can_create_meta_campaigns AS "canCreateMetaCampaigns", u.can_use_cashflow AS "canUseCashflow",
-         u.can_edit_google_ads AS "canEditGoogleAds", u.can_use_arbitrage_agency AS "canUseAgency", (u.totp_enabled_at IS NOT NULL) AS "mfaEnabled",
-         (u.can_edit_google_ads AND u.role IN ('gestor', 'gerente')) AS "mfaRequired",
-         (u.can_edit_google_ads AND u.role IN ('gestor', 'gerente') AND u.totp_enabled_at IS NULL) AS "mfaSetupRequired",
+         u.can_edit_google_ads AS "canEditGoogleAds", u.can_edit_meta_ads AS "canEditMetaAds", u.can_use_arbitrage_agency AS "canUseAgency", (u.totp_enabled_at IS NOT NULL) AS "mfaEnabled",
+         ((u.can_edit_google_ads OR u.can_edit_meta_ads) AND u.role IN ('gestor', 'gerente')) AS "mfaRequired",
+         ((u.can_edit_google_ads OR u.can_edit_meta_ads) AND u.role IN ('gestor', 'gerente') AND u.totp_enabled_at IS NULL) AS "mfaSetupRequired",
          u.commission_mode AS "commissionMode", u.commission_pct::float AS "commissionPct",
          u.commission_tiers AS "commissionTiers", u.commission_tier_currency AS "commissionTierCurrency",
          COALESCE((SELECT array_agg(su.squad_id::text ORDER BY su.squad_id) FROM squad_users su WHERE su.user_id = u.id), '{}') AS "squadIds",
@@ -106,6 +108,13 @@ export const requireMfaSetupDone = (req: Request, _res: Response, next: NextFunc
 /** 0.18.18: edição de campanhas Google Ads — exige a flag can_edit_google_ads (atribuída só pelo SuperAdmin); Gestor e Gerente também precisam de 2FA ativo. */
 export const requireGoogleAdsEdit = (req: Request, _res: Response, next: NextFunction) => {
   if (!req.user?.canEditGoogleAds) return next(new HttpError(403, 'google_ads_edit_disabled', 'A edição de campanhas Google Ads não está liberada para o seu usuário.'));
+  if (req.user.mfaRequired && !req.user.mfaEnabled) return next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para editar campanhas.'));
+  next();
+};
+
+/** 0.18.60: edição de campanhas Meta Ads (pausar/ativar/excluir) — exige a flag can_edit_meta_ads (atribuída só pelo SuperAdmin); Gestor e Gerente também precisam de 2FA ativo. */
+export const requireMetaAdsEdit = (req: Request, _res: Response, next: NextFunction) => {
+  if (!req.user?.canEditMetaAds) return next(new HttpError(403, 'meta_ads_edit_disabled', 'A edição de campanhas Meta Ads não está liberada para o seu usuário.'));
   if (req.user.mfaRequired && !req.user.mfaEnabled) return next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para editar campanhas.'));
   next();
 };
