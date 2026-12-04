@@ -88,7 +88,6 @@ function SkillEditor({ skill, draft, setDraft }: { skill: ArbSkill; draft: Draft
     }, 400);
     return () => { alive = false; clearTimeout(t); };
   }, [parsedKey, skill.key]);
-  const paramsOk = !!parsed && !paramErrors.length && !checking;
 
   /** Por que não dá para salvar estes quadros agora (null = pode salvar). */
   const blocker = (fields: Field[]): string | null => {
