@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.62
+- **Skills dos agentes · salvar a base padrão e as diretrizes da empresa** (/agencia/skills): o único botão de salvar ficava no fim da página e só era liberado depois de preencher o "Motivo da alteração", sem dizer por quê. Por isso a edição parecia não salvar. Agora cada quadro (**Diretrizes da empresa**, **Base padrão** e **Parâmetros**) tem o próprio botão **Salvar**, que grava só aquele quadro numa versão nova. Ctrl+S dentro do quadro também salva. O botão de baixo salva todos os quadros alterados de uma vez.
+- O **motivo da alteração passou a ser opcional**. Em branco, o histórico anota o que foi alterado (ex.: "Editado na tela de Skills: Base padrão").
+- O texto em edição não se perde mais ao trocar de aba de agente nem ao salvar outro quadro. Quadro com alteração não salva mostra "não salvo", a aba do agente ganha um "•" e o navegador avisa antes de sair da página. Quando não dá para salvar (base vazia, parâmetros com erro), o motivo aparece ao lado do botão.
+
 ## 0.18.61
 - **Editar Google Ads e Meta Ads liberado para todos, sem flag**: quem vê a tela Google Ads edita CPA/ROAS desejado, orçamento e placements e pausa, ativa ou exclui campanhas. Quem vê a tela Meta Ads pausa, ativa ou exclui campanha, conjunto e anúncio. Vale para todo usuário cujo papel tem o módulo, dentro do alcance de contas e domínios dele, como antes. A permissão "Editar Google Ads" saiu de Usuários & Squads, junto com a rota `PUT /admin/users/:id/google-ads-edit`. A coluna `can_edit_google_ads` continua no banco, sem uso. A flag `can_edit_meta_ads` da 0.18.60 foi revertida (a migração `051_meta_ads_edit_flag.sql` saiu), e o botão da Meta deixou de depender de "Criar Campanha Meta", que volta a valer só para a criação automatizada de campanhas.
 - **2FA obrigatório para todo Gestor e Gerente**: como todos podem editar, todo Gestor e Gerente precisa ativar a verificação em duas etapas no próximo acesso (o dash leva para a tela de ativação antes de qualquer outra) e confirmar o código, que vale 15 min, antes de alterar uma campanha. Admin e SuperAdmin continuam sem obrigação.
