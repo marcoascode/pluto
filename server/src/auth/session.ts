@@ -21,13 +21,15 @@ export interface SessionUser {
   canCreateMetaCampaigns: boolean;
   /** 0.18.14: libera o Fluxo de caixa (faturas de cartão). Só o SuperAdmin atribui. */
   canUseCashflow: boolean;
-  /** 0.18.18: libera a edição de campanhas Google Ads pelo dash. Só o SuperAdmin atribui. Exige 2FA ativo. */
+  /** 0.18.61: editar campanhas Google Ads pelo dash — todo usuário com o módulo Google Ads (sem flag). Gestor/Gerente: 2FA. */
   canEditGoogleAds: boolean;
+  /** 0.18.61: pausar/ativar/excluir campanha, conjunto e anúncio Meta — todo usuário com o módulo Meta Ads (sem flag). Gestor/Gerente: 2FA. */
+  canEditMetaAds: boolean;
   /** 0.18.26: libera a Agência Autônoma de Arbitragem (/agencia). Só o SuperAdmin atribui. */
   canUseAgency: boolean;
   /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
   mfaEnabled: boolean;
-  /** 0.18.19: 2FA obrigatório — Gestor ou Gerente com can_edit_google_ads (Admin e SuperAdmin nunca são obrigados). */
+  /** 0.18.61: 2FA obrigatório — todo Gestor e Gerente (todos podem editar campanhas; Admin e SuperAdmin nunca são obrigados). */
   mfaRequired: boolean;
   /** 0.18.18: precisa ativar o 2FA antes de usar o dash (obrigado e ainda não ativou). */
   mfaSetupRequired: boolean;
@@ -45,9 +47,9 @@ declare global {
 
 export const USER_SQL = `
   SELECT u.id::text, u.name, u.email, u.role, u.status, u.must_change_password AS "mustChangePassword", u.is_main_admin AS "isMainAdmin", u.can_create_meta_campaigns AS "canCreateMetaCampaigns", u.can_use_cashflow AS "canUseCashflow",
-         u.can_edit_google_ads AS "canEditGoogleAds", u.can_use_arbitrage_agency AS "canUseAgency", (u.totp_enabled_at IS NOT NULL) AS "mfaEnabled",
-         (u.can_edit_google_ads AND u.role IN ('gestor', 'gerente')) AS "mfaRequired",
-         (u.can_edit_google_ads AND u.role IN ('gestor', 'gerente') AND u.totp_enabled_at IS NULL) AS "mfaSetupRequired",
+         u.can_use_arbitrage_agency AS "canUseAgency", (u.totp_enabled_at IS NOT NULL) AS "mfaEnabled",
+         (u.role IN ('gestor', 'gerente')) AS "mfaRequired",
+         (u.role IN ('gestor', 'gerente') AND u.totp_enabled_at IS NULL) AS "mfaSetupRequired",
          u.commission_mode AS "commissionMode", u.commission_pct::float AS "commissionPct",
          u.commission_tiers AS "commissionTiers", u.commission_tier_currency AS "commissionTierCurrency",
          COALESCE((SELECT array_agg(su.squad_id::text ORDER BY su.squad_id) FROM squad_users su WHERE su.user_id = u.id), '{}') AS "squadIds",
@@ -60,8 +62,11 @@ export const USER_SQL = `
     FROM users u`;
 
 export async function loadUser(id: string): Promise<SessionUser | null> {
-  const u = await one<Omit<SessionUser, 'permissions'>>(`${USER_SQL} WHERE u.id = $1`, [id]);
-  return u ? { ...u, permissions: await capsOf(u.role) } : null;
+  const u = await one<Omit<SessionUser, 'permissions' | 'canEditGoogleAds' | 'canEditMetaAds'>>(`${USER_SQL} WHERE u.id = $1`, [id]);
+  if (!u) return null;
+  const permissions = await capsOf(u.role);
+  // 0.18.61: editar Google Ads / Meta Ads vale para todo usuário que vê o módulo (a flag can_edit_google_ads deixou de ser usada)
+  return { ...u, permissions, canEditGoogleAds: permissions.includes('campaigns.google.view'), canEditMetaAds: permissions.includes('campaigns.meta.view') };
 }
 
 const cookieOpts = () => ({ httpOnly: true, secure: config.session.secure, sameSite: 'lax' as const, path: '/', maxAge: config.session.days * 864e5 });
@@ -99,13 +104,20 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   next();
 }
 
-/** 0.18.18: quem é obrigado a ter 2FA (can_edit_google_ads) e ainda não ativou não usa o dash (só /auth/*, montado antes). */
+/** 0.18.18: quem é obrigado a ter 2FA (0.18.61: todo Gestor e Gerente) e ainda não ativou não usa o dash (só /auth/*, montado antes). */
 export const requireMfaSetupDone = (req: Request, _res: Response, next: NextFunction) =>
   req.user?.mfaSetupRequired ? next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para continuar.')) : next();
 
-/** 0.18.18: edição de campanhas Google Ads — exige a flag can_edit_google_ads (atribuída só pelo SuperAdmin); Gestor e Gerente também precisam de 2FA ativo. */
+/** 0.18.18: edição de campanhas Google Ads. 0.18.61: sem flag — basta o módulo Google Ads; Gestor e Gerente também precisam de 2FA ativo. */
 export const requireGoogleAdsEdit = (req: Request, _res: Response, next: NextFunction) => {
-  if (!req.user?.canEditGoogleAds) return next(new HttpError(403, 'google_ads_edit_disabled', 'A edição de campanhas Google Ads não está liberada para o seu usuário.'));
+  if (!req.user?.canEditGoogleAds) return next(new HttpError(403, 'forbidden_module', 'O módulo Google Ads não está liberado para o seu usuário.'));
+  if (req.user.mfaRequired && !req.user.mfaEnabled) return next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para editar campanhas.'));
+  next();
+};
+
+/** 0.18.61: pausar/ativar/excluir campanha, conjunto e anúncio Meta — sem flag, basta o módulo Meta Ads; Gestor e Gerente também precisam de 2FA ativo. */
+export const requireMetaAdsEdit = (req: Request, _res: Response, next: NextFunction) => {
+  if (!req.user?.canEditMetaAds) return next(new HttpError(403, 'forbidden_module', 'O módulo Meta Ads não está liberado para o seu usuário.'));
   if (req.user.mfaRequired && !req.user.mfaEnabled) return next(new HttpError(403, 'mfa_setup_required', 'Ative a verificação em duas etapas para editar campanhas.'));
   next();
 };

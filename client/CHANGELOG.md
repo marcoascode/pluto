@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.61
+- **Editar Google Ads e Meta Ads liberado para todos, sem flag**: quem vê a tela Google Ads edita CPA/ROAS desejado, orçamento e placements e pausa, ativa ou exclui campanhas. Quem vê a tela Meta Ads pausa, ativa ou exclui campanha, conjunto e anúncio. Vale para todo usuário cujo papel tem o módulo, dentro do alcance de contas e domínios dele, como antes. A permissão "Editar Google Ads" saiu de Usuários & Squads, junto com a rota `PUT /admin/users/:id/google-ads-edit`. A coluna `can_edit_google_ads` continua no banco, sem uso. A flag `can_edit_meta_ads` da 0.18.60 foi revertida (a migração `051_meta_ads_edit_flag.sql` saiu), e o botão da Meta deixou de depender de "Criar Campanha Meta", que volta a valer só para a criação automatizada de campanhas.
+- **2FA obrigatório para todo Gestor e Gerente**: como todos podem editar, todo Gestor e Gerente precisa ativar a verificação em duas etapas no próximo acesso (o dash leva para a tela de ativação antes de qualquer outra) e confirmar o código, que vale 15 min, antes de alterar uma campanha. Admin e SuperAdmin continuam sem obrigação.
+
 ## 0.18.59
 - **Meta Ads · pausar, ativar ou excluir pela tela** (como no Google Ads): na tela Meta Ads, o botão à esquerda do nome abre o menu **Pausar / Ativar / Excluir** da **campanha**, do **conjunto** (ad set) e do **anúncio** (abra a campanha e o conjunto pela seta). Verde = ativo, amarelo = pausado, cinza = ativo mas com a campanha ou o conjunto acima pausado. Toda ação pede confirmação; excluir é definitivo na Meta e pede o nome digitado. Depois de enviar, o Pluto relê o status na Meta e atualiza a tela.
 - Só para quem tem a permissão **Criar campanhas Meta** (`can_create_meta_campaigns`, atribuída pelo SuperAdmin), dentro do alcance de contas/domínios do usuário. Mesmo limite de alterações por hora do Google Ads e o mesmo pedido do código de 2 etapas quando exigido.
