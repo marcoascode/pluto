@@ -1,4 +1,4 @@
-import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Snackbar, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Badge, Box, Button, Card, CardContent, Chip, CircularProgress, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Snackbar, Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Typography } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import NetworkCheckRoundedIcon from '@mui/icons-material/NetworkCheckRounded';
@@ -6,9 +6,9 @@ import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
 import QuizOutlinedIcon from '@mui/icons-material/QuizOutlined';
 import { useState, type ReactNode } from 'react';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
-import { useAdminMutation, useAgencyOptions, useAgencySite } from '@/hooks/queries';
+import { useAdminMutation, useAgencyActivity, useAgencyOptions, useAgencySite } from '@/hooks/queries';
 import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
@@ -23,7 +23,11 @@ import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from '
  * Tudo o que a empresa providencia na Fase 0 fica aqui; o checklist ao lado mostra o que falta e o resultado dos testes.
  * Segredos (Application Password, token do System User, chaves do provedor de imagem e do Claude) nunca voltam do servidor:
  * o campo vazio mantém o valor salvo.
+ * 0.18.56 · duas abas: "Atividade dos agentes" (o que os agentes fizeram e o que espera revisão) e "Configuração do site"
+ * (cadastro, credenciais e checklist). A aba fica na URL (?aba=atividade|configuracao); sem ela, site em operação abre
+ * na atividade e os demais na configuração.
  */
+type TabKey = 'atividade' | 'configuracao';
 type Form = {
   gamAccountId: string; niche: ArbNiche; languages: string[]; targetGeos: string; publenoConfirmed: boolean;
   wpUrl: string; wpUsername: string; wpAppPassword: string;
@@ -97,6 +101,12 @@ function SiteEditor({ site }: { site: ArbSite }) {
   const tf = { size: 'small' as const, fullWidth: true, disabled: ro };
   const secretHelp = (has: boolean) => (has ? 'Salvo. Deixe em branco para manter; preencha para trocar.' : 'Ainda não informado.');
   const domainRevShare = opt?.domains.find((d) => d.id === site.domainId)?.revShare;
+  const [params, setParams] = useSearchParams();
+  const tab: TabKey = params.get('aba') === 'atividade' || params.get('aba') === 'configuracao' ? (params.get('aba') as TabKey) : site.status === 'active' ? 'atividade' : 'configuracao';
+  const setTab = (t: TabKey) => setParams((x) => { const n = new URLSearchParams(x); n.set('aba', t); return n; }, { replace: true });
+  const { data: activity } = useAgencyActivity(site.id);
+  const toReview = activity?.tasks.filter((t) => t.status === 'review').length ?? 0;
+  const isConfig = tab === 'configuracao';
 
   return (
     <>
@@ -105,17 +115,26 @@ function SiteEditor({ site }: { site: ArbSite }) {
         right={<>
           <Button component={RouterLink} to={`/agencia/sites/${site.id}/rewarded`} startIcon={<QuizOutlinedIcon />}>Rewarded das LPs</Button>
           {isSuperAdmin && <>
-          <Button variant="outlined" startIcon={check.isPending ? <CircularProgress size={16} /> : <NetworkCheckRoundedIcon />} disabled={busy} onClick={() => doCheck()}>Testar conexões</Button>
+          {isConfig && <Button variant="outlined" startIcon={check.isPending ? <CircularProgress size={16} /> : <NetworkCheckRoundedIcon />} disabled={busy} onClick={() => doCheck()}>Testar conexões</Button>}
           {site.status === 'active'
             ? <Button variant="outlined" color="warning" startIcon={<PauseRoundedIcon />} disabled={busy} onClick={() => doStatus('paused')}>Pausar</Button>
             : <Button variant="contained" color="success" startIcon={<PlayArrowRoundedIcon />} disabled={busy || !site.ready || dirty} onClick={() => doStatus('active')}
                 title={!site.ready ? 'Complete o checklist para colocar o site em operação' : dirty ? 'Salve as alterações antes' : ''}>Colocar em operação</Button>}
-          <Button variant="contained" disabled={!dirty || busy} onClick={() => doSave()}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>
+          {(isConfig || dirty) && <Button variant="contained" disabled={!dirty || busy} onClick={() => doSave()}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>}
           </>}
         </>} />
       <RiskHolds site={site} canRelease={isSuperAdmin} />
 
-      <Grid container spacing={1.75}>
+      <Tabs value={tab} onChange={(_, v: TabKey) => setTab(v)} variant="scrollable" allowScrollButtonsMobile
+        sx={{ mb: 1.75, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none' } }}>
+        <Tab value="atividade" label={<Badge color="warning" badgeContent={toReview} sx={{ '& .MuiBadge-badge': { right: -14 } }}>Atividade dos agentes</Badge>} sx={{ pr: toReview ? 3.5 : undefined }} />
+        <Tab value="configuracao" label={<Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}><span>Configuração do site</span>
+          {p.done < p.total && <Chip size="small" label={`${p.done}/${p.total}`} color="warning" variant="outlined" sx={{ height: 20 }} />}{dirty && <Chip size="small" label="não salvo" color="warning" sx={{ height: 20 }} />}</Stack>} />
+      </Tabs>
+
+      {tab === 'atividade' && <AgencyActivity siteId={site.id} siteActive={site.status === 'active'} />}
+
+      {isConfig && <Grid container spacing={1.75}>
         <Grid size={{ xs: 12, lg: 8 }}>
           <Stack spacing={1.75}>
             <Section title="Site e monetização">
@@ -209,10 +228,8 @@ function SiteEditor({ site }: { site: ArbSite }) {
               <Grid size={{ xs: 12, sm: 3 }}><TextField {...tf} label="ROI mínimo" value={f.minRoiPct} onChange={(e) => set('minRoiPct', e.target.value)} inputMode="decimal" slotProps={{ input: { endAdornment: <InputAdornment position="end">%</InputAdornment> } }} helperText="Abaixo disso a campanha é encerrada" /></Grid>
               <Grid size={{ xs: 12, sm: 3 }}><TextField {...tf} label="Orçamento de teste" value={f.testBudgetBrl} onChange={(e) => set('testBudgetBrl', e.target.value)} inputMode="decimal" slotProps={{ input: { startAdornment: <InputAdornment position="start">R$</InputAdornment> } }} helperText="Por conjunto, por dia" /></Grid>
               <Grid size={12}><TextField {...tf} multiline minRows={2} label="Observações" value={f.notes} onChange={(e) => set('notes', e.target.value)} /></Grid>
-              <Grid size={12}><Typography variant="caption">Regra de encerramento: os criativos de maior custo são desativados um a um até sobrar um; a campanha é encerrada quando o ROI médio fica abaixo do ROI mínimo. A estrutura das campanhas é decidida pelo agente (ajustável em Skills dos agentes).</Typography></Grid>
+              <Grid size={12}><Typography variant="caption">Otimização: primeiro o corte por custo (anúncio que gasta sem receber clique ou com CPC alto é pausado na hora); depois, abaixo do ROI mínimo, os criativos de maior custo são desativados um a um até sobrar um, e a campanha é encerrada quando o ROI médio continua abaixo do mínimo. Valores e estrutura das campanhas ajustáveis em Skills dos agentes.</Typography></Grid>
             </Section>
-
-            <AgencyActivity siteId={site.id} siteActive={site.status === 'active'} />
 
             {isSuperAdmin && <Box><Button color="error" startIcon={<DeleteOutlineRoundedIcon />} onClick={() => setDel(true)}>Remover site da Agência</Button></Box>}
           </Stack>
@@ -234,7 +251,7 @@ function SiteEditor({ site }: { site: ArbSite }) {
             {dirty && <Alert severity="warning" variant="outlined" sx={{ mt: 2 }}>Há alterações não salvas. "Testar conexões" salva antes de testar.</Alert>}
           </CardContent></Card>
         </Grid>
-      </Grid>
+      </Grid>}
 
       <ConfirmDialog open={del} title={`Remover ${site.hostname} da Agência?`} busy={remove.isPending} confirmLabel="Remover"
         onConfirm={() => remove.mutate(site.id, { onSuccess: () => navigate('/agencia/sites'), onError: (e) => setToast(errMsg(e, 'Não foi possível remover.')) })} onClose={() => setDel(false)}>

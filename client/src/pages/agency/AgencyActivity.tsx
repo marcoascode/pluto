@@ -16,6 +16,8 @@ import { errMsg } from './shared';
  * 0.18.39 · Atividade dos agentes de um site (dentro de /agencia/sites/:id).
  * Orquestrador (a cada 15 min) e Otimizador (a cada hora) rodam no agendador; aqui ficam a fila de tarefas que o
  * Orquestrador abriu, o que cada agente decidiu e as ações do Otimizador na Meta.
+ * 0.18.56 · fica na aba "Atividade dos agentes" do site, em cartões separados: agentes, o que aguarda revisão, fila,
+ * ações do Otimizador e registro de decisões.
  */
 const AGENT_LABEL: Record<string, string> = { orchestrator: 'Orquestrador', optimizer: 'Otimizador', 'media-buyer': 'Gestor de mídia', 'risk-guardian': 'Guardião de risco', content: 'Cadeia de conteúdo', writer: 'Redator', 'keyword-research': 'Pesquisa de palavras-chave' };
 const TASK_STATUS: Record<ArbTaskStatus, { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
@@ -50,105 +52,128 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
   });
   const doTask = (t: ArbTask, status: Exclude<ArbTaskStatus, 'failed' | 'review'>) => setTask.mutate({ id: t.id, status }, { onError: (e) => setMsg(errMsg(e, 'Não foi possível alterar a tarefa.')) });
 
+  if (error) return <ErrorBox error={error} retry={() => refetch()} />;
+  if (isLoading || !data) return <Card><CardContent><CircularProgress size={20} /></CardContent></Card>;
+  const inReview = data.tasks.filter((t) => t.status === 'review');
+  const others = data.tasks.filter((t) => t.status !== 'review');
+  const table = { siteId, isSuperAdmin, busy: setTask.isPending, onTask: doTask, onMsg: setMsg };
+
   return (
-    <Card><CardContent>
-      <Typography variant="h3" sx={{ mb: 0.5 }}>Atividade dos agentes</Typography>
-      <Typography variant="caption" component="div" sx={{ mb: 1.5 }}>
-        O Orquestrador mantém o portfólio de testes do site e abre tarefas para os outros agentes; a cadeia de conteúdo pesquisa pautas e escreve as LPs, que você revisa e publica no WordPress; o Gestor de mídia escreve os anúncios, gera as imagens e, depois da sua aprovação, cria a campanha na Meta; o Otimizador pausa o anúncio de maior gasto
-        e encerra a campanha quando o ROI fica abaixo do mínimo, e escala (aumenta o orçamento ou duplica a campanha) quando o ROI passa do ROI de escala. Parâmetros em <Box component={RouterLink} to="/agencia/skills" sx={{ color: 'inherit' }}>Skills dos agentes</Box>.
-      </Typography>
-      {!siteActive && <Alert severity="info" variant="outlined" sx={{ mb: 1.5 }}>O site não está em operação: os agentes não agem nele.</Alert>}
-      {msg && <Alert severity="info" variant="outlined" onClose={() => setMsg('')} sx={{ mb: 1.5 }}>{msg}</Alert>}
-      {error ? <ErrorBox error={error} retry={() => refetch()} /> : isLoading || !data ? <CircularProgress size={20} /> : (
-        <Stack spacing={2}>
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
-            {data.jobs.map((j) => (
-              <Box key={j.id} sx={{ flex: '1 1 220px', border: 1, borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
-                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{JOB_LABEL[j.id]}</Typography>
-                  {isSuperAdmin && <Button size="small" startIcon={<PlayArrowRoundedIcon />} disabled={run.isPending || !j.enabled} onClick={() => doRun(j.id)}>Rodar agora</Button>}
-                </Stack>
-                <Typography variant="caption" component="div">
-                  {!j.enabled ? 'Desligado no agendador.' : `A cada ${j.everyMinutes} min · última execução ${j.lastRunAt ? relTime(j.lastRunAt) : 'ainda não houve'}${j.lastStatus === 'failed' ? ' (falhou)' : ''}`}
-                </Typography>
-                {j.lastMessage && <Typography variant="caption" component="div" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{j.lastMessage}</Typography>}
-                {j.id === 'agency.content' && isSuperAdmin && siteActive && <Button size="small" variant="outlined" sx={{ mt: 0.75 }} disabled={topic.isPending || !j.enabled} onClick={doTopic}>{topic.isPending ? 'Pedindo…' : 'Pedir pauta agora'}</Button>}
-              </Box>
-            ))}
-          </Stack>
+    <Stack spacing={1.75}>
+      {!siteActive && <Alert severity="info" variant="outlined">O site não está em operação: os agentes não agem nele.</Alert>}
+      {msg && <Alert severity="info" variant="outlined" onClose={() => setMsg('')}>{msg}</Alert>}
 
-          <Box>
-            <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>Fila de tarefas</Typography>
-            {!data.tasks.length ? <Typography variant="caption">Nenhuma tarefa ainda.</Typography> : (
-              <Box sx={{ overflowX: 'auto' }}><Table size="small">
-                <TableHead><TableRow><TableCell>Tarefa</TableCell><TableCell>Agente</TableCell><TableCell>Situação</TableCell><TableCell>Aberta</TableCell>{isSuperAdmin && <TableCell align="right">Ações</TableCell>}</TableRow></TableHead>
-                <TableBody>{data.tasks.map((t) => {
-                  const open = t.status === 'pending' || t.status === 'in_progress' || t.status === 'review';
-                  // 0.18.50: a revisão (anúncios ou LP) ocupa uma linha inteira abaixo da tarefa, sem esticar as colunas
-                  const review = (t.kind === 'new_test' && t.drafts.length > 0) || (t.kind === 'new_lp' && !!t.lp);
-                  return (
-                    <Fragment key={t.id}>
-                    <TableRow sx={review ? { '& > td': { borderBottom: 0 } } : undefined}>
-                      <TableCell sx={{ minWidth: 260, whiteSpace: 'normal' }}>
-                        <Typography variant="body2">#{t.id} · {t.title}</Typography>
-                        <TaskDetail t={t} />
-                        {t.error && <Typography variant="caption" component="div" color="error" sx={{ overflowWrap: 'anywhere' }}>{t.error}</Typography>}
-                        {t.result?.metaCampaignId && <Typography variant="caption" component="div" color="success.main">Campanha {t.result.metaCampaignId} · início {t.result.startTime}</Typography>}
-                      </TableCell>
-                      <TableCell>{AGENT_LABEL[t.agent] ?? t.agent}</TableCell>
-                      <TableCell><Chip size="small" label={TASK_STATUS[t.status].label} color={TASK_STATUS[t.status].color} variant="outlined" /></TableCell>
-                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(t.createdAt)}</TableCell>
-                      {isSuperAdmin && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{open && <>
-                        {t.status === 'pending' && <Button size="small" disabled={setTask.isPending} onClick={() => doTask(t, 'in_progress')}>Assumir</Button>}
-                        {t.status !== 'review' && <Button size="small" color="success" disabled={setTask.isPending} onClick={() => doTask(t, 'done')}>Concluir</Button>}
-                        <Button size="small" color="inherit" disabled={setTask.isPending} onClick={() => doTask(t, 'cancelled')}>Cancelar</Button>
-                      </>}</TableCell>}
-                    </TableRow>
-                    {review && <TableRow><TableCell colSpan={isSuperAdmin ? 5 : 4} sx={{ pt: 0, whiteSpace: 'normal' }}>
-                      {/* largura 0 + mínimo 100%: o conteúdo da revisão quebra as linhas em vez de alargar a tabela */}
-                      <Box sx={{ width: 0, minWidth: '100%' }}>
-                        {t.kind === 'new_test' ? <AdReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} /> : <LpReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={setMsg} />}
-                      </Box>
-                    </TableCell></TableRow>}
-                    </Fragment>
-                  );
-                })}</TableBody>
-              </Table></Box>
-            )}
-          </Box>
-
-          {data.actions.length > 0 && <Box>
-            <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>Ações do Otimizador</Typography>
-            <Stack spacing={0.75} divider={<Divider flexItem />}>{data.actions.map((a) => (
-              <Box key={a.id}>
-                <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
-                  <Chip size="small" variant="outlined" label={ACTION_LABEL[a.action]}
-                    color={a.status === 'ok' ? 'success' : a.status === 'failed' ? 'error' : 'default'} />
-                  {a.status === 'suggested' && <Chip size="small" label="só sugestão" />}
-                  <Typography variant="caption">{fmtDate(a.createdAt)} · campanha {a.metaCampaignId}{a.metaAdId ? ` · anúncio ${a.metaAdId}` : ''}</Typography>
-                </Stack>
-                <Typography variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>{a.reason}{a.error ? ` · Erro: ${a.error}` : ''}</Typography>
-              </Box>
-            ))}</Stack>
-          </Box>}
-
-          <Box>
-            <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.75 }}>Decisões e avisos</Typography>
-            {!data.events.length ? <Typography variant="caption">Nada registrado ainda. A primeira execução acontece em até 15 minutos depois que o site entra em operação.</Typography> : (
-              <Stack spacing={0.75} sx={{ maxHeight: 360, overflowY: 'auto' }}>{data.events.map((e) => (
-                <Stack key={e.id} direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
-                  <Chip size="small" variant="outlined" label={LEVEL[e.level].label} color={LEVEL[e.level].color} sx={{ minWidth: 52 }} />
-                  <Box sx={{ minWidth: 0 }}>
-                    <Typography variant="caption" component="div" color="text.secondary">{fmtDate(e.createdAt)} · {AGENT_LABEL[e.agent] ?? e.agent}</Typography>
-                    <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{e.message}</Typography>
-                  </Box>
-                </Stack>
-              ))}</Stack>
-            )}
-          </Box>
+      <Card><CardContent>
+        <Typography variant="h3" sx={{ mb: 0.5 }}>Agentes</Typography>
+        <Typography variant="caption" component="div" sx={{ mb: 1.5 }}>
+          Quando cada agente rodou e o que encontrou. Regras e parâmetros em <Box component={RouterLink} to="/agencia/skills" sx={{ color: 'inherit' }}>Skills dos agentes</Box>.
+        </Typography>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
+          {data.jobs.map((j) => (
+            <Box key={j.id} sx={{ flex: { md: '1 1 220px' }, border: 1, borderColor: 'divider', borderRadius: 1, p: 1.25, minWidth: 0 }}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{JOB_LABEL[j.id]}</Typography>
+                {isSuperAdmin && <Button size="small" startIcon={<PlayArrowRoundedIcon />} disabled={run.isPending || !j.enabled} onClick={() => doRun(j.id)}>Rodar agora</Button>}
+              </Stack>
+              <Typography variant="caption" component="div">
+                {!j.enabled ? 'Desligado no agendador.' : `A cada ${j.everyMinutes} min · última execução ${j.lastRunAt ? relTime(j.lastRunAt) : 'ainda não houve'}${j.lastStatus === 'failed' ? ' (falhou)' : ''}`}
+              </Typography>
+              {j.lastMessage && <Typography variant="caption" component="div" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{j.lastMessage}</Typography>}
+              {j.id === 'agency.content' && isSuperAdmin && siteActive && <Button size="small" variant="outlined" sx={{ mt: 0.75 }} disabled={topic.isPending || !j.enabled} onClick={doTopic}>{topic.isPending ? 'Pedindo…' : 'Pedir pauta agora'}</Button>}
+            </Box>
+          ))}
         </Stack>
-      )}
-    </CardContent></Card>
+      </CardContent></Card>
+
+      {inReview.length > 0 && <Card sx={{ borderColor: 'warning.main' }}><CardContent>
+        <Typography variant="h3" sx={{ mb: 0.5 }}>Aguardando sua revisão ({inReview.length})</Typography>
+        <Typography variant="caption" component="div" sx={{ mb: 1 }}>LPs para publicar no WordPress e anúncios para publicar na Meta. Nada vai ao ar sem a sua aprovação.</Typography>
+        <TaskTable tasks={inReview} {...table} />
+      </CardContent></Card>}
+
+      <Card><CardContent>
+        <Typography variant="h3" sx={{ mb: 0.5 }}>Fila de tarefas</Typography>
+        <Typography variant="caption" component="div" sx={{ mb: 1 }}>Tarefas que o Orquestrador abriu para os outros agentes (pautas, LPs e testes de campanha).</Typography>
+        {!others.length ? <Typography variant="caption">{inReview.length ? 'Nenhuma outra tarefa.' : 'Nenhuma tarefa ainda.'}</Typography> : <TaskTable tasks={others} {...table} />}
+      </CardContent></Card>
+
+      <Card><CardContent>
+        <Typography variant="h3" sx={{ mb: 0.5 }}>Ações do Otimizador na Meta</Typography>
+        <Typography variant="caption" component="div" sx={{ mb: 1 }}>Cortes por custo, anúncios pausados por ROI, campanhas encerradas e escalas, com os números que motivaram cada decisão.</Typography>
+        {!data.actions.length ? <Typography variant="caption">Nenhuma ação ainda.</Typography> : (
+          <Stack spacing={0.75} divider={<Divider flexItem />}>{data.actions.map((a) => (
+            <Box key={a.id}>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+                <Chip size="small" variant="outlined" label={ACTION_LABEL[a.action]}
+                  color={a.status === 'ok' ? 'success' : a.status === 'failed' ? 'error' : 'default'} />
+                {a.status === 'suggested' && <Chip size="small" label="só sugestão" />}
+                <Typography variant="caption">{fmtDate(a.createdAt)} · campanha {a.metaCampaignId}{a.metaAdId ? ` · anúncio ${a.metaAdId}` : ''}</Typography>
+              </Stack>
+              <Typography variant="caption" component="div" sx={{ overflowWrap: 'anywhere' }}>{a.reason}{a.error ? ` · Erro: ${a.error}` : ''}</Typography>
+            </Box>
+          ))}</Stack>
+        )}
+      </CardContent></Card>
+
+      <Card><CardContent>
+        <Typography variant="h3" sx={{ mb: 0.5 }}>Decisões e avisos</Typography>
+        <Typography variant="caption" component="div" sx={{ mb: 1 }}>O registro de cada agente: o que decidiu, o que esperou e o que impediu uma ação.</Typography>
+        {!data.events.length ? <Typography variant="caption">Nada registrado ainda. A primeira execução acontece em até 15 minutos depois que o site entra em operação.</Typography> : (
+          <Stack spacing={0.75} sx={{ maxHeight: 420, overflowY: 'auto' }}>{data.events.map((e) => (
+            <Stack key={e.id} direction="row" spacing={1} sx={{ alignItems: 'flex-start' }}>
+              <Chip size="small" variant="outlined" label={LEVEL[e.level].label} color={LEVEL[e.level].color} sx={{ minWidth: 52 }} />
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="caption" component="div" color="text.secondary">{fmtDate(e.createdAt)} · {AGENT_LABEL[e.agent] ?? e.agent}</Typography>
+                <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{e.message}</Typography>
+              </Box>
+            </Stack>
+          ))}</Stack>
+        )}
+      </CardContent></Card>
+    </Stack>
+  );
+}
+
+/** Tabela de tarefas; a revisão (anúncios ou LP) ocupa uma linha inteira abaixo da tarefa. */
+function TaskTable({ tasks, siteId, isSuperAdmin, busy, onTask, onMsg }: {
+  tasks: ArbTask[]; siteId: string; isSuperAdmin: boolean; busy: boolean;
+  onTask: (t: ArbTask, status: Exclude<ArbTaskStatus, 'failed' | 'review'>) => void; onMsg: (m: string) => void;
+}) {
+  return (
+    <Box sx={{ overflowX: 'auto' }}><Table size="small">
+      <TableHead><TableRow><TableCell>Tarefa</TableCell><TableCell>Agente</TableCell><TableCell>Situação</TableCell><TableCell>Aberta</TableCell>{isSuperAdmin && <TableCell align="right">Ações</TableCell>}</TableRow></TableHead>
+      <TableBody>{tasks.map((t) => {
+        const open = t.status === 'pending' || t.status === 'in_progress' || t.status === 'review';
+        // 0.18.50: a revisão (anúncios ou LP) ocupa uma linha inteira abaixo da tarefa, sem esticar as colunas
+        const review = (t.kind === 'new_test' && t.drafts.length > 0) || (t.kind === 'new_lp' && !!t.lp);
+        return (
+          <Fragment key={t.id}>
+          <TableRow sx={review ? { '& > td': { borderBottom: 0 } } : undefined}>
+            <TableCell sx={{ minWidth: 260, whiteSpace: 'normal' }}>
+              <Typography variant="body2">#{t.id} · {t.title}</Typography>
+              <TaskDetail t={t} />
+              {t.error && <Typography variant="caption" component="div" color="error" sx={{ overflowWrap: 'anywhere' }}>{t.error}</Typography>}
+              {t.result?.metaCampaignId && <Typography variant="caption" component="div" color="success.main">Campanha {t.result.metaCampaignId} · início {t.result.startTime}</Typography>}
+            </TableCell>
+            <TableCell>{AGENT_LABEL[t.agent] ?? t.agent}</TableCell>
+            <TableCell><Chip size="small" label={TASK_STATUS[t.status].label} color={TASK_STATUS[t.status].color} variant="outlined" /></TableCell>
+            <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(t.createdAt)}</TableCell>
+            {isSuperAdmin && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{open && <>
+              {t.status === 'pending' && <Button size="small" disabled={busy} onClick={() => onTask(t, 'in_progress')}>Assumir</Button>}
+              {t.status !== 'review' && <Button size="small" color="success" disabled={busy} onClick={() => onTask(t, 'done')}>Concluir</Button>}
+              <Button size="small" color="inherit" disabled={busy} onClick={() => onTask(t, 'cancelled')}>Cancelar</Button>
+            </>}</TableCell>}
+          </TableRow>
+          {review && <TableRow><TableCell colSpan={isSuperAdmin ? 5 : 4} sx={{ pt: 0, whiteSpace: 'normal' }}>
+            {/* largura 0 + mínimo 100%: o conteúdo da revisão quebra as linhas em vez de alargar a tabela */}
+            <Box sx={{ width: 0, minWidth: '100%' }}>
+              {t.kind === 'new_test' ? <AdReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={onMsg} /> : <LpReview t={t} siteId={siteId} canAct={isSuperAdmin} onMsg={onMsg} />}
+            </Box>
+          </TableCell></TableRow>}
+          </Fragment>
+        );
+      })}</TableBody>
+    </Table></Box>
   );
 }
 
