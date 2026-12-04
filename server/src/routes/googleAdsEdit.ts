@@ -1,6 +1,6 @@
 /**
  * 0.18.20 · Edição de campanhas Google Ads pelo dash — Etapa 2: CPA/ROAS desejado e orçamento.
- * Montado em /google-ads com requireGoogleAdsEdit (flag can_edit_google_ads + 2FA ativo para Gestor/Gerente) e
+ * Montado em /google-ads com requireGoogleAdsEdit (0.18.61: todo usuário com o módulo Google Ads, sem flag; 2FA ativo para Gestor/Gerente) e
  * requireFreshMfa (código com menos de 15 min para Gestor/Gerente). Aqui ainda se confere, no servidor:
  *  - a campanha está no alcance do usuário (mesma regra das telas: Gestor só nas contas dele — 0.17);
  *  - no máximo GOOGLE_ADS_EDIT_PER_HOUR alterações por usuário por hora;

@@ -99,13 +99,11 @@ export interface User {
   canCreateMetaCampaigns?: boolean;
   /** 0.18.14: Fluxo de caixa (faturas de cartão). Só o SuperAdmin atribui. */
   canUseCashflow?: boolean;
-  /** 0.18.18: edição de campanhas Google Ads pelo dash. Só o SuperAdmin atribui; exige 2FA ativo. */
-  canEditGoogleAds?: boolean;
   /** 0.18.26: Agência Autônoma de Arbitragem (/agencia). Só o SuperAdmin atribui. */
   canUseAgency?: boolean;
   /** 0.18.18: verificação em duas etapas (Google Authenticator) ativa. */
   mfaEnabled?: boolean;
-  /** 0.18.19: 2FA obrigatório (Gestor ou Gerente com canEditGoogleAds; Admin e SuperAdmin nunca). */
+  /** 0.18.19: 2FA obrigatório (0.18.61: todo Gestor e Gerente; Admin e SuperAdmin nunca). */
   mfaRequired?: boolean;
   /** 0.18.18: precisa ativar o 2FA antes de usar o dash. */
   mfaSetupRequired?: boolean;

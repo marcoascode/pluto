@@ -1,8 +1,8 @@
 /**
  * 0.18.59 · Meta Ads pelo dash: pausar / ativar / excluir campanha, conjunto (ad set) e anúncio — menu à esquerda do
  * nome na tela /meta-ads, como o da tela Google Ads (0.18.24).
- * Montado em /meta-ads com requireMetaCampaigns (flag can_create_meta_campaigns, atribuída só pelo SuperAdmin) e
- * requireFreshMfa. Aqui ainda se confere, no servidor:
+ * Montado em /meta-ads com requireMetaAdsEdit (0.18.61: todo usuário com o módulo Meta Ads, sem flag; 2FA ativo para Gestor/Gerente)
+ * e requireFreshMfa (código com menos de 15 min para Gestor/Gerente). Aqui ainda se confere, no servidor:
  *  - o módulo Meta Ads liberado no papel e a campanha no alcance do usuário (mesma regra das telas);
  *  - o conjunto/anúncio pertence à campanha informada;
  *  - no máximo GOOGLE_ADS_EDIT_PER_HOUR alterações por usuário por hora (o mesmo limite do Google Ads);

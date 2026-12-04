@@ -1,6 +1,6 @@
 /**
  * 0.18.18 · Verificação em duas etapas (Google Authenticator / TOTP).
- *  - Ativação (obrigatória para quem pode editar campanhas Google Ads: o AppShell manda para cá antes de qualquer tela).
+ *  - Ativação (0.18.61: obrigatória para todo Gestor e Gerente, que editam campanhas Google Ads e Meta Ads: o AppShell manda para cá antes de qualquer tela).
  *  - Depois de ativo: códigos de recuperação restantes e desativar (só quem não é obrigado). 0.18.25: o login sempre pede o código.
  * Tela fora do AppShell (como o Login), para funcionar enquanto o servidor bloqueia o resto do dash (403 mfa_setup_required).
  */

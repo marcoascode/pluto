@@ -213,24 +213,8 @@ usersRouter.put('/users/:id/cashflow', requireSuperAdmin, async (req, res) => {
   res.json(await loadUser(uid));
 });
 
-/**
- * 0.18.18: libera/revoga a edição de campanhas Google Ads pelo dash (CPA/ROAS desejado, orçamento, placements).
- * EXCLUSIVO do SuperAdmin (Admin recebe 403). Gestor e Gerente que recebem a permissão são obrigados a ativar o 2FA no próximo acesso.
- */
-usersRouter.put('/users/:id/google-ads-edit', requireSuperAdmin, async (req, res) => {
-  const uid = parse(id, req.params.id);
-  const b = parse(z.object({ enabled: z.boolean() }), req.body);
-  await assertAdminUser(req, uid);
-  const t = await loadUser(uid);
-  if (!t) throw notFound('Usuário não encontrado.');
-  if (b.enabled && t.status === 'disabled') throw conflict('disabled', 'Usuário desativado não pode receber essa permissão.');
-  await tx(async (c) => {
-    await c.query(`UPDATE users SET can_edit_google_ads = $2, google_ads_edit_granted_by = $3, google_ads_edit_granted_at = now(), updated_at = now() WHERE id = $1`,
-      [uid, b.enabled, req.user!.id]);
-    if (b.enabled !== t.canEditGoogleAds) await logSecurity(uid, b.enabled ? 'google_ads_edit_granted' : 'google_ads_edit_revoked', { actorId: req.user!.id, ip: req.ip }, c);
-  });
-  res.json(await loadUser(uid));
-});
+/* 0.18.61: a rota PUT /users/:id/google-ads-edit saiu — editar Google Ads e Meta Ads vale para todo usuário com o módulo (sem flag).
+   A coluna users.can_edit_google_ads fica no banco, sem uso. */
 
 /**
  * 0.18.18: "Resetar 2FA" de quem perdeu o celular (Admin e SuperAdmin; Admin só nos usuários que ele vê e nunca num SuperAdmin).
