@@ -233,25 +233,6 @@ usersRouter.put('/users/:id/google-ads-edit', requireSuperAdmin, async (req, res
 });
 
 /**
- * 0.18.60: libera/revoga a edição de campanhas Meta Ads pelo dash (pausar/ativar/excluir campanha, conjunto e anúncio).
- * EXCLUSIVO do SuperAdmin (Admin recebe 403). Gestor e Gerente que recebem a permissão são obrigados a ativar o 2FA no próximo acesso.
- */
-usersRouter.put('/users/:id/meta-ads-edit', requireSuperAdmin, async (req, res) => {
-  const uid = parse(id, req.params.id);
-  const b = parse(z.object({ enabled: z.boolean() }), req.body);
-  await assertAdminUser(req, uid);
-  const t = await loadUser(uid);
-  if (!t) throw notFound('Usuário não encontrado.');
-  if (b.enabled && t.status === 'disabled') throw conflict('disabled', 'Usuário desativado não pode receber essa permissão.');
-  await tx(async (c) => {
-    await c.query(`UPDATE users SET can_edit_meta_ads = $2, meta_ads_edit_granted_by = $3, meta_ads_edit_granted_at = now(), updated_at = now() WHERE id = $1`,
-      [uid, b.enabled, req.user!.id]);
-    if (b.enabled !== t.canEditMetaAds) await logSecurity(uid, b.enabled ? 'meta_ads_edit_granted' : 'meta_ads_edit_revoked', { actorId: req.user!.id, ip: req.ip }, c);
-  });
-  res.json(await loadUser(uid));
-});
-
-/**
  * 0.18.18: "Resetar 2FA" de quem perdeu o celular (Admin e SuperAdmin; Admin só nos usuários que ele vê e nunca num SuperAdmin).
  * Apaga o segredo e os códigos de recuperação e encerra as sessões; no próximo login a pessoa ativa de novo. Fica no registro.
  */

@@ -19,7 +19,7 @@ export const RECOVERY_CODES = 6;
 
 export type SecurityEvent =
   | 'mfa_enabled' | 'mfa_disabled' | 'mfa_reset' | 'mfa_locked' | 'mfa_recovery_used' | 'mfa_login' | 'mfa_step_up'
-  | 'google_ads_edit_granted' | 'google_ads_edit_revoked' | 'meta_ads_edit_granted' | 'meta_ads_edit_revoked';
+  | 'google_ads_edit_granted' | 'google_ads_edit_revoked';
 
 export async function logSecurity(userId: string | null, event: SecurityEvent, o: { actorId?: string | null; detail?: unknown; ip?: string | null } = {}, db?: Db) {
   await q(`INSERT INTO security_events (user_id, actor_id, event, detail, ip) VALUES ($1, $2, $3, $4, $5)`,

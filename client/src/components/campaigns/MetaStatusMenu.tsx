@@ -1,6 +1,6 @@
 /**
  * 0.18.59 · Meta Ads: pausar / ativar / excluir campanha, conjunto (ad set) ou anúncio.
- * Botão com menu à esquerda do nome (como o da tela Google Ads), só para quem tem can_edit_meta_ads (0.18.60).
+ * Botão com menu à esquerda do nome (como o da tela Google Ads), só para quem tem can_create_meta_campaigns.
  * Toda ação pede confirmação; excluir pede o nome digitado (a Meta não deixa ativar de novo um objeto excluído).
  */
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, ListItemIcon, Menu, MenuItem, TextField, Tooltip, Typography } from '@mui/material';

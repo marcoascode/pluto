@@ -76,7 +76,7 @@ export const gadsApi = {
   setBudget: (campaignId: string, amount: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/budget`, { amount }, { timeoutMs: 90_000 }),
 };
 
-/** 0.18.59 · Meta Ads: pausar/ativar/excluir campanha, conjunto e anúncio (flag can_edit_meta_ads; Gestor/Gerente: 2FA há menos de 15 min; excluir confere o nome digitado) */
+/** 0.18.59 · Meta Ads: pausar/ativar/excluir campanha, conjunto e anúncio (flag can_create_meta_campaigns; excluir confere o nome digitado) */
 export type MetaLevel = 'campaign' | 'adset' | 'ad';
 type MetaStatusResp = { status: 'ok'; metaStatus: string | null; readError?: string | null };
 const metaPath = (level: MetaLevel, campaignId: string, id: string) =>
@@ -167,8 +167,6 @@ export const adminApi = {
   setCashflow: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/cashflow`, { enabled: a.enabled }),
   /** 0.18.18: edição de campanhas Google Ads — só SuperAdmin (Admin recebe 403). */
   setGoogleAdsEdit: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/google-ads-edit`, { enabled: a.enabled }),
-  /** 0.18.60 · só SuperAdmin */
-  setMetaAdsEdit: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/meta-ads-edit`, { enabled: a.enabled }),
   /** 0.18.18: "Resetar 2FA" de quem perdeu o celular (Admin/SuperAdmin). */
   /** 0.18.26: Agência Autônoma — só SuperAdmin (Admin recebe 403). */
   setAgency: (a: { id: string; enabled: boolean }) => api.put<T.User>(`/admin/users/${a.id}/agency`, { enabled: a.enabled }),
