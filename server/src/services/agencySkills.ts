@@ -261,6 +261,23 @@ ${COMMON}`,
   {
     key: 'optimizer', name: 'Analista / Otimizador', description: 'Acompanha o lucro e desativa o que não dá retorno.',
     base: `# Otimização
+## 1 · Corte por custo (primeiro, sem esperar amostra de ROI)
+- Desativar na hora o anúncio com pelo menos 20 impressões e CPC acima de R$ 6,00.
+- Depois, desativar o anúncio com pelo menos 100 impressões e CPC acima de R$ 4,00.
+- Se não sobrar anúncio ativo, desativar a campanha. Valores editáveis no parâmetro costCuts.
+## 2 · ROI dos anúncios que sobraram
+- Abaixo do ROI mínimo do site (padrão 5%): ir desativando os criativos de MAIOR custo, um a um, até sobrar apenas um; a campanha é encerrada quando o ROI médio permanece abaixo do mínimo, inclusive com o último criativo.
+- Acima do ROI mínimo: manter; acima do ROI de escala: aumentar o orçamento do conjunto (regras de escala).
+## Métricas
+- ROI = (receita líquida − custo) / custo, com receita líquida = receita bruta do GAM × (1 − revShare da Publeno).
+- CPC = gasto na Meta ÷ cliques no link (como no Gerenciador de Anúncios).
+- Custo por sessão, receita por sessão (RPS) e custo máximo por sessão = RPS esperado ÷ (1 + ROI mínimo).
+## Cuidados
+- A receita do GAM chega com atraso de horas: usar a estimativa do rastreador e exigir amostra mínima antes de cortar por ROI.
+- Escalar orçamento aos poucos, respeitando a capacidade da conta e o intervalo entre edições.
+${COMMON}`,
+    params: { minCreativesLeft: 1, costCuts: [{ minImpressions: 20, maxBrl: 6, metric: 'cpc' }, { minImpressions: 100, maxBrl: 4, metric: 'cpc' }] },
+    previousBases: [`# Otimização
 ## Regra principal da empresa
 - Ir desativando os criativos de MAIOR custo, um a um, até sobrar apenas um.
 - A campanha é encerrada quando o ROI médio permanece abaixo do ROI mínimo do site (padrão 5%), inclusive com o último criativo.
@@ -270,8 +287,7 @@ ${COMMON}`,
 ## Cuidados
 - A receita do GAM chega com atraso de horas: usar a estimativa do rastreador e exigir amostra mínima antes de cortar.
 - Escalar orçamento aos poucos, respeitando a capacidade da conta e o intervalo entre edições.
-${COMMON}`,
-    params: { minCreativesLeft: 1 },
+${COMMON}`],
   },
   {
     key: 'risk-guardian', name: 'Guardião de risco', description: 'Aplica tetos, kill switch e acompanha a saúde das contas.',

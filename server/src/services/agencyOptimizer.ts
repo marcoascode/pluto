@@ -22,6 +22,12 @@
  *    somando as linhas dos anúncios ativos e as linhas da campanha sem anúncio identificado;
  *  - mode "suggest" só registra a recomendação; "auto" (padrão) executa na Meta com o token do System User do site.
  *
+ * 0.18.56 · CORTE POR CUSTO (antes de tudo, sem esperar amostra de ROI nem o intervalo entre ações): cada regra de costCuts
+ * (padrão: ≥ 20 impressões com CPC > R$ 6; ≥ 100 impressões com CPC > R$ 4) pausa na hora o anúncio ativo que a atinge,
+ * com os números da vida inteira do anúncio. CPC = gasto na Meta (sem impostos) ÷ cliques no link, como no Gerenciador
+ * de Anúncios; sem clique, conta o gasto todo (como se o primeiro clique ainda viesse). Se nenhum anúncio ativo sobra, a
+ * campanha é encerrada. Os que sobram seguem para a análise de ROI abaixo.
+ *
  * Não age com dados velhos: a conta de anúncio precisa ter sincronizado nas últimas 3 horas.
  * Não chama a IA. Cada decisão fica em arb_optimizer_actions e na Atividade dos agentes.
  */
@@ -43,8 +49,12 @@ export interface OptimizerParams {
   minCreativesLeft: number; mode: 'auto' | 'suggest'; minHoursBeforeAction: number; minSpendBrl: number; hoursBetweenActions: number;
   scaleMinRoiPct?: number; scaleStepBrl?: number; scaleMaxBudgetBrl?: number; onScaleDecline: 'revert' | 'pause'; scaleCooldownHours: number;
   scaleMethod: 'budget' | 'duplicate'; maxDuplicatesPerCampaign: number;
+  /** 0.18.56 · corte imediato por custo, regra a regra, na ordem */
+  costCuts: CostCut[];
 }
-const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72, scaleMethod: 'budget' as const, maxDuplicatesPerCampaign: 1 };
+export interface CostCut { minImpressions: number; maxBrl: number; metric?: 'cpc' | 'spend' }
+export const COST_CUTS_DEFAULT: CostCut[] = [{ minImpressions: 20, maxBrl: 6, metric: 'cpc' }, { minImpressions: 100, maxBrl: 4, metric: 'cpc' }];
+const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72, scaleMethod: 'budget' as const, maxDuplicatesPerCampaign: 1, costCuts: COST_CUTS_DEFAULT };
 const STALE_HOURS = 3;
 const TZ = config.appTz.replace(/[^A-Za-z0-9_/+-]/g, '');
 const HOUR = 3_600_000;
@@ -113,6 +123,8 @@ async function optimizeSite(site: AgentSite, p: OptimizerParams): Promise<string
 
 async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Account, token: string, c: Camp): Promise<Outcome> {
   if (!c.first_date) return 'waiting';
+  const cut = await costGuard(site, p, token, c);
+  if (cut) return cut;
   const last = await one<LastAction>(`
     SELECT action, status, created_at, budget_level, budget_object_id, budget_before_minor::text, budget_after_minor::text
       FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND status IN ('ok', 'suggested') ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
@@ -223,6 +235,60 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
   return act(site, p, token, { campaign: c, ad: null, action: 'scale_up', objectId: b.objectId, body: { daily_budget: next },
     budget: { level: b.level, objectId: b.objectId, beforeMinor: b.minor, afterMinor: next },
     reason: `${roiText}, acima do ROI de escala (${pct(p.scaleMinRoiPct!)}): orçamento ${what} sobe de ${brl(b.minor / 100)} para ${brl(next / 100)}/dia.`, metrics });
+}
+
+/** Números de um anúncio para o corte por custo (vida inteira). */
+export interface AdCost { impressions: number; clicks: number; spend: number }
+/** CPC efetivo: gasto ÷ cliques no link; sem clique, o gasto todo. */
+export const effectiveCpc = (x: AdCost) => x.spend / Math.max(x.clicks, 1);
+/** Primeira regra de costCuts que o anúncio atinge (ou null). */
+export function costCutHit(x: AdCost, cuts: CostCut[]): CostCut | null {
+  return cuts.find((r) => x.impressions >= r.minImpressions && ((r.metric ?? 'cpc') === 'spend' ? x.spend : effectiveCpc(x)) > r.maxBrl) ?? null;
+}
+
+/**
+ * 0.18.56 · Corte imediato por custo: pausa os anúncios ativos que atingem uma regra de costCuts e, sem anúncio ativo
+ * sobrando, encerra a campanha. Devolve null quando nenhum anúncio foi cortado (segue a análise de ROI).
+ */
+async function costGuard(site: AgentSite, p: OptimizerParams, token: string, c: Camp): Promise<Outcome | null> {
+  if (!p.costCuts.length) return null;
+  const ads = await q<Ad>(`
+    SELECT a.id::text, a.external_id, a.name FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id
+     WHERE g.campaign_id = $1 AND a.status = 'ACTIVE' ORDER BY a.id`, [c.id]);
+  if (!ads.length) return null;
+  const to = today();
+  const perAd = await aggregate({ from: c.first_date!, to, domainIds: [site.domain_id], filter: null, groupBy: 'm.ad_id',
+    where: `m.platform = 'meta' AND m.campaign_id = $5::bigint AND m.ad_id = ANY($6::bigint[])`, params: [c.id, ads.map((a) => a.id)] });
+  const hits = ads.map((a) => {
+    const m = perAd.get(a.id);
+    const x: AdCost = { impressions: m?.metaImpressions ?? 0, clicks: m?.metaLinkClicks ?? 0, spend: m?.metaSpend ?? 0 };
+    return { a, x, rule: costCutHit(x, p.costCuts) };
+  }).filter((h) => h.rule);
+  if (!hits.length) return null;
+
+  // no modo suggest, não repete a mesma sugestão a cada hora
+  const recent = p.mode === 'suggest' ? new Set((await q<{ meta_ad_id: string }>(`
+    SELECT meta_ad_id FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND action = 'pause_ad' AND status = 'suggested'
+       AND created_at > now() - make_interval(hours => $2)`, [c.external_id, p.hoursBetweenActions])).map((r) => r.meta_ad_id)) : new Set<string>();
+  const todo = hits.filter((h) => !recent.has(h.a.external_id));
+  if (!todo.length) return 'ok';
+
+  const out: Outcome[] = [];
+  for (const { a, x, rule } of todo) {
+    const metric = (rule!.metric ?? 'cpc') === 'spend'
+      ? `gasto ${brl(x.spend)} acima de ${brl(rule!.maxBrl)}`
+      : `CPC ${brl(effectiveCpc(x))}${x.clicks ? '' : ' (nenhum clique: gasto todo)'} acima de ${brl(rule!.maxBrl)}`;
+    out.push(await act(site, p, token, { campaign: c, ad: a, action: 'pause_ad', objectId: a.external_id, body: { status: 'PAUSED' },
+      reason: `Corte por custo: "${a.name}" com ${x.impressions} impressões (regra: a partir de ${rule!.minImpressions}), ${x.clicks} clique(s) no link e ${metric}. Pausado sem esperar a análise de ROI.`,
+      metrics: { from: c.first_date, to, adImpressions: x.impressions, adLinkClicks: x.clicks, adSpendBrl: x.spend, adCpcBrl: effectiveCpc(x), rule } }));
+  }
+  const left = ads.length - todo.length;
+  if (left === 0 && !out.includes('failed')) {
+    out.push(await act(site, p, token, { campaign: c, ad: null, action: 'end_campaign', objectId: c.external_id, body: { status: 'PAUSED' },
+      reason: `Corte por custo: nenhum anúncio ativo sobrou em "${c.name}" (${todo.length} pausado(s) pelas regras de custo). Campanha encerrada (pausada na Meta, nada é apagado).`,
+      metrics: { from: c.first_date, to, pausedAds: todo.length } }));
+  }
+  return out.includes('failed') ? 'failed' : out.includes('acted') ? 'acted' : 'suggested';
 }
 
 /** Onde está o orçamento diário (exportada para o teste contra a Meta): na campanha (CBO) ou no único conjunto ativo (ABO). */
