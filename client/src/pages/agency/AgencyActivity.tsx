@@ -1,6 +1,7 @@
 import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, DialogContent, DialogTitle, Divider, IconButton, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography, useMediaQuery, type Theme } from '@mui/material';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import { Fragment, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
@@ -8,7 +9,7 @@ import { useAdminMutation, useAgencyActivity } from '@/hooks/queries';
 import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
-import { ErrorBox } from '@/components/ui/States';
+import { ConfirmDialog, ErrorBox } from '@/components/ui/States';
 import type { ArbAgentEvent, ArbAgentJob, ArbOptimizerAction, ArbTask, ArbTaskStatus } from '@/types/api';
 import { errMsg } from './shared';
 
@@ -31,6 +32,12 @@ const ACTION_LABEL: Record<ArbOptimizerAction['action'], string> = {
   pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada', scale_duplicate: 'Campanha duplicada',
 };
 const JOB_LABEL: Record<ArbAgentJob['id'], string> = { 'agency.orchestrator': 'Orquestrador', 'agency.optimizer': 'Otimizador', 'agency.media-buyer': 'Gestor de mídia', 'agency.risk-guardian': 'Guardião de risco', 'agency.content': 'Cadeia de conteúdo' };
+/** 0.18.58 · o que cada tipo de tarefa entrega; tarefa encerrada sem isso pode rodar de novo (mesma regra do servidor). */
+const OUTCOME: Record<ArbTask['kind'], [key: string, missing: string]> = {
+  new_test: ['metaCampaignId', 'sem campanha criada'], new_lp: ['url', 'sem LP publicada'], new_topic: ['chosen', 'sem pauta escolhida'],
+};
+const delivered = (t: ArbTask) => t.status === 'done' && !!t.result && OUTCOME[t.kind][0] in t.result;
+const canRerun = (t: ArbTask) => ['failed', 'cancelled', 'done'].includes(t.status) && !delivered(t);
 const fmtDate = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
 export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteActive: boolean }) {
@@ -51,12 +58,19 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
     onError: (e) => setMsg(errMsg(e, 'Não foi possível iniciar.')),
   });
   const doTask = (t: ArbTask, status: Exclude<ArbTaskStatus, 'failed' | 'review'>) => setTask.mutate({ id: t.id, status }, { onError: (e) => setMsg(errMsg(e, 'Não foi possível alterar a tarefa.')) });
+  const rerun = useAdminMutation(agencyApi.rerunTask, inv);
+  const doRerun = (t: ArbTask) => rerun.mutate(t.id, {
+    onSuccess: () => { setMsg(`Tarefa #${t.id} de volta à fila. O agente já começou: o resultado aparece aqui em alguns minutos.`); setTimeout(() => refetch(), 5000); },
+    onError: (e) => setMsg(errMsg(e, 'Não foi possível rodar a tarefa de novo.')),
+  });
+  // "Concluir" fecha a tarefa sem o agente entregar: pede confirmação
+  const [closing, setClosing] = useState<ArbTask | null>(null);
 
   if (error) return <ErrorBox error={error} retry={() => refetch()} />;
   if (isLoading || !data) return <Card><CardContent><CircularProgress size={20} /></CardContent></Card>;
   const inReview = data.tasks.filter((t) => t.status === 'review');
   const others = data.tasks.filter((t) => t.status !== 'review');
-  const table = { siteId, isSuperAdmin, busy: setTask.isPending, onTask: doTask, onMsg: setMsg };
+  const table = { siteId, isSuperAdmin, busy: setTask.isPending || rerun.isPending, onTask: (t: ArbTask, st: Exclude<ArbTaskStatus, 'failed' | 'review'>) => (st === 'done' ? setClosing(t) : doTask(t, st)), onRerun: doRerun, onMsg: setMsg };
 
   return (
     <Stack spacing={1.75}>
@@ -130,14 +144,20 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
           ))}</Stack>
         )}
       </CardContent></Card>
+
+      <ConfirmDialog open={!!closing} title={`Concluir a tarefa #${closing?.id ?? ''} à mão?`} busy={setTask.isPending} confirmLabel="Concluir"
+        onConfirm={() => { if (closing) doTask(closing, 'done'); setClosing(null); }} onClose={() => setClosing(null)}>
+        A tarefa fecha {closing ? OUTCOME[closing.kind][1] : ''} pelo agente. Use só se você mesmo resolveu fora do Pluto. Para o agente fazer o trabalho, deixe a tarefa na fila
+        (ou use "Rodar novamente" depois, se ela fechar sem resultado).
+      </ConfirmDialog>
     </Stack>
   );
 }
 
 /** Tabela de tarefas; a revisão (anúncios ou LP) ocupa uma linha inteira abaixo da tarefa. */
-function TaskTable({ tasks, siteId, isSuperAdmin, busy, onTask, onMsg }: {
+function TaskTable({ tasks, siteId, isSuperAdmin, busy, onTask, onRerun, onMsg }: {
   tasks: ArbTask[]; siteId: string; isSuperAdmin: boolean; busy: boolean;
-  onTask: (t: ArbTask, status: Exclude<ArbTaskStatus, 'failed' | 'review'>) => void; onMsg: (m: string) => void;
+  onTask: (t: ArbTask, status: Exclude<ArbTaskStatus, 'failed' | 'review'>) => void; onRerun: (t: ArbTask) => void; onMsg: (m: string) => void;
 }) {
   return (
     <Box sx={{ overflowX: 'auto' }}><Table size="small">
@@ -156,13 +176,18 @@ function TaskTable({ tasks, siteId, isSuperAdmin, busy, onTask, onMsg }: {
               {t.result?.metaCampaignId && <Typography variant="caption" component="div" color="success.main">Campanha {t.result.metaCampaignId} · início {t.result.startTime}</Typography>}
             </TableCell>
             <TableCell>{AGENT_LABEL[t.agent] ?? t.agent}</TableCell>
-            <TableCell><Chip size="small" label={TASK_STATUS[t.status].label} color={TASK_STATUS[t.status].color} variant="outlined" /></TableCell>
+            <TableCell>
+              <Chip size="small" label={TASK_STATUS[t.status].label} color={t.status === 'done' && !delivered(t) ? 'warning' : TASK_STATUS[t.status].color} variant="outlined" />
+              {t.status === 'done' && !delivered(t) && <Typography variant="caption" component="div" color="warning.main">{OUTCOME[t.kind][1]}</Typography>}
+            </TableCell>
             <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(t.createdAt)}</TableCell>
             {isSuperAdmin && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{open && <>
               {t.status === 'pending' && <Button size="small" disabled={busy} onClick={() => onTask(t, 'in_progress')}>Assumir</Button>}
               {t.status !== 'review' && <Button size="small" color="success" disabled={busy} onClick={() => onTask(t, 'done')}>Concluir</Button>}
               <Button size="small" color="inherit" disabled={busy} onClick={() => onTask(t, 'cancelled')}>Cancelar</Button>
-            </>}</TableCell>}
+            </>}
+              {canRerun(t) && <Button size="small" startIcon={<ReplayRoundedIcon />} disabled={busy} onClick={() => onRerun(t)}>Rodar novamente</Button>}
+            </TableCell>}
           </TableRow>
           {review && <TableRow><TableCell colSpan={isSuperAdmin ? 5 : 4} sx={{ pt: 0, whiteSpace: 'normal' }}>
             {/* largura 0 + mínimo 100%: o conteúdo da revisão quebra as linhas em vez de alargar a tabela */}

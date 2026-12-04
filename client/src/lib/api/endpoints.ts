@@ -296,6 +296,8 @@ export const agencyApi = {
   publishLp: (id: string) => api.post<{ url: string; wpPostId: number; blockId: string | null; blockError: string | null }>(`/agency/tasks/${id}/publish-lp`, {}),
   rewriteLp: (a: { id: string; notes?: string }) => api.post<{ ok: true }>(`/agency/tasks/${a.id}/rewrite`, { notes: a.notes }),
   regenerateTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/regenerate`, {}),
+  /** 0.18.58 · devolve à fila uma tarefa encerrada sem resultado */
+  rerunTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/rerun`, {}),
   runAgent: (job: T.ArbAgentJob['id']) => api.post<{ status: 'started' | 'queued' }>('/agency/agents/run', { job }),
   /* 0.18.35 · 0.18.36 · rewarded por LP e testes de gatilho por nicho */
   rewarded: (siteId: string) => api.get<T.ArbRewardedList>(`/agency/sites/${siteId}/rewarded`),
