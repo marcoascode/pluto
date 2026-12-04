@@ -194,8 +194,22 @@ Adequar o texto a partir do modelo aprovado da empresa e registrar o que mudou. 
 ${COMMON}`,
   },
   {
-    key: 'creative', name: 'Criativos', description: 'Gera as imagens dos anúncios.',
+    key: 'creative', name: 'Criativos', description: 'Imagens dos anúncios: criativo de texto (padrão) ou foto.',
     base: `# Criativos (imagem)
+## Formato padrão: criativo de texto
+- Fundo de cor sólida, chamada curta em letras grandes e um botão com a ação, em 4:5 (1080×1350). É o formato que converte em anúncios de vagas; imagem só com foto encarece o clique.
+- O Pluto desenha a imagem a partir do texto (sem gerador de imagem), em memória, e a envia direto para a conta de anúncio. Nunca salvar imagem em disco.
+- Chamada: 1 ou 2 frases curtas (ideal até 45 caracteres no total, no máximo 60), no idioma do site; cada frase vira uma linha. Diz o que a pessoa encontra na LP.
+- Botão: 1 a 3 palavras de ação coerentes com a LP (ex.: "SEE THE GUIDE", "VER REQUISITOS").
+- Variar entre os anúncios do teste: cor, layout e fonte diferentes, e chamadas com ganchos diferentes.
+## Foto (estilo "photo" ou "mixed" na Skill Gestor de mídia)
+- O provedor de imagem gera uma cena fotográfica realista, sem texto, coerente com a LP.
+## Regras
+- A chamada só promete o que a LP entrega: nada de "garantido", "urgente", salário, bônus ou contratação imediata sem fonte na LP.
+- O botão faz parte da arte; nada que imite interface (play, caixa de seleção, notificação, X de fechar).
+- Sem pessoas famosas, logos de terceiros ou montagens enganosas.
+${COMMON}`,
+    previousBases: [`# Criativos (imagem)
 ## Como gerar
 - O provedor de imagem gera só a imagem de fundo, sem texto.
 - Título, selos e CTA são aplicados por template no Pluto, em memória (nunca salvar imagem em disco).
@@ -203,7 +217,7 @@ ${COMMON}`,
 ## Regras
 - Imagem coerente com a LP; sem pessoas famosas, logos de terceiros ou montagens enganosas.
 - Pouco texto na imagem; legível no celular.
-${COMMON}`,
+${COMMON}`],
   },
   {
     key: 'copywriter', name: 'Copywriter', description: 'Escreve texto principal, título e descrição dos anúncios.',

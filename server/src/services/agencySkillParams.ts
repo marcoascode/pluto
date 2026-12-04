@@ -46,6 +46,8 @@ const mediaBuyer = z.object({
   alternativeEvent: pixelEvent.nullable(),
   /** 0.18.43 · executor do Gestor de mídia */
   requireReview: z.boolean(),
+  /** 0.18.55 · estilo das imagens: text = criativo de texto desenhado pelo Pluto (padrão); photo = foto do provedor; mixed = os dois */
+  creativeStyle: z.enum(['text', 'photo', 'mixed']),
 }).partial().strict().superRefine((p, ctx) => {
   const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
   if (p.ageMin != null && p.ageMax != null && p.ageMin > p.ageMax) add('ageMin', `idade mínima (${p.ageMin}) maior que a máxima (${p.ageMax})`);
@@ -146,7 +148,7 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'adSetsPerCampaign', type: '1 a 10', description: 'Conjuntos por campanha.' },
     { key: 'adSetNamePattern', type: 'texto com {n}', description: 'Nome dos conjuntos, ex.: "CJ{n}" → CJ1, CJ2…' },
     { key: 'adsPerAdSet', type: '1 a 20', description: 'Anúncios por conjunto. O Gestor de mídia gera este número de anúncios (texto + imagem) por teste; padrão 3.' },
-    { key: 'imageFormats', type: '{ "feed": "4:5" | "1:1", "storiesReels": "9:16" }', description: 'Proporção das imagens por posicionamento.' },
+    { key: 'imageFormats', type: '{ "feed": "4:5" | "1:1", "storiesReels": "9:16" }', description: 'Proporção das imagens de foto por posicionamento. O criativo de texto é sempre 4:5.' },
     { key: 'geo', type: '"site" ou ["US", …]', description: '"site" usa os países-alvo do cadastro do site.' },
     { key: 'ageMin / ageMax', type: '18 a 65', description: 'Faixa de idade (65 = 65+). Na categoria especial Emprego a Meta trava em 18–65+.' },
     { key: 'advantageAudience', type: 'true | false', description: 'Público Advantage+ (aberto).' },
@@ -156,6 +158,7 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização. Vazio: o Gestor de mídia usa a conversão personalizada do pixel do site para o domínio (de preferência a de AdImpression).' },
     { key: 'alternativeEvent', type: 'evento, ID ou null', description: 'Evento alternativo para testes (ex.: "AdImpression").' },
     { key: 'requireReview', type: 'true | false', description: 'Padrão true: os anúncios gerados (texto e imagem) esperam a aprovação de um SuperAdmin na Atividade dos agentes antes de ir para a Meta. false: o Gestor de mídia publica sozinho.' },
+    { key: 'creativeStyle', type: '"text" | "photo" | "mixed"', description: 'Padrão "text": criativo de texto (fundo de cor sólida, chamada e botão, 4:5) desenhado pelo Pluto, sem gerador de imagem. "photo": foto do provedor de imagem, sem texto, na proporção de imageFormats.feed. "mixed": o último anúncio de cada teste é foto e os demais são de texto.' },
   ],
   'keyword-research': [
     { key: 'minMonthlySearches', type: 'número', description: 'Buscas mensais mínimas (Keyword Planner) para uma palavra-chave virar pauta. Padrão 500.' },

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.55
+- **Agência Autônoma · criativo de texto (padrão do Gestor de mídia)**: as imagens dos anúncios passam a ser criativos de texto, o formato que converte em vagas de emprego. São fundo de cor sólida, chamada curta em letras grandes (cada frase numa linha) e um botão com a ação, em 4:5 (1080×1350). O Copywriter escreve a chamada e o botão de cada anúncio e escolhe cor, layout (centralizado, à esquerda ou botão mais abaixo) e fonte (Montserrat, Poppins ou Roboto), variando entre os anúncios. O Pluto desenha a imagem no servidor, em memória, sem gerador de imagem: o texto sai exatamente como escrito, com acentos, e sem custo de IA de imagem. O PNG vai direto para a biblioteca da conta.
+- Regras novas do Copywriter para a imagem: só prometer o que a LP entrega (nada de "garantido", "urgente", salário, bônus ou contratação imediata sem fonte na LP) e nada que imite interface (play, caixa de seleção, notificação).
+- Skill Gestor de mídia → parâmetro novo `creativeStyle`: `"text"` (padrão), `"photo"` (foto do provedor de imagem, como antes) ou `"mixed"` (o último anúncio de cada teste é foto). A base padrão da Skill Criativos foi atualizada para o formato novo; quem já editou as diretrizes da Skill mantém as suas.
+
 ## 0.18.54
 - **Correção · imagens dos anúncios em revisão quebradas** (Atividade dos agentes → Novo teste): a prévia usava a URL que a Meta devolve no upload, que fica no CDN da Meta (fbcdn.net). A política de segurança do Pluto só deixa o navegador carregar imagens do próprio Pluto, e essas URLs ainda expiram depois de um tempo. Agora a imagem é servida pelo Pluto (rota nova `GET /agency/sites/:id/ad-drafts/:draftId/image`): o servidor busca na Meta e repassa da memória, sem gravar em disco, e se a URL guardada expirou pede uma nova pelo image_hash da biblioteca da conta. Só busca em endereços da Meta.
 
