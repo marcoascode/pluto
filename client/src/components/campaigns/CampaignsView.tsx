@@ -22,7 +22,7 @@ export function CampaignsView({ platform }: { platform: Platform }) {
   const { data, error, isLoading, refetch } = useCampaigns(platform, { accountId: accountId || undefined, includePaused });
   const list = useMemo(() => (data?.campaigns ?? []).filter((c) => !q || c.name.toLowerCase().includes(q.toLowerCase()) || c.id.includes(q)), [data, q]);
   const isG = platform === 'google';
-  const { canEditGoogleAds } = useAuth();
+  const { canEditGoogleAds, canMetaCampaigns } = useAuth();
   return (
     <>
       <PageHead title={isG ? 'Google Ads' : 'Meta Ads'} sub={`Campanhas · ${longDate(f.from)} – ${longDate(f.to)}${isG ? '' : ' · Despesas incluem IVA de 13,83%'}`} />
@@ -42,6 +42,7 @@ export function CampaignsView({ platform }: { platform: Platform }) {
             <CampaignTable screen={platform} campaigns={list} totals={data.totals} totalsRoiDays={data.totalsRoiDays} />
           </Card>
           {isG && canEditGoogleAds && <Typography variant="caption" component="p" sx={{ mt: 1.25 }}>Clique no CPA / ROAS desejado ou no orçamento para mudar ali mesmo, na linha da campanha. A alteração vai direto para o Google Ads e fica no registro.</Typography>}
+          {!isG && canMetaCampaigns && <Typography variant="caption" component="p" sx={{ mt: 1.25 }}>O botão à esquerda do nome pausa, ativa ou exclui a campanha, o conjunto ou o anúncio direto na Meta. Toda ação pede confirmação e fica no registro.</Typography>}
           <Typography variant="caption" component="p" sx={{ mt: 1.25 }}>Clique na seta para abrir {isG ? 'grupos de anúncios e criativos' : 'conjuntos e criativos'}. O globo abre os países da campanha.</Typography>
         </>
       )}

@@ -298,6 +298,8 @@ export interface ChildRow {
   roiDays: RoiDays;
   /** 0.18.20 · Google: meta do grupo (CPA na moeda da conta; ROAS em razão) */
   gadsTarget?: { cpa: number | null; roas: number | null };
+  /** 0.18.59 · Meta: effective_status do conjunto/anúncio (ACTIVE, PAUSED, CAMPAIGN_PAUSED, ADSET_PAUSED, DELETED…) */
+  status?: string | null;
 }
 export interface CampaignChildrenResponse {
   groups: (ChildRow & { ads: ChildRow[] })[]; // Google: Ad Group → Ad | Meta: Ad Set → Ad

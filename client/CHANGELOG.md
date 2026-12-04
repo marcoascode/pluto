@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.59
+- **Meta Ads · pausar, ativar ou excluir pela tela** (como no Google Ads): na tela Meta Ads, o botão à esquerda do nome abre o menu **Pausar / Ativar / Excluir** da **campanha**, do **conjunto** (ad set) e do **anúncio** (abra a campanha e o conjunto pela seta). Verde = ativo, amarelo = pausado, cinza = ativo mas com a campanha ou o conjunto acima pausado. Toda ação pede confirmação; excluir é definitivo na Meta e pede o nome digitado. Depois de enviar, o Pluto relê o status na Meta e atualiza a tela.
+- Só para quem tem a permissão **Criar campanhas Meta** (`can_create_meta_campaigns`, atribuída pelo SuperAdmin), dentro do alcance de contas/domínios do usuário. Mesmo limite de alterações por hora do Google Ads e o mesmo pedido do código de 2 etapas quando exigido.
+- A integração de leitura da Meta só lê; a alteração usa o token de um **Perfil do próprio usuário** que enxerga a conta de anúncios (Perfis & BMs) e, se não houver, o System User de um site da Agência com essa conta. Sem nenhum, a tela explica o que conectar.
+- Toda ação (inclusive as recusadas) fica no registro novo `meta_changes` (somente inclusão): quem, quando, antes, depois, resposta da Meta e IP. Migração `050_meta_ads_status.sql`.
+- Conjuntos e anúncios Meta mostram a situação (Pausado, Excluído, Campanha/Conjunto pausado) ao lado do ID.
+
 ## 0.18.58
 - **Atividade dos agentes · "Rodar novamente"**: tarefa encerrada sem entregar o resultado (com falha, cancelada, ou concluída sem a campanha no Novo teste, sem a LP publicada na Nova LP ou sem a pauta escolhida na Nova pauta) ganha o botão **Rodar novamente**. A mesma tarefa volta para a fila e o agente roda na hora; anúncios ou LP gerados antes são descartados e, no Novo teste, o início da campanha passa para o dia seguinte, no horário do cadastro. Se já houver outra tarefa aberta para a mesma LP ou palavra-chave, o Pluto avisa qual é em vez de duplicar.
 - A situação "Concluída" de uma tarefa sem resultado aparece em amarelo, com o que faltou (ex.: "sem campanha criada").

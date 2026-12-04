@@ -76,6 +76,16 @@ export const gadsApi = {
   setBudget: (campaignId: string, amount: number) => api.put<T.GadsEditResponse>(`/google-ads/campaigns/${encodeURIComponent(campaignId)}/budget`, { amount }, { timeoutMs: 90_000 }),
 };
 
+/** 0.18.59 · Meta Ads: pausar/ativar/excluir campanha, conjunto e anúncio (flag can_create_meta_campaigns; excluir confere o nome digitado) */
+export type MetaLevel = 'campaign' | 'adset' | 'ad';
+type MetaStatusResp = { status: 'ok'; metaStatus: string | null; readError?: string | null };
+const metaPath = (level: MetaLevel, campaignId: string, id: string) =>
+  `/meta-ads/campaigns/${encodeURIComponent(campaignId)}${level === 'campaign' ? '' : `/${level === 'adset' ? 'adsets' : 'ads'}/${encodeURIComponent(id)}`}`;
+export const metaAdsApi = {
+  setStatus: (level: MetaLevel, campaignId: string, id: string, status: 'ACTIVE' | 'PAUSED') => api.put<MetaStatusResp>(`${metaPath(level, campaignId, id)}/status`, { status }, { timeoutMs: 90_000 }),
+  remove: (level: MetaLevel, campaignId: string, id: string, confirmName: string) => api.del<MetaStatusResp>(metaPath(level, campaignId, id), { confirmName }),
+};
+
 export const placementsApi = {
   /** Contas e campanhas Google Ads do domínio (seletores da tela). */
   filters: (domain: string, p?: { from: string; to: string }) => api.get<T.PlacementFiltersResponse>('/placements/filters', { domain, ...p }),

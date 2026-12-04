@@ -165,17 +165,20 @@ metricsRouter.get('/campaigns/:platform/:id/children', async (req, res) => {
   const p = period(req);
   const { c, ids, filter } = await findCampaign(req);
   const base = { domainIds: ids, filter, where: 'm.campaign_id = $5', params: [c.db_id] };
-  const groups = await q<{ id: string; ext: string; name: string; cpa: number | null; roas: number | null }>('SELECT id::text, external_id AS ext, name, gads_target_cpa_micros / 1e6 AS cpa, gads_target_roas::float AS roas FROM ad_groups WHERE campaign_id = $1 ORDER BY name', [c.db_id]);
-  const ads = await q<{ id: string; ext: string; name: string; gid: string }>('SELECT a.id::text, a.external_id AS ext, a.name, a.ad_group_id::text AS gid FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id WHERE g.campaign_id = $1 ORDER BY a.name', [c.db_id]);
+  const groups = await q<{ id: string; ext: string; name: string; cpa: number | null; roas: number | null; status: string | null }>('SELECT id::text, external_id AS ext, name, gads_target_cpa_micros / 1e6 AS cpa, gads_target_roas::float AS roas, status FROM ad_groups WHERE campaign_id = $1 ORDER BY name', [c.db_id]);
+  const ads = await q<{ id: string; ext: string; name: string; gid: string; status: string | null }>('SELECT a.id::text, a.external_id AS ext, a.name, a.ad_group_id::text AS gid, a.status FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id WHERE g.campaign_id = $1 ORDER BY a.name', [c.db_id]);
   const [gm, am, grd, ard] = await Promise.all([
     aggregate({ ...base, from: p.from, to: p.to, groupBy: 'm.ad_group_id' }),
     aggregate({ ...base, from: p.from, to: p.to, groupBy: 'm.ad_id' }),
     roiDays({ ...base, key: 'm.ad_group_id', today: p.today, d3: d3(p.today) }),
     roiDays({ ...base, key: 'm.ad_id', today: p.today, d3: d3(p.today) }),
   ]);
+  // 0.18.59 · Meta: effective_status do conjunto/anúncio (menu pausar/ativar/excluir na tela)
+  const meta = c.platform === 'meta';
   res.json({ groups: groups.map((g) => ({ id: g.ext, name: g.name, metrics: gm.get(g.id) ?? toMetrics(), roiDays: grd(g.id),
     ...(c.platform === 'google' ? { gadsTarget: { cpa: g.cpa === null ? null : Number(g.cpa), roas: g.roas } } : {}),
-    ads: ads.filter((a) => a.gid === g.id).map((a) => ({ id: a.ext, name: a.name, metrics: am.get(a.id) ?? toMetrics(), roiDays: ard(a.id) })) })) });
+    ...(meta ? { status: g.status } : {}),
+    ads: ads.filter((a) => a.gid === g.id).map((a) => ({ id: a.ext, name: a.name, metrics: am.get(a.id) ?? toMetrics(), roiDays: ard(a.id), ...(meta ? { status: a.status } : {}) })) })) });
 });
 
 const regionName = new Intl.DisplayNames(['pt-BR'], { type: 'region' });

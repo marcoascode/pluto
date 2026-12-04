@@ -13,10 +13,15 @@ import { CampaignDomainSelect } from './CampaignDomainSelect';
 import { domainLabel, money, pct0 } from '@/lib/format';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/context/AuthContext';
-import { gadsApi } from '@/lib/api/endpoints';
+import { gadsApi, metaAdsApi, type MetaLevel } from '@/lib/api/endpoints';
 import { useMfaStepUp } from '@/components/security/MfaStepUp';
 import type { Currency, GadsEditResponse } from '@/types/api';
 import { CampaignStatusMenu, GADS_HEADERS, GadsCell, type GadsSave, type StatusSave } from './GadsCells';
+import { MetaStatusMenu, metaState, type MetaAction } from './MetaStatusMenu';
+
+/** 0.18.59 · Meta: pausar/ativar/excluir campanha, conjunto ou anúncio (menu à esquerda do nome). */
+export type MetaRunRow = (level: MetaLevel, c: CampaignRow, row: { id: string; name: string }, action: MetaAction, confirmName?: string) => Promise<void>;
+const META_LABEL: Record<MetaLevel, [string, string]> = { campaign: ['Campanha', 'a'], adset: ['Conjunto', 'o'], ad: ['Anúncio', 'o'] };
 
 /** 0.18.20: o que a tela mostra depois de salvar (valor relido no Google Ads). */
 function savedMessage(c: CampaignRow, field: 'target' | 'budget', r: GadsEditResponse) {
@@ -48,7 +53,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
   const [countries, setCountries] = useState<CampaignRow | null>(null);
   const [saved, setSaved] = useState('');
   // 0.18.20: edição na linha (Google Ads) — quem tem a permissão; Gestor/Gerente confirmam o código se passou de 15 min
-  const { canEditGoogleAds } = useAuth();
+  const { canEditGoogleAds, canMetaCampaigns } = useAuth();
   const qc = useQueryClient();
   const { guard, dialog: mfaDialog } = useMfaStepUp();
   const gadsOn = campaigns.some((c) => c.platform === 'google' && c.gads !== undefined);
@@ -64,7 +69,17 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
     setSaved(r.status === 'validated' ? 'Modo de teste: o Google Ads validou, mas nada mudou na conta.' : `Campanha ${verb} no Google Ads${r.readError ? ' (confira no próximo sync)' : ''}: ${c.name}`);
     await qc.invalidateQueries({ queryKey: ['campaigns'] });
   };
-  const statusMenu = (c: CampaignRow) => (gadsOn && canEditGoogleAds && c.platform === 'google' ? <CampaignStatusMenu c={c} onRun={runStatus} /> : null);
+  // 0.18.59: o mesmo na Meta, para campanha, conjunto e anúncio (flag can_create_meta_campaigns)
+  const runMeta: MetaRunRow = async (level, c, row, action, confirmName) => {
+    const r = await guard(() => (action === 'DELETE' ? metaAdsApi.remove(level, c.id, row.id, confirmName ?? '') : metaAdsApi.setStatus(level, c.id, row.id, action)));
+    const [label, g] = META_LABEL[level];
+    const verb = action === 'DELETE' ? 'excluíd' : action === 'PAUSED' ? 'pausad' : 'ativad';
+    setSaved(`${label} ${verb}${g} na Meta${r.readError ? ' (confira no próximo sync)' : ''}: ${row.name}`);
+    await Promise.all([qc.invalidateQueries({ queryKey: ['campaigns'] }), qc.invalidateQueries({ queryKey: ['children'] })]);
+  };
+  const metaOn = canMetaCampaigns ? runMeta : undefined;
+  const statusMenu = (c: CampaignRow) => (gadsOn && canEditGoogleAds && c.platform === 'google' ? <CampaignStatusMenu c={c} onRun={runStatus} />
+    : metaOn && c.platform === 'meta' ? <MetaStatusMenu level="campaign" name={c.name} sub={c.accountName} status={c.status === 'ENABLED' ? 'ACTIVE' : c.status} onRun={(a, n) => metaOn('campaign', c, c, a, n)} /> : null);
   const gadsCells = (c: CampaignRow) => gadsOn ? GADS_HEADERS.map(([f]) => <TableCell key={f} align="right" sx={{ whiteSpace: 'nowrap' }}><GadsCell c={c} field={f} canEdit={canEditGoogleAds} onSave={saveGads} /></TableCell>) : null;
   const extra = gadsOn ? GADS_HEADERS.length : 0;
   const toggle = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -111,7 +126,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
                 <Grid container spacing={1} sx={{ mt: 1 }}>{GADS_HEADERS.map(([f, label]) => <Grid key={f} size={4}><Typography variant="caption" sx={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.05em' }}>{label}</Typography><Typography component="div" sx={{ fontWeight: 600, fontSize: 13.5 }}><GadsCell c={c} field={f} canEdit={canEditGoogleAds} onSave={saveGads} /></Typography></Grid>)}</Grid>
               )}
             </Box>
-            {open.has(c.id) && <Children c={c} ms={ms} grid={grid} />}
+            {open.has(c.id) && <Children c={c} ms={ms} grid={grid} meta={metaOn} />}
           </Fragment>
         ))}
         {!rows.length && <Typography variant="caption" sx={{ p: 4, display: 'block', textAlign: 'center' }}>Nenhuma campanha para os filtros atuais.</Typography>}
@@ -137,7 +152,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
                   {gadsCells(c)}
                   {ms.map((k) => <TableCell key={k} align="right"><MetricValue k={k} v={metricValue(c.metrics, c.roiDays, k)} /></TableCell>)}
                 </TableRow>
-                {open.has(c.id) && <Children c={c} ms={ms} gads={gadsOn ? { canEdit: canEditGoogleAds, onSave: saveGads } : undefined} />}
+                {open.has(c.id) && <Children c={c} ms={ms} gads={gadsOn ? { canEdit: canEditGoogleAds, onSave: saveGads } : undefined} meta={metaOn} />}
               </Fragment>
             ))}
             {!rows.length && <TableRow><TableCell colSpan={ms.length + 1 + extra} align="center" sx={{ py: 4, color: 'text.disabled' }}>Nenhuma campanha para os filtros atuais.</TableCell></TableRow>}
@@ -152,7 +167,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
 }
 
 /** Busca grupos/conjuntos e criativos só quando a campanha é aberta. */
-function Children({ c, ms, grid, gads }: { c: CampaignRow; ms: MetricKey[]; grid?: (m: Metrics, r: RoiDays) => ReactNode; gads?: { canEdit: boolean; onSave: GadsSave } }) {
+function Children({ c, ms, grid, gads, meta }: { c: CampaignRow; ms: MetricKey[]; grid?: (m: Metrics, r: RoiDays) => ReactNode; gads?: { canEdit: boolean; onSave: GadsSave }; meta?: MetaRunRow }) {
   const { pluto: p } = useTheme();
   const { data, isLoading } = useCampaignChildren(c.platform, c.id, true);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -165,19 +180,27 @@ function Children({ c, ms, grid, gads }: { c: CampaignRow; ms: MetricKey[]; grid
     {f === 'target' ? <GadsCell c={c} field="target" canEdit={gads.canEdit} onSave={gads.onSave} groupValue={c.gads?.target.kind === 'roas' ? r.gadsTarget?.roas ?? null : r.gadsTarget?.cpa ?? null} /> : null}</TableCell>) : null;
   const blankCells = () => gads ? GADS_HEADERS.map(([f]) => <TableCell key={f} />) : null;
   const cells = (r: ChildRow) => ms.map((k) => <TableCell key={k} align="right"><MetricValue k={k} v={metricValue(r.metrics, r.roiDays, k)} /></TableCell>);
+  // 0.18.59 · Meta: menu pausar/ativar/excluir e situação do conjunto/anúncio
+  const isMeta = c.platform === 'meta';
+  const menu = (level: MetaLevel, r: ChildRow) => meta && isMeta ? <MetaStatusMenu level={level} name={r.name} sub={c.name} status={r.status} onRun={(a, n) => meta(level, c, r, a, n)} size={24} /> : null;
+  const stLabel = (r: ChildRow) => {
+    if (!isMeta) return null;
+    const st = metaState(r.status);
+    return st === 'paused' ? ' · Pausado' : st === 'removed' ? ' · Excluído' : st === 'inherited' ? (r.status === 'ADSET_PAUSED' ? ' · Conjunto pausado' : ' · Campanha pausada') : null;
+  };
   const name = (bg: string, pl: number) => ({ position: 'sticky' as const, left: 0, zIndex: 1, bgcolor: bg, borderRight: `1px solid ${p.line}`, whiteSpace: 'normal', pl });
   return (
     <>
       {data.groups.map((g) => (
         <Fragment key={g.id}>
           {grid ? (
-            <Box sx={{ p: 1.5, pl: 3, bgcolor: p.rowL1, borderBottom: 1, borderColor: 'divider' }}><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }} ><Toggle open={open.has(g.id)} onClick={() => toggle(g.id)} label="Ver criativos" /><Typography sx={{ flex: 1 }}>{g.name}</Typography><RoiChip v={g.metrics.roi} /></Stack>{grid(g.metrics, g.roiDays)}</Box>
+            <Box sx={{ p: 1.5, pl: 3, bgcolor: p.rowL1, borderBottom: 1, borderColor: 'divider' }}><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }} >{menu('adset', g)}<Toggle open={open.has(g.id)} onClick={() => toggle(g.id)} label="Ver criativos" /><Typography sx={{ flex: 1 }}>{g.name}{stLabel(g) && <Typography component="span" variant="caption">{stLabel(g)}</Typography>}</Typography><RoiChip v={g.metrics.roi} /></Stack>{grid(g.metrics, g.roiDays)}</Box>
           ) : (
-            <TableRow sx={{ '& td': { bgcolor: p.rowL1 } }}><TableCell sx={name(p.rowL1, 3.5)}><Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} ><Toggle open={open.has(g.id)} onClick={() => toggle(g.id)} label="Ver criativos" /><Box>{g.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l1} {g.id}</Typography></Box></Stack></TableCell>{groupCells(g)}{cells(g)}</TableRow>
+            <TableRow sx={{ '& td': { bgcolor: p.rowL1 } }}><TableCell sx={name(p.rowL1, 3.5)}><Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{menu('adset', g)}<Toggle open={open.has(g.id)} onClick={() => toggle(g.id)} label="Ver criativos" /><Box>{g.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l1} {g.id}{stLabel(g)}</Typography></Box></Stack></TableCell>{groupCells(g)}{cells(g)}</TableRow>
           )}
           {open.has(g.id) && g.ads.map((a) => grid
-            ? <Box key={a.id} sx={{ p: 1.5, pl: 5, bgcolor: p.rowL2, borderBottom: 1, borderColor: 'divider' }}><Stack direction="row" sx={{ justifyContent: 'space-between' }} ><Typography>{a.name}</Typography><RoiChip v={a.metrics.roi} /></Stack>{grid(a.metrics, a.roiDays)}</Box>
-            : <TableRow key={a.id} sx={{ '& td': { bgcolor: p.rowL2, fontSize: 12.5 } }}><TableCell sx={name(p.rowL2, 7)}>{a.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l2} {a.id}</Typography></TableCell>{blankCells()}{cells(a)}</TableRow>)}
+            ? <Box key={a.id} sx={{ p: 1.5, pl: 5, bgcolor: p.rowL2, borderBottom: 1, borderColor: 'divider' }}><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }} >{menu('ad', a)}<Typography sx={{ flex: 1 }}>{a.name}{stLabel(a) && <Typography component="span" variant="caption">{stLabel(a)}</Typography>}</Typography><RoiChip v={a.metrics.roi} /></Stack>{grid(a.metrics, a.roiDays)}</Box>
+            : <TableRow key={a.id} sx={{ '& td': { bgcolor: p.rowL2, fontSize: 12.5 } }}><TableCell sx={name(p.rowL2, meta && isMeta ? 4 : 7)}><Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{menu('ad', a)}<Box>{a.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l2} {a.id}{stLabel(a)}</Typography></Box></Stack></TableCell>{blankCells()}{cells(a)}</TableRow>)}
         </Fragment>
       ))}
     </>
