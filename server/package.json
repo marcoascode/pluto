@@ -1,6 +1,6 @@
 {
   "name": "pluto-server",
-  "version": "0.18.54",
+  "version": "0.18.55",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,6 +15,10 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.9.0",
+    "@expo-google-fonts/montserrat": "^0.4.2",
+    "@expo-google-fonts/poppins": "^0.4.1",
+    "@expo-google-fonts/roboto": "^0.4.3",
+    "@resvg/resvg-js": "^2.6.2",
     "argon2": "^0.45.1",
     "cookie-parser": "^1.4.7",
     "express": "^5.2.1",
@@ -25,6 +29,7 @@
     "nodemailer": "^10.0.13",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
+    "satori": "^0.16.2",
     "unpdf": "^2.1.0",
     "zod": "^4.6.5"
   },
