@@ -22,11 +22,14 @@
  *    somando as linhas dos anúncios ativos e as linhas da campanha sem anúncio identificado;
  *  - mode "suggest" só registra a recomendação; "auto" (padrão) executa na Meta com o token do System User do site.
  *
- * 0.18.56 · CORTE POR CUSTO (antes de tudo, sem esperar amostra de ROI nem o intervalo entre ações): cada regra de costCuts
- * (padrão: ≥ 20 impressões com CPC > R$ 6; ≥ 100 impressões com CPC > R$ 4) pausa na hora o anúncio ativo que a atinge,
- * com os números da vida inteira do anúncio. CPC = gasto na Meta (sem impostos) ÷ cliques no link, como no Gerenciador
- * de Anúncios; sem clique, conta o gasto todo (como se o primeiro clique ainda viesse). Se nenhum anúncio ativo sobra, a
- * campanha é encerrada. Os que sobram seguem para a análise de ROI abaixo.
+ * 0.18.56 · 0.18.57 · CORTE POR CUSTO (antes de tudo, sem esperar amostra de ROI nem o intervalo entre ações): cada regra
+ * de costCuts pausa na hora o anúncio ativo que a atinge, com os números da vida inteira do anúncio. Padrão, na ordem:
+ *  1. ≥ 10 impressões, nenhum clique no link e gasto > R$ 10 (o criativo que gasta sem receber clique);
+ *  2. ≥ 20 impressões e CPC > R$ 6;
+ *  3. ≥ 100 impressões e CPC > R$ 4.
+ * CPC = gasto na Meta (sem impostos) ÷ cliques no link, como no Gerenciador de Anúncios; só existe com pelo menos um
+ * clique (anúncio sem clique é tratado pelas regras de gasto). Se nenhum anúncio ativo sobra, a campanha é encerrada.
+ * Os que sobram seguem para a análise de ROI abaixo.
  *
  * Não age com dados velhos: a conta de anúncio precisa ter sincronizado nas últimas 3 horas.
  * Não chama a IA. Cada decisão fica em arb_optimizer_actions e na Atividade dos agentes.
@@ -52,8 +55,13 @@ export interface OptimizerParams {
   /** 0.18.56 · corte imediato por custo, regra a regra, na ordem */
   costCuts: CostCut[];
 }
-export interface CostCut { minImpressions: number; maxBrl: number; metric?: 'cpc' | 'spend' }
-export const COST_CUTS_DEFAULT: CostCut[] = [{ minImpressions: 20, maxBrl: 6, metric: 'cpc' }, { minImpressions: 100, maxBrl: 4, metric: 'cpc' }];
+/** Regra de corte: a partir de minImpressions (e, com maxClicks, só com até tantos cliques), CPC ou gasto acima de maxBrl. */
+export interface CostCut { minImpressions: number; maxBrl: number; metric?: 'cpc' | 'spend'; maxClicks?: number }
+export const COST_CUTS_DEFAULT: CostCut[] = [
+  { minImpressions: 10, maxClicks: 0, metric: 'spend', maxBrl: 10 },
+  { minImpressions: 20, metric: 'cpc', maxBrl: 6 },
+  { minImpressions: 100, metric: 'cpc', maxBrl: 4 },
+];
 const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72, scaleMethod: 'budget' as const, maxDuplicatesPerCampaign: 1, costCuts: COST_CUTS_DEFAULT };
 const STALE_HOURS = 3;
 const TZ = config.appTz.replace(/[^A-Za-z0-9_/+-]/g, '');
@@ -239,11 +247,16 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
 
 /** Números de um anúncio para o corte por custo (vida inteira). */
 export interface AdCost { impressions: number; clicks: number; spend: number }
-/** CPC efetivo: gasto ÷ cliques no link; sem clique, o gasto todo. */
-export const effectiveCpc = (x: AdCost) => x.spend / Math.max(x.clicks, 1);
-/** Primeira regra de costCuts que o anúncio atinge (ou null). */
+/** CPC: gasto ÷ cliques no link (null sem clique). */
+export const cpcOf = (x: AdCost) => (x.clicks > 0 ? x.spend / x.clicks : null);
+/** Primeira regra de costCuts que o anúncio atinge (ou null), na ordem da lista. */
 export function costCutHit(x: AdCost, cuts: CostCut[]): CostCut | null {
-  return cuts.find((r) => x.impressions >= r.minImpressions && ((r.metric ?? 'cpc') === 'spend' ? x.spend : effectiveCpc(x)) > r.maxBrl) ?? null;
+  return cuts.find((r) => {
+    if (x.impressions < r.minImpressions || (r.maxClicks != null && x.clicks > r.maxClicks)) return false;
+    if ((r.metric ?? 'cpc') === 'spend') return x.spend > r.maxBrl;
+    const cpc = cpcOf(x);
+    return cpc != null && cpc > r.maxBrl;
+  }) ?? null;
 }
 
 /**
@@ -275,12 +288,12 @@ async function costGuard(site: AgentSite, p: OptimizerParams, token: string, c: 
 
   const out: Outcome[] = [];
   for (const { a, x, rule } of todo) {
-    const metric = (rule!.metric ?? 'cpc') === 'spend'
-      ? `gasto ${brl(x.spend)} acima de ${brl(rule!.maxBrl)}`
-      : `CPC ${brl(effectiveCpc(x))}${x.clicks ? '' : ' (nenhum clique: gasto todo)'} acima de ${brl(rule!.maxBrl)}`;
+    const r = rule!;
+    const metric = (r.metric ?? 'cpc') === 'spend' ? `gasto ${brl(x.spend)} acima de ${brl(r.maxBrl)}` : `CPC ${brl(cpcOf(x)!)} acima de ${brl(r.maxBrl)}`;
+    const ruleText = `a partir de ${r.minImpressions} impressões${r.maxClicks != null ? (r.maxClicks === 0 ? ' sem clique' : ` com até ${r.maxClicks} clique(s)`) : ''}`;
     out.push(await act(site, p, token, { campaign: c, ad: a, action: 'pause_ad', objectId: a.external_id, body: { status: 'PAUSED' },
-      reason: `Corte por custo: "${a.name}" com ${x.impressions} impressões (regra: a partir de ${rule!.minImpressions}), ${x.clicks} clique(s) no link e ${metric}. Pausado sem esperar a análise de ROI.`,
-      metrics: { from: c.first_date, to, adImpressions: x.impressions, adLinkClicks: x.clicks, adSpendBrl: x.spend, adCpcBrl: effectiveCpc(x), rule } }));
+      reason: `Corte por custo: "${a.name}" com ${x.impressions} impressões, ${x.clicks} clique(s) no link e ${metric} (regra: ${ruleText}). Pausado sem esperar a análise de ROI.`,
+      metrics: { from: c.first_date, to, adImpressions: x.impressions, adLinkClicks: x.clicks, adSpendBrl: x.spend, adCpcBrl: cpcOf(x), rule: r } }));
   }
   const left = ads.length - todo.length;
   if (left === 0 && !out.includes('failed')) {

@@ -79,6 +79,7 @@ const optimizer = z.object({
     minImpressions: int(1, 1_000_000),
     maxBrl: z.number().positive('use um valor maior que zero').max(100_000, 'máximo 100000'),
     metric: z.enum(['cpc', 'spend']).optional(),
+    maxClicks: int(0, 1_000_000).optional(),
   }).strict()).max(10, 'máximo 10 regras'),
 }).partial().strict().superRefine((p, ctx) => {
   const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
@@ -206,7 +207,7 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'onScaleDecline', type: '"revert" | "pause"', description: 'Se, na análise seguinte a um aumento, o ROI ficar abaixo de scaleMinRoiPct: revert = volta ao orçamento anterior; pause = pausa o conjunto (ou a campanha, em CBO) escalado (padrão revert). Na duplicação, as duas opções pausam a cópia (a original segue no orçamento anterior).' },
     { key: 'scaleCooldownHours', type: '1 a 720', description: 'Depois de voltar o orçamento, espera estas horas antes de tentar escalar de novo (padrão 72).' },
     { key: 'scaleMethod', type: '"budget" | "duplicate"', description: 'Como escalar: budget = soma scaleStepBrl ao orçamento da própria campanha; duplicate = copia a campanha vencedora (só os criativos ativos ficam ativos) com orçamento = orçamento atual + scaleStepBrl, e a original segue como está (padrão budget).' },
-    { key: 'costCuts', type: '[{ "minImpressions", "maxBrl", "metric": "cpc"|"spend" }]', description: 'Corte por custo, antes da análise de ROI e sem esperar amostra: pausa na hora o anúncio com pelo menos minImpressions impressões e CPC (gasto na Meta ÷ cliques no link; sem clique, o gasto todo) acima de maxBrl. Com "metric": "spend", compara o gasto total. Sem anúncio ativo sobrando, encerra a campanha. Padrão [{20, 6}, {100, 4}]; [] desliga.' },
+    { key: 'costCuts', type: '[{ "minImpressions", "maxBrl", "metric": "cpc"|"spend", "maxClicks" }]', description: 'Corte por custo, antes da análise de ROI e sem esperar amostra, regra a regra na ordem da lista: pausa na hora o anúncio com pelo menos minImpressions impressões e CPC (gasto na Meta ÷ cliques no link; só conta com pelo menos 1 clique) acima de maxBrl. Com "metric": "spend", compara o gasto total; com "maxClicks", a regra só vale para anúncio com até tantos cliques (0 = nenhum clique). Sem anúncio ativo sobrando, encerra a campanha. Padrão: [{10 impressões, 0 cliques, gasto > 10}, {20, CPC > 6}, {100, CPC > 4}]; [] desliga.' },
     { key: 'maxDuplicatesPerCampaign', type: '1 a 10', description: 'Duplicação: quantas cópias uma campanha original pode gerar (padrão 1). Cópias não geram novas cópias.' },
   ],
   orchestrator: [

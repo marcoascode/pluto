@@ -8,8 +8,18 @@
 import { one, q, tx } from '../db.js';
 
 /** previousBases: bases padrão de versões anteriores do Pluto. Se a versão vigente de uma Skill ainda é uma delas (ninguém
- *  editou a base), o boot grava uma versão nova com a base atual, mantendo as diretrizes e os parâmetros. */
-export interface SkillSeed { key: string; name: string; description: string; base: string; params?: Record<string, unknown>; previousBases?: string[] }
+ *  editou a base), o boot grava uma versão nova com a base atual, mantendo as diretrizes e os parâmetros.
+ *  previousParams (0.18.57): valores padrão antigos de um parâmetro; se o valor salvo ainda é um deles (ninguém mexeu),
+ *  passa para o padrão atual, mesmo com a base editada. */
+export interface SkillSeed {
+  key: string; name: string; description: string; base: string; params?: Record<string, unknown>; previousBases?: string[];
+  previousParams?: Record<string, unknown[]>;
+}
+
+/** JSON com as chaves em ordem (o jsonb do Postgres reordena as chaves). */
+const canon = (v: unknown): string => (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
+  : v && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon((v as Record<string, unknown>)[k])}`).join(',')}}`
+  : JSON.stringify(v));
 
 const COMMON = `
 ## Regras que valem para todos os agentes
@@ -262,6 +272,29 @@ ${COMMON}`,
     key: 'optimizer', name: 'Analista / Otimizador', description: 'Acompanha o lucro e desativa o que não dá retorno.',
     base: `# Otimização
 ## 1 · Corte por custo (primeiro, sem esperar amostra de ROI)
+- Desativar na hora o anúncio com pelo menos 10 impressões, nenhum clique e mais de R$ 10,00 de gasto.
+- Em seguida, desativar o anúncio com pelo menos 20 impressões e CPC acima de R$ 6,00.
+- Em seguida, desativar o anúncio com pelo menos 100 impressões e CPC acima de R$ 4,00.
+- Se não sobrar anúncio ativo, desativar a campanha. Valores editáveis no parâmetro costCuts.
+## 2 · ROI dos anúncios que sobraram
+- Abaixo do ROI mínimo do site (padrão 5%): ir desativando os criativos de MAIOR custo, um a um, até sobrar apenas um; a campanha é encerrada quando o ROI médio permanece abaixo do mínimo, inclusive com o último criativo.
+- Acima do ROI mínimo: manter; acima do ROI de escala: aumentar o orçamento do conjunto (regras de escala).
+## Métricas
+- ROI = (receita líquida − custo) / custo, com receita líquida = receita bruta do GAM × (1 − revShare da Publeno).
+- CPC = gasto na Meta ÷ cliques no link (como no Gerenciador de Anúncios); anúncio sem clique não tem CPC e é julgado pelo gasto.
+- Custo por sessão, receita por sessão (RPS) e custo máximo por sessão = RPS esperado ÷ (1 + ROI mínimo).
+## Cuidados
+- A receita do GAM chega com atraso de horas: usar a estimativa do rastreador e exigir amostra mínima antes de cortar por ROI.
+- Escalar orçamento aos poucos, respeitando a capacidade da conta e o intervalo entre edições.
+${COMMON}`,
+    params: {
+      minCreativesLeft: 1,
+      costCuts: [{ minImpressions: 10, maxClicks: 0, metric: 'spend', maxBrl: 10 }, { minImpressions: 20, metric: 'cpc', maxBrl: 6 }, { minImpressions: 100, metric: 'cpc', maxBrl: 4 }],
+    },
+    // 0.18.57: costCuts ainda igual ao padrão da 0.18.56 (ninguém mexeu) passa para o padrão novo
+    previousParams: { costCuts: [[{ minImpressions: 20, maxBrl: 6, metric: 'cpc' }, { minImpressions: 100, maxBrl: 4, metric: 'cpc' }]] },
+    previousBases: [`# Otimização
+## 1 · Corte por custo (primeiro, sem esperar amostra de ROI)
 - Desativar na hora o anúncio com pelo menos 20 impressões e CPC acima de R$ 6,00.
 - Depois, desativar o anúncio com pelo menos 100 impressões e CPC acima de R$ 4,00.
 - Se não sobrar anúncio ativo, desativar a campanha. Valores editáveis no parâmetro costCuts.
@@ -275,9 +308,7 @@ ${COMMON}`,
 ## Cuidados
 - A receita do GAM chega com atraso de horas: usar a estimativa do rastreador e exigir amostra mínima antes de cortar por ROI.
 - Escalar orçamento aos poucos, respeitando a capacidade da conta e o intervalo entre edições.
-${COMMON}`,
-    params: { minCreativesLeft: 1, costCuts: [{ minImpressions: 20, maxBrl: 6, metric: 'cpc' }, { minImpressions: 100, maxBrl: 4, metric: 'cpc' }] },
-    previousBases: [`# Otimização
+${COMMON}`, `# Otimização
 ## Regra principal da empresa
 - Ir desativando os criativos de MAIOR custo, um a um, até sobrar apenas um.
 - A campanha é encerrada quando o ROI médio permanece abaixo do ROI mínimo do site (padrão 5%), inclusive com o último criativo.
@@ -339,14 +370,21 @@ export async function ensureSkills(): Promise<void> {
 }
 
 async function upgradeBases(have: Set<string>) {
-  for (const seed of SKILL_SEEDS.filter((x) => x.previousBases?.length && have.has(x.key))) {
+  for (const seed of SKILL_SEEDS.filter((x) => (x.previousBases?.length || x.previousParams) && have.has(x.key))) {
     await tx(async (c) => {
       const cur = await one<{ version: number; base: string; guidelines: string; params: Record<string, unknown> }>(
         `SELECT version, base, guidelines, params FROM arb_skill_versions WHERE skill_key = $1 ORDER BY version DESC LIMIT 1 FOR UPDATE`, [seed.key], c);
-      if (!cur || !seed.previousBases!.some((b) => b.trim() === cur.base.trim())) return;
-      const params = { ...(seed.params ?? {}), ...(cur.params ?? {}) };
+      if (!cur) return;
+      const newBase = !!seed.previousBases?.some((b) => b.trim() === cur.base.trim());
+      const stale = Object.entries(seed.previousParams ?? {})
+        .filter(([k, olds]) => cur.params && k in cur.params && olds.some((o) => canon(o) === canon(cur.params[k])))
+        .map(([k]) => k);
+      if (!newBase && !stale.length) return;
+      const params = { ...(newBase ? seed.params ?? {} : {}), ...(cur.params ?? {}) };
+      for (const k of stale) params[k] = seed.params?.[k];
+      const note = newBase ? 'Base padrão atualizada pelo Pluto (diretrizes e parâmetros mantidos)' : `Parâmetros padrão atualizados pelo Pluto: ${stale.join(', ')}`;
       await q(`INSERT INTO arb_skill_versions (skill_key, version, base, guidelines, params, note) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [seed.key, cur.version + 1, seed.base.trim(), cur.guidelines, JSON.stringify(params), 'Base padrão atualizada pelo Pluto (diretrizes e parâmetros mantidos)'], c);
+        [seed.key, cur.version + 1, newBase ? seed.base.trim() : cur.base, cur.guidelines, JSON.stringify(params), newBase && stale.length ? `${note}; padrão novo em ${stale.join(', ')}` : note], c);
     });
   }
 }
