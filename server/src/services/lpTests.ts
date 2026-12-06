@@ -115,7 +115,7 @@ export async function decideLpTests(site: AgentSite): Promise<number> {
     await agentEvent(site.id, 'orchestrator', status === 'approved' ? 'action' : 'warn', msg, { data: { lpTestId: t.id, ...nums } });
     await notify(site.id, 'orchestrator', status === 'approved' ? 'info' : 'warn',
       status === 'approved' ? `LP aprovada: ${site.hostname}` : status === 'discarded' ? `LP descartada: ${site.hostname}` : `Teste de LP expirado: ${site.hostname}`, msg,
-      { link: `/agencia/sites/${site.id}?aba=atividade` }).catch(() => {});
+      { link: `/agencia/sites/${site.id}?aba=lps` }).catch(() => {});
   }
   return n;
 }

@@ -221,7 +221,7 @@ function TestCard({ t, toast }: { t: ArbRewardedTest; toast: (m: string) => void
         {t.status === 'running' && <Button variant="contained" color="success" disabled={busy || dirty} onClick={() => setDeciding(true)}>Decidir vencedor</Button>}
         {editable && <Button color="warning" disabled={busy} onClick={() => setCancel(true)}>Cancelar teste</Button>}
         {(t.status === 'planned' || t.status === 'cancelled') && <Button color="error" disabled={busy} onClick={() => setDel(true)}>Apagar</Button>}
-        {t.siteId && <Button component={RouterLink} to={`/agencia/sites/${t.siteId}/rewarded`}>Blocos do site</Button>}
+        {t.siteId && <Button component={RouterLink} to={`/agencia/sites/${t.siteId}?aba=lps`}>Blocos do site</Button>}
       </Stack>}
 
       {deciding && <DecideDialog t={t} busy={decide.isPending} onClose={() => setDeciding(false)}

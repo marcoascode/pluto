@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.64
+- **Site da Agência · nova aba "LPs e rewarded"**, entre "Atividade dos agentes" e "Configuração do site" (`?aba=lps`). Reúne o cartão **LPs em teste** (antes na Atividade dos agentes) e tudo o que ficava na tela **Rewarded das LPs**: gatilho padrão, teste de gatilho em andamento, lista de blocos com o funil do Journey 360 (**Atualizar funil**), **Novo bloco**, geração pela IA, edição, roteiro **Copiar para a Publeno** e confirmação **Ativo na Publeno**. A aba mostra quantos blocos aguardam configuração na Publeno.
+- O botão "Rewarded das LPs" do topo do site saiu. Links antigos (`/agencia/sites/:id/rewarded`, inclusive os dos avisos com `?bloco=`) levam para a aba nova, já com o bloco aberto.
+
 ## 0.18.63
 - **Agência Autônoma · teste de LP de uma semana** (antes, cada LP nova ganhava uma única campanha; se ela fosse encerrada, a LP ficava de lado, mesmo quando o problema eram os criativos). Agora:
   - **Uma LP nova por dia útil** (segunda a sexta): o Orquestrador pede a pauta à Pesquisa de palavras-chave todo dia útil.
