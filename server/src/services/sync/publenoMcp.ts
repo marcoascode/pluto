@@ -9,7 +9,8 @@
  * ("data: {...}"); as duas formas são aceitas.
  */
 import { config } from '../../config.js';
-import { publenoToken } from './publeno.js';
+import { fetchPublenoDomains, publenoToken } from './publeno.js';
+import { normHost } from './common.js';
 import { SyncError } from './http.js';
 
 const url = () => `${config.api.publeno}/api/mcp`;
@@ -65,4 +66,12 @@ export interface JourneyArticle {
 export async function journeyArticles(idDomain: number, start: string, end: string): Promise<{ articles: JourneyArticle[]; truncated: boolean }> {
   const r = await publenoTool<{ articles?: JourneyArticle[]; truncated?: boolean }>('journey_articles', { id_domain: idDomain, start, end, limit: 500 });
   return { articles: Array.isArray(r?.articles) ? r.articles : [], truncated: !!r?.truncated };
+}
+
+/** id do domínio na Publeno: o ligado pela integração ou, se faltar, o de mesmo hostname na lista da Publeno (null se não há). */
+export async function publenoDomainId(site: { hostname: string; publeno_domain_id: string | null }): Promise<number | null> {
+  if (site.publeno_domain_id) return Number(site.publeno_domain_id);
+  const list = await fetchPublenoDomains(await publenoToken());
+  const found = list.find((d) => d.host === normHost(site.hostname));
+  return found && /^\d+$/.test(found.id) ? Number(found.id) : null;
 }

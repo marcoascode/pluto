@@ -312,7 +312,7 @@ export function zonedIso(date: string, time: string, tz: string): string {
 
 const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
-export interface PublishResult { metaCampaignId: string; adsetIds: string[]; adIds: string[]; startTime: string }
+export interface PublishResult { metaCampaignId: string; adsetIds: string[]; adIds: string[]; startTime: string; /** 0.18.65 · países da segmentação (regras de custo por país do Otimizador) */ countries?: string[] }
 
 /**
  * Publica na Meta os anúncios aprovados de uma tarefa (approvedIds null = todos os gerados). Exportada para a rota de
@@ -444,7 +444,7 @@ async function createOnMeta(site: AgentSite, t: Task, drafts: Draft[], p: MediaB
       await q(`UPDATE arb_ad_drafts SET meta_ad_ids = $2 WHERE id = $1`, [d.id, mine]);
     }
     if (p.interests?.length) await agentEvent(site.id, 'media-buyer', 'info', 'Interesses da Skill ainda não são aplicados pelo Gestor de mídia (a campanha usa o Público Advantage+ ou só país/idade).', { dedupeKey: 'interests', everyHours: 168 });
-    return { metaCampaignId: campaignId, adsetIds, adIds, startTime: `${ddmm(date)} ${time} (${tz})${promoted ? ` · otimiza para ${promoted.label}` : ''}` };
+    return { metaCampaignId: campaignId, adsetIds, adIds, countries, startTime: `${ddmm(date)} ${time} (${tz})${promoted ? ` · otimiza para ${promoted.label}` : ''}` };
   } catch (e) {
     if (campaignId) {
       const id = campaignId;
