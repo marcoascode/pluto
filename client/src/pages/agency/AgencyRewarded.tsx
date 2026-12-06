@@ -554,14 +554,14 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
   const act = useAdminMutation(agencyApi.lpTestAction, [qk.agencyActivity(siteId)]);
   const [cancel, setCancel] = useState<ArbLpTest | null>(null);
   const run = (t: ArbLpTest, action: 'restart' | 'cancel') => act.mutate({ id: t.id, action }, {
-    onSuccess: () => onMsg(action === 'restart' ? `Teste da LP "${t.title}" reiniciado: a primeira campanha sai no próximo dia útil com variante pronta.` : `Teste da LP "${t.title}" encerrado: nenhuma campanha nova será aberta para ela.`),
+    onSuccess: () => onMsg(action === 'restart' ? `Teste da LP "${t.title}" reiniciado: a primeira campanha é criada no próximo dia de trabalho (domingo a quinta) com variante pronta e começa no dia seguinte.` : `Teste da LP "${t.title}" encerrado: nenhuma campanha nova será aberta para ela.`),
     onError: (e) => onMsg(errMsg(e, 'Não foi possível alterar o teste.')),
   });
   return (
     <Card><CardContent>
       <Typography variant="h3" sx={{ mb: 0.5 }}>LPs em teste</Typography>
       <Typography variant="caption" component="div" sx={{ mb: 1 }}>
-        Cada LP nova fica uma semana em teste: em cada dia útil ganha uma campanha com criativos novos, numa variante com outro gatilho rewarded
+        Cada LP nova fica uma semana em teste: de domingo a quinta ganha uma campanha por dia, com criativos novos, que começa no dia seguinte às 00:00 (segunda a sexta), numa variante com outro gatilho rewarded
         (quiz de 1, 2 ou 3 perguntas, card ou elemento próprio). No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada.
         Os blocos de cada variante ficam em “Blocos rewarded das LPs”, logo abaixo.
       </Typography>

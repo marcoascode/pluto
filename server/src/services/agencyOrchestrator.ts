@@ -7,9 +7,10 @@
  *     e o teto mensal de IA;
  *  2. julga os testes de LP cuja janela terminou (lpTests.ts): ROI da LP ≥ ROI mínimo do site → aprovada; abaixo →
  *     descartada (não recebe mais campanhas);
- *  3. só em dia útil (Skill: workDays, padrão segunda a sexta):
+ *  3. só na véspera de um dia de campanha (0.18.66; Skill: workDays = dias em que as campanhas COMEÇAM, padrão segunda a
+ *     sexta → o Orquestrador trabalha de domingo a quinta e cada campanha começa no dia seguinte, às 00:00 do site):
  *     a. LPs novas: garante lpsPerWorkday LP(s) nova(s) por dia (padrão 1), pedindo pauta à Pesquisa de palavras-chave;
- *     b. campanhas: para cada LP em teste dentro da janela (testDays, padrão 7, contados da primeira campanha), abre UMA
+ *     b. campanhas: para cada LP em teste dentro da janela (testDays, padrão 7, contados do início da primeira campanha), abre UMA
  *        tarefa "Novo teste" por dia para a próxima variante com o bloco rewarded ativo na Publeno (cada variante = um
  *        gatilho diferente: quiz de 1/2/3 perguntas, Elemento Customizado ou Elemento próprio). O Gestor de mídia cria
  *        a campanha com criativos novos, diferentes dos das campanhas anteriores da mesma LP. maxNewTestsPerDay limita o
@@ -31,7 +32,7 @@ export interface OrchestratorParams {
   lpsPerWorkday: number;
   /** 0.18.63 · dias da janela de teste de cada LP, contados da primeira campanha */
   testDays: number;
-  /** 0.18.63 · dias úteis (0 = domingo … 6 = sábado) */
+  /** 0.18.63 · dias de início das campanhas (0 = domingo … 6 = sábado); 0.18.66: o trabalho é na véspera */
   workDays: number[];
   /** teto de campanhas de teste novas por dia no site (todas as LPs) */
   maxNewTestsPerDay: number;
@@ -110,8 +111,9 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
     return [...notes, 'teto de IA atingido'].join('; ');
   }
 
-  // 3 · cadência: só em dia útil
-  if (!p.workDays.includes(weekday(day))) return [...notes, `${WEEKDAY[weekday(day)]}: fora dos dias úteis, nada aberto`].join('; ');
+  // 3 · cadência (0.18.66): na véspera de um dia de campanha. Padrão: trabalha de domingo a quinta, campanhas de segunda a sexta
+  const next = addDays(day, 1);
+  if (!p.workDays.includes(weekday(next))) return [...notes, `${WEEKDAY[weekday(day)]}: amanhã (${WEEKDAY[weekday(next)]}) não começa campanha, nada aberto`].join('; ');
   notes.push(await requestLps(site, p, day));
   notes.push(await openCampaigns(site, p, day));
   return notes.filter(Boolean).join('; ');
@@ -131,14 +133,14 @@ async function requestLps(site: AgentSite, p: OrchestratorParams, day: string): 
     INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'keyword-research', 'new_topic', $2, $3, 'topic')
     ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
     [site.id, `Nova pauta para ${site.hostname} (${ddmm(day)})`, JSON.stringify({ niche: site.niche, languages: site.languages, countries: site.target_geos, needed: missing })]);
-  if (ins) await agentEvent(site.id, 'orchestrator', 'action', `LP(s) nova(s) do dia ${ddmm(day)}: pedido de ${missing} pauta(s) à Pesquisa de palavras-chave (tarefa #${ins.id}). Meta: ${p.lpsPerWorkday} LP nova por dia útil.`);
+  if (ins) await agentEvent(site.id, 'orchestrator', 'action', `LP(s) nova(s) do dia ${ddmm(day)}: pedido de ${missing} pauta(s) à Pesquisa de palavras-chave (tarefa #${ins.id}). Meta: ${p.lpsPerWorkday} LP nova por dia, na véspera de cada dia de campanha.`);
   return ins ? `${missing} pauta(s) pedida(s)` : '';
 }
 
 interface TestRow { id: string; title: string; lp_url: string; started_on: string | null; ends_on: string | null; today_opened: number; launched: number; variants: number }
 interface VariantRow { id: string; seq: number; trigger: 'quiz' | 'element_custom' | 'element_custom_user'; quiz_questions: number | null; lp_url: string; lp_path: string }
 
-/** 3b · uma campanha por dia útil para cada LP em teste, na próxima variante com o bloco ativo. */
+/** 3b · uma campanha por dia para cada LP em teste, na próxima variante com o bloco ativo, para começar amanhã. */
 async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string): Promise<string> {
   const tests = await q<TestRow>(`
     SELECT t.id::text, t.title, t.lp_url, t.started_on::text, t.ends_on::text,
@@ -146,8 +148,8 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
            (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id AND v.status = 'launched')::int AS launched,
            (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id)::int AS variants
       FROM arb_lp_tests t
-     WHERE t.site_id = $1 AND t.status = 'testing' AND (t.ends_on IS NULL OR t.ends_on >= $2::date)
-     ORDER BY t.started_on NULLS LAST, t.id`, [site.id, day]);
+     WHERE t.site_id = $1 AND t.status = 'testing' AND (t.ends_on IS NULL OR t.ends_on >= $3::date)
+     ORDER BY t.started_on NULLS LAST, t.id`, [site.id, day, addDays(day, 1)]);
   if (!tests.length) return 'nenhuma LP em teste';
   const opened = await one<{ n: number }>(`SELECT count(*)::int AS n FROM arb_lp_variants v WHERE v.site_id = $1 AND v.launched_on = $2::date`, [site.id, day]);
   let budget = p.maxNewTestsPerDay - (opened?.n ?? 0);
@@ -157,7 +159,7 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
     if (t.today_opened > 0) continue;
     if (t.launched >= t.variants) continue;   // todas as variantes já tiveram campanha: a LP espera o fim da janela
     if (budget <= 0) {
-      await agentEvent(site.id, 'orchestrator', 'info', `Limite de ${p.maxNewTestsPerDay} campanha(s) de teste nova(s) por dia atingido: as LPs restantes recebem a campanha do dia no próximo dia útil.`, { dedupeKey: 'daily-limit', everyHours: 24 });
+      await agentEvent(site.id, 'orchestrator', 'info', `Limite de ${p.maxNewTestsPerDay} campanha(s) de teste nova(s) por dia atingido: as LPs restantes recebem a campanha do dia no próximo dia de trabalho.`, { dedupeKey: 'daily-limit', everyHours: 24 });
       break;
     }
     // próxima variante pronta: página e bloco criados, bloco ativo na Publeno, sem campanha ainda (na ordem da sequência)
@@ -165,10 +167,11 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
       SELECT v.id::text, v.seq, v.trigger, v.quiz_questions, v.lp_url, v.lp_path FROM arb_lp_variants v JOIN arb_rewarded_blocks b ON b.id = v.block_id
        WHERE v.test_id = $1 AND v.status = 'created' AND b.status = 'active' ORDER BY v.seq LIMIT 1`, [t.id]);
     if (!v) { waiting.push(t.title); continue; }
+    // a campanha começa amanhã; a janela do teste conta do início da primeira campanha (0.18.66)
     const start = { date: addDays(day, 1), time: site.campaign_start_time };
-    const startedOn = t.started_on ?? day;
+    const startedOn = t.started_on ?? start.date;
     const endsOn = t.ends_on ?? addDays(startedOn, p.testDays - 1);
-    const testDay = Math.round((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${startedOn}T12:00:00Z`)) / 86_400_000) + 1;
+    const testDay = Math.round((Date.parse(`${start.date}T12:00:00Z`) - Date.parse(`${startedOn}T12:00:00Z`)) / 86_400_000) + 1;
     const label = variantLabel(v.trigger, v.quiz_questions);
     const payload = {
       lpPath: v.lp_path, lpUrl: v.lp_url, adAccountId: site.meta_ad_account_id, pageId: site.meta_page_id, pixelId: site.meta_pixel_id,
