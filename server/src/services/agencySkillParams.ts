@@ -87,10 +87,14 @@ const optimizer = z.object({
   if (p.scaleMaxBudgetBrl != null && p.scaleStepBrl != null && p.scaleMaxBudgetBrl < p.scaleStepBrl) add('scaleMaxBudgetBrl', 'o teto do orçamento é menor que o passo de aumento');
 });
 
-/** 0.18.39 · Orquestrador no agendador: tamanho do portfólio de testes por site. */
+/** 0.18.39 · 0.18.63 · Orquestrador no agendador: LP nova por dia útil e teste de uma semana por LP. */
 const orchestrator = z.object({
+  lpsPerWorkday: int(0, 5),
+  testDays: int(3, 30),
+  workDays: z.array(int(0, 6)).min(1, 'informe pelo menos um dia').max(7).refine((a) => new Set(a).size === a.length, 'dia repetido'),
+  maxNewTestsPerDay: int(0, 50),
+  /** até a 0.18.62 (portfólio fixo); aceito para versões salvas antes, mas ignorado */
   targetActiveTests: int(1, 50),
-  maxNewTestsPerDay: int(0, 20),
 }).partial().strict();
 
 /** 0.18.35 · 0.18.36 · Configurador do rewarded: três gatilhos e travas do teste por nicho (limites do painel da Publeno). */
@@ -116,6 +120,9 @@ const rewardedQuiz = z.object({
     buttonShape: z.enum(['rounded', 'square']),
   }).partial().strict(),
   ownElement: z.object({ placement: z.enum(['more_link', 'after_intro', 'end']) }).partial().strict(),
+  /** 0.18.63 · gatilhos das variantes do teste de LP de uma semana, na ordem das campanhas */
+  variantSequence: z.array(z.enum(['quiz:1', 'quiz:2', 'quiz:3', 'element_custom', 'element_custom_user'], { error: 'use "quiz:1", "quiz:2", "quiz:3", "element_custom" ou "element_custom_user"' }))
+    .min(1, 'informe pelo menos uma variante').max(10, 'máximo 10 variantes'),
   test: z.object({
     arms: z.array(TRIGGER).min(2, 'um teste compara pelo menos 2 gatilhos').max(3).refine((a) => new Set(a).size === a.length, 'gatilho repetido'),
     minDays: int(1, 120),
@@ -193,6 +200,7 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'colors', type: '{ "button", "buttonText", "quizBackground", "quizOverlay", "quizProgress", "quizText", "title", "description", "adMessage", "cardBackground": "#RRGGBB" }', description: 'Cores padrão (em branco = padrão da Publeno).' },
     { key: 'card', type: '{ "selector", "offsetPct": 0-100, "lockScroll", "buttonSize": "normal"|"large"|"full", "buttonShape": "rounded"|"square" }', description: 'Card do Elemento Customizado: seletor CSS do elemento coberto ("body" = página inteira), recuo do topo e trava de rolagem.' },
     { key: 'ownElement', type: '{ "placement": "more_link" | "after_intro" | "end" }', description: 'Elemento próprio: onde o botão swp-run-rewarded vai na LP.' },
+    { key: 'variantSequence', type: '["quiz:1" | "quiz:2" | "quiz:3" | "element_custom" | "element_custom_user", …]', description: 'Teste de LP de uma semana: uma variante da LP (página com caminho próprio e bloco próprio) por item, na ordem das campanhas diárias. "quiz:N" = quiz de N perguntas (1 a 3). Padrão ["quiz:1", "element_custom_user", "quiz:2", "element_custom", "quiz:3"]: o formato muda a cada campanha e os 5 itens cobrem os 5 dias úteis da semana. Vale para as LPs publicadas depois da mudança.' },
     { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct" }', description: 'Padrões dos testes de gatilho por nicho: versões e travas para decidir o vencedor.' },
   ],
   optimizer: [
@@ -211,8 +219,11 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'maxDuplicatesPerCampaign', type: '1 a 10', description: 'Duplicação: quantas cópias uma campanha original pode gerar (padrão 1). Cópias não geram novas cópias.' },
   ],
   orchestrator: [
-    { key: 'targetActiveTests', type: '1 a 50', description: 'Campanhas ativas (mais testes já abertos na fila) que o site deve manter (padrão 3).' },
-    { key: 'maxNewTestsPerDay', type: '0 a 20', description: 'Máximo de testes novos abertos por dia no site (padrão 2; 0 = não abre testes).' },
+    { key: 'lpsPerWorkday', type: '0 a 5', description: 'LPs novas por dia útil: o Orquestrador pede pauta à Pesquisa de palavras-chave até completar (padrão 1; 0 = não pede).' },
+    { key: 'testDays', type: '3 a 30', description: 'Janela do teste de cada LP, contada do dia da primeira campanha (padrão 7). Em cada dia útil da janela a LP ganha uma campanha nova, numa variante (gatilho rewarded) diferente. No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada, sem campanhas novas.' },
+    { key: 'workDays', type: '[0-6, …]', description: 'Dias úteis em que o Orquestrador abre LPs e campanhas (0 = domingo … 6 = sábado). Padrão [1, 2, 3, 4, 5]: segunda a sexta.' },
+    { key: 'maxNewTestsPerDay', type: '0 a 50', description: 'Teto de campanhas de teste novas por dia no site, somando todas as LPs em teste (padrão 10; 0 = não abre campanhas).' },
+    { key: 'targetActiveTests', type: '1 a 50', description: 'Obsoleto desde a 0.18.63 (o portfólio fixo deu lugar ao teste de LP de uma semana): aceito, mas ignorado.' },
   ],
 };
 
