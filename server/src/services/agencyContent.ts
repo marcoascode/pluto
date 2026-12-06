@@ -570,8 +570,8 @@ async function prepareVariants(site: AgentSite): Promise<string> {
     const list = ready.map((x) => `${x.seq}. ${variantLabel(x.trigger, x.quiz_questions)}: ${new URL(x.lp_url!).pathname}`).join('; ');
     const title = rows.find((r) => r.test_id === testId)?.title ?? '';
     await notify(site.id, 'content', 'warn', `LP nova: configure ${ready.length} bloco(s) rewarded na Publeno (${site.hostname})`,
-      `"${title}": uma variante da LP por gatilho (${list}). Em Configurar Rewarded Video, adicione cada bloco com "Apenas Páginas" no caminho da variante e os campos do roteiro (Rewarded das LPs → "Copiar para a Publeno"); depois confirme "Ativo na Publeno". Em cada dia útil da semana de teste o Orquestrador abre uma campanha para a próxima variante com o bloco ativo.`,
-      { link: `/agencia/sites/${site.id}/rewarded`, dedupeKey: `lp-test-blocks:${testId}`, everyHours: 24 * 365, userId: site.created_by });
+      `"${title}": uma variante da LP por gatilho (${list}). Em Configurar Rewarded Video, adicione cada bloco com "Apenas Páginas" no caminho da variante e os campos do roteiro (aba "LPs e rewarded" do site → bloco → "Copiar para a Publeno"); depois confirme "Ativo na Publeno". Em cada dia útil da semana de teste o Orquestrador abre uma campanha para a próxima variante com o bloco ativo.`,
+      { link: `/agencia/sites/${site.id}?aba=lps`, dedupeKey: `lp-test-blocks:${testId}`, everyHours: 24 * 365, userId: site.created_by });
     await agentEvent(site.id, 'content', 'action', `Variantes da LP "${title}" prontas (${list}). Blocos aguardando a configuração na Publeno.`, { dedupeKey: `lp-test-ready:${testId}`, everyHours: 24 * 365 });
   }
   return `${ok} variante(s) de LP preparada(s)`;

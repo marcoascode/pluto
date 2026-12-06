@@ -1,4 +1,4 @@
-import { Alert, Box, Button, Card, CardContent, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Snackbar, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog, Divider, DialogActions, DialogContent, DialogTitle, Grid, IconButton, MenuItem, Snackbar, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, TextField, Tooltip, Typography } from '@mui/material';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
 import AutoAwesomeRoundedIcon from '@mui/icons-material/AutoAwesomeRounded';
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
@@ -7,14 +7,14 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import InsightsRoundedIcon from '@mui/icons-material/InsightsRounded';
 import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Link as RouterLink, useParams, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
-import { useAdminMutation, useAgencyRewarded } from '@/hooks/queries';
+import { useAdminMutation, useAgencyActivity, useAgencyRewarded } from '@/hooks/queries';
 import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
-import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton, Tag } from '@/components/ui/States';
-import type { ArbBlockConfig, ArbCardConfig, ArbOwnConfig, ArbQuizConfig, ArbQuizQuestion, ArbQuizStatus, ArbRewardedBlock, ArbRewardedList, ArbTrigger } from '@/types/api';
+import { ConfirmDialog, ErrorBox, Tag } from '@/components/ui/States';
+import type { ArbLpTest, ArbLpVariant, ArbBlockConfig, ArbCardConfig, ArbOwnConfig, ArbQuizConfig, ArbQuizQuestion, ArbQuizStatus, ArbRewardedBlock, ArbRewardedList, ArbTrigger } from '@/types/api';
 import { errMsg, TRIGGER_HELP, TRIGGER_LABEL, TRIGGER_SHORT, TRIGGERS } from './shared';
 
 /**
@@ -32,12 +32,34 @@ const STATUS: Record<ArbQuizStatus, { label: string; tone: 'na' | 'warn' | 'pos'
 const SOURCE_LABEL = { site: 'vencedor do teste do site', niche: 'vencedor do teste do nicho', skill: 'parâmetro da Skill, ainda sem teste decidido' } as const;
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(1).replace('.', ',')}%`);
 
+/** 0.18.64 · a antiga tela /agencia/sites/:id/rewarded virou a aba "LPs e rewarded" do site (o ?bloco= dos avisos segue valendo). */
 export default function AgencyRewarded() {
   const { id = '' } = useParams();
-  const { data, error, refetch } = useAgencyRewarded(id);
-  if (error) return <ErrorBox error={error} retry={() => refetch()} />;
-  if (!data) return <PageSkeleton />;
-  return <BlockList siteId={id} data={data} />;
+  const [params] = useSearchParams();
+  const bloco = params.get('bloco');
+  return <Navigate to={`/agencia/sites/${id}?aba=lps${bloco ? `&bloco=${encodeURIComponent(bloco)}` : ''}`} replace />;
+}
+
+/**
+ * 0.18.64 · Aba "LPs e rewarded" do site: as LPs em teste de uma semana (variantes, campanhas e ROI) e os blocos rewarded
+ * de cada LP/variante (criar, gerar pela IA, editar, roteiro para a Publeno, confirmar ativo, funil do Journey 360).
+ */
+export function AgencyLpsTab({ siteId }: { siteId: string }) {
+  const { isSuperAdmin } = useAuth();
+  const rewarded = useAgencyRewarded(siteId);
+  const activity = useAgencyActivity(siteId);
+  const [msg, setMsg] = useState('');
+  return (
+    <Stack spacing={1.75}>
+      {msg && <Alert severity="info" variant="outlined" onClose={() => setMsg('')}>{msg}</Alert>}
+      {activity.error ? <ErrorBox error={activity.error} retry={() => activity.refetch()} />
+        : !activity.data ? <Card><CardContent><CircularProgress size={20} /></CardContent></Card>
+        : <LpTestsCard tests={activity.data.lpTests ?? []} siteId={siteId} isSuperAdmin={isSuperAdmin} onMsg={setMsg} />}
+      {rewarded.error ? <ErrorBox error={rewarded.error} retry={() => rewarded.refetch()} />
+        : !rewarded.data ? <Card><CardContent><CircularProgress size={20} /></CardContent></Card>
+        : <BlockList siteId={siteId} data={rewarded.data} />}
+    </Stack>
+  );
 }
 
 function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) {
@@ -64,10 +86,13 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
   }, [data]);
 
   return (
-    <>
-      <PageHead crumb={<Box component={RouterLink} to={`/agencia/sites/${siteId}`} sx={{ color: 'inherit' }}>{data.hostname}</Box>} title="Rewarded das LPs"
-        sub="O bloco que o visitante vê primeiro. Cada LP tem o seu, com o gatilho escolhido por teste."
-        right={<>
+    <Box>
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ mb: 1.25, justifyContent: 'space-between', alignItems: { md: 'flex-end' } }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="h3">Blocos rewarded das LPs</Typography>
+          <Typography variant="caption" component="div">O bloco que o visitante vê primeiro. Cada LP (e cada variante do teste de LP) tem o seu.</Typography>
+        </Box>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
           <Button component={RouterLink} to="/agencia/testes-rewarded" startIcon={<ScienceOutlinedIcon />}>Testes de gatilho</Button>
           <Button variant="outlined" startIcon={metrics.isPending ? <CircularProgress size={16} /> : <InsightsRoundedIcon />} disabled={metrics.isPending || !data.blocks.length}
             onClick={() => metrics.mutate(siteId, {
@@ -75,13 +100,14 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
               onError: (e) => setToast(errMsg(e, 'Não foi possível ler o Journey 360 da Publeno.')),
             })}>Atualizar funil</Button>
           {isSuperAdmin && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setCreating({})}>Novo bloco</Button>}
-        </>} />
+        </Stack>
+      </Stack>
 
       <Alert severity="info" variant="outlined" sx={{ mb: 1.75 }}>
         Gatilho padrão das LPs novas: <b>{TRIGGER_LABEL[data.defaultTrigger.trigger]}</b> ({SOURCE_LABEL[data.defaultTrigger.source]}).
         A Publeno ainda não grava o rewarded pela API: <b>Rascunho</b> → <b>Configurar na Publeno</b> (alguém adiciona o bloco no painel, em <b>Configurar Rewarded Video</b>,
         seguindo a aba “Copiar para a Publeno”) → <b>Ativo na Publeno</b> (um SuperAdmin confirma). O bloco com “Apenas Páginas” vale só para a LP; o bloco padrão do site segue no resto.
-        A cada LP publicada pela cadeia de conteúdo, o bloco chega pronto em “Configurar na Publeno” e quem cadastrou o site recebe o aviso. O Orquestrador só abre o teste da LP com o bloco ativo.
+        A cada LP publicada pela cadeia de conteúdo, os blocos das variantes chegam prontos em “Configurar na Publeno” e quem cadastrou o site recebe o aviso. O Orquestrador só abre a campanha de uma variante com o bloco dela ativo.
       </Alert>
       {data.runningTest && <Alert severity={missing.length ? 'warning' : 'success'} sx={{ mb: 1.75 }}
         action={<Button color="inherit" size="small" component={RouterLink} to="/agencia/testes-rewarded">Ver teste</Button>}>
@@ -130,7 +156,7 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
         onCreated={(b) => { setCreating(null); setOpenId(b.id); }} />}
       {open && <BlockDialog key={`${open.id}-${open.updatedAt}`} block={open} siteId={siteId} limits={data.limits} onClose={() => setOpenId(null)} toast={setToast} />}
       <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast('')} message={toast} />
-    </>
+    </Box>
   );
 }
 
@@ -505,5 +531,71 @@ function SheetCards({ rows, copy }: { rows: ArbRewardedBlock['sheet']; copy: (v:
         </Card>
       ))}
     </Stack>
+  );
+}
+
+/* ───────── 0.18.63 · LPs em teste (uma semana, uma campanha por dia útil, cada uma num gatilho rewarded) ───────── */
+const LP_TEST_STATUS: Record<ArbLpTest['status'], { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
+  testing: { label: 'Em teste', color: 'info' }, approved: { label: 'Aprovada', color: 'success' }, discarded: { label: 'Descartada', color: 'error' },
+  expired: { label: 'Expirada (sem gasto)', color: 'warning' }, cancelled: { label: 'Cancelada', color: 'default' },
+};
+const variantName = (v: ArbLpVariant) => (v.trigger === 'quiz' ? `Quiz ${v.quizQuestions ?? '?'}p` : v.trigger === 'element_custom' ? 'Card' : 'Elemento próprio');
+function variantState(v: ArbLpVariant): { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' } {
+  if (v.status === 'launched') return v.metaCampaignId ? { label: `campanha ${v.metaCampaignId}`, color: 'success' } : { label: v.taskStatus === 'review' ? 'anúncios em revisão' : v.taskStatus === 'failed' ? 'campanha falhou' : 'campanha na fila', color: v.taskStatus === 'failed' ? 'error' : 'info' };
+  if (v.status === 'pending') return { label: 'preparando página e bloco', color: 'default' };
+  if (v.status === 'failed') return { label: 'falhou', color: 'error' };
+  if (v.status === 'skipped') return { label: 'sem campanha', color: 'default' };
+  return v.blockStatus === 'active' ? { label: 'pronta (bloco ativo)', color: 'success' } : { label: 'configurar bloco na Publeno', color: 'warning' };
+}
+const brl = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const dm = (iso: string | null) => (iso ? iso.split('-').reverse().slice(0, 2).join('/') : '—');
+
+export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: ArbLpTest[]; siteId: string; isSuperAdmin: boolean; onMsg: (m: string) => void }) {
+  const act = useAdminMutation(agencyApi.lpTestAction, [qk.agencyActivity(siteId)]);
+  const [cancel, setCancel] = useState<ArbLpTest | null>(null);
+  const run = (t: ArbLpTest, action: 'restart' | 'cancel') => act.mutate({ id: t.id, action }, {
+    onSuccess: () => onMsg(action === 'restart' ? `Teste da LP "${t.title}" reiniciado: a primeira campanha sai no próximo dia útil com variante pronta.` : `Teste da LP "${t.title}" encerrado: nenhuma campanha nova será aberta para ela.`),
+    onError: (e) => onMsg(errMsg(e, 'Não foi possível alterar o teste.')),
+  });
+  return (
+    <Card><CardContent>
+      <Typography variant="h3" sx={{ mb: 0.5 }}>LPs em teste</Typography>
+      <Typography variant="caption" component="div" sx={{ mb: 1 }}>
+        Cada LP nova fica uma semana em teste: em cada dia útil ganha uma campanha com criativos novos, numa variante com outro gatilho rewarded
+        (quiz de 1, 2 ou 3 perguntas, card ou elemento próprio). No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada.
+        Os blocos de cada variante ficam em “Blocos rewarded das LPs”, logo abaixo.
+      </Typography>
+      {!tests.length ? <Typography variant="caption">Nenhuma LP em teste ainda: o teste abre quando uma LP nova é publicada.</Typography> : (
+        <Stack spacing={1.25} divider={<Divider flexItem />}>{tests.map((t) => {
+          const n = t.status === 'testing' ? t.numbers : t.result;
+          return (
+            <Box key={t.id} sx={{ minWidth: 0 }}>
+              <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+                <Chip size="small" variant="outlined" label={LP_TEST_STATUS[t.status].label} color={LP_TEST_STATUS[t.status].color} />
+                <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}><a href={t.lpUrl} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>{t.title}</a></Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {t.startedOn ? `janela ${dm(t.startedOn)} a ${dm(t.endsOn)}` : 'aguardando a primeira campanha'}
+                  {n ? ` · ROI ${n.roiPct == null ? '—' : `${n.roiPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`} · gasto ${brl(n.spendBrl)} · receita ${brl(n.revenueBrl)}` : ''}
+                </Typography>
+                {isSuperAdmin && t.status === 'expired' && <Button size="small" disabled={act.isPending} onClick={() => run(t, 'restart')}>Reiniciar teste</Button>}
+                {isSuperAdmin && t.status === 'testing' && <Button size="small" color="inherit" disabled={act.isPending} onClick={() => setCancel(t)}>Encerrar teste</Button>}
+              </Stack>
+              <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 0.75, flexWrap: 'wrap' }}>{t.variants.map((v) => {
+                const st = variantState(v);
+                return (
+                  <Chip key={v.id} size="small" variant="outlined" color={st.color}
+                    label={`${v.seq}. ${variantName(v)} · ${st.label}${v.launchedOn ? ` · ${dm(v.launchedOn)}` : ''}`}
+                    title={v.error ?? v.lpUrl ?? undefined} />
+                );
+              })}</Stack>
+            </Box>
+          );
+        })}</Stack>
+      )}
+      <ConfirmDialog open={!!cancel} title="Encerrar o teste da LP?" confirmLabel="Encerrar teste" busy={act.isPending}
+        onClose={() => setCancel(null)} onConfirm={() => { if (cancel) run(cancel, 'cancel'); setCancel(null); }}>
+        "{cancel?.title ?? ''}" não recebe mais campanhas de teste. As campanhas que já existem seguem com o Otimizador.
+      </ConfirmDialog>
+    </CardContent></Card>
   );
 }

@@ -4,17 +4,17 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import NetworkCheckRoundedIcon from '@mui/icons-material/NetworkCheckRounded';
 import PauseRoundedIcon from '@mui/icons-material/PauseRounded';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
-import QuizOutlinedIcon from '@mui/icons-material/QuizOutlined';
 import { useState, type ReactNode } from 'react';
 import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
-import { useAdminMutation, useAgencyActivity, useAgencyOptions, useAgencySite } from '@/hooks/queries';
+import { useAdminMutation, useAgencyActivity, useAgencyOptions, useAgencyRewarded, useAgencySite } from '@/hooks/queries';
 import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton } from '@/components/ui/States';
 import type { ArbCheckKey, ArbCheckResult, ArbCtaModel, ArbCtaStyle, ArbExtraPage, ArbRiskKind, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
 import { AgencyActivity } from './AgencyActivity';
+import { AgencyLpsTab } from './AgencyRewarded';
 import { CTA_COLORS, CTA_MODEL_LABEL, CtaPreview, isHex } from './ctaPreview';
 import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from './shared';
 
@@ -26,8 +26,11 @@ import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from '
  * 0.18.56 · duas abas: "Atividade dos agentes" (o que os agentes fizeram e o que espera revisão) e "Configuração do site"
  * (cadastro, credenciais e checklist). A aba fica na URL (?aba=atividade|configuracao); sem ela, site em operação abre
  * na atividade e os demais na configuração.
+ * 0.18.64 · aba "LPs e rewarded" (?aba=lps) entre as duas: LPs em teste de uma semana e os blocos rewarded de cada LP
+ * (antes, a tela separada /agencia/sites/:id/rewarded, que agora redireciona para cá).
  */
-type TabKey = 'atividade' | 'configuracao';
+type TabKey = 'atividade' | 'lps' | 'configuracao';
+const TABS: TabKey[] = ['atividade', 'lps', 'configuracao'];
 type Form = {
   gamAccountId: string; niche: ArbNiche; languages: string[]; targetGeos: string; publenoConfirmed: boolean;
   wpUrl: string; wpUsername: string; wpAppPassword: string;
@@ -102,10 +105,12 @@ function SiteEditor({ site }: { site: ArbSite }) {
   const secretHelp = (has: boolean) => (has ? 'Salvo. Deixe em branco para manter; preencha para trocar.' : 'Ainda não informado.');
   const domainRevShare = opt?.domains.find((d) => d.id === site.domainId)?.revShare;
   const [params, setParams] = useSearchParams();
-  const tab: TabKey = params.get('aba') === 'atividade' || params.get('aba') === 'configuracao' ? (params.get('aba') as TabKey) : site.status === 'active' ? 'atividade' : 'configuracao';
-  const setTab = (t: TabKey) => setParams((x) => { const n = new URLSearchParams(x); n.set('aba', t); return n; }, { replace: true });
+  const tab: TabKey = TABS.includes(params.get('aba') as TabKey) ? (params.get('aba') as TabKey) : site.status === 'active' ? 'atividade' : 'configuracao';
+  const setTab = (t: TabKey) => setParams((x) => { const n = new URLSearchParams(x); n.set('aba', t); n.delete('bloco'); return n; }, { replace: true });
   const { data: activity } = useAgencyActivity(site.id);
   const toReview = activity?.tasks.filter((t) => t.status === 'review').length ?? 0;
+  const { data: rewarded } = useAgencyRewarded(site.id);
+  const toPubleno = rewarded?.blocks.filter((b) => b.status === 'review').length ?? 0;
   const isConfig = tab === 'configuracao';
 
   return (
@@ -113,7 +118,6 @@ function SiteEditor({ site }: { site: ArbSite }) {
       <PageHead crumb={<Box component={RouterLink} to="/agencia/sites" sx={{ color: 'inherit' }}>Sites da Agência</Box>} title={site.hostname}
         sub={<Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}><StatusTag status={site.status} /><span>{p.done} de {p.total} itens do checklist</span></Stack>}
         right={<>
-          <Button component={RouterLink} to={`/agencia/sites/${site.id}/rewarded`} startIcon={<QuizOutlinedIcon />}>Rewarded das LPs</Button>
           {isSuperAdmin && <>
           {isConfig && <Button variant="outlined" startIcon={check.isPending ? <CircularProgress size={16} /> : <NetworkCheckRoundedIcon />} disabled={busy} onClick={() => doCheck()}>Testar conexões</Button>}
           {site.status === 'active'
@@ -128,11 +132,14 @@ function SiteEditor({ site }: { site: ArbSite }) {
       <Tabs value={tab} onChange={(_, v: TabKey) => setTab(v)} variant="scrollable" allowScrollButtonsMobile
         sx={{ mb: 1.75, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { textTransform: 'none' } }}>
         <Tab value="atividade" label={<Badge color="warning" badgeContent={toReview} sx={{ '& .MuiBadge-badge': { right: -14 } }}>Atividade dos agentes</Badge>} sx={{ pr: toReview ? 3.5 : undefined }} />
+        <Tab value="lps" label={<Badge color="warning" badgeContent={toPubleno} sx={{ '& .MuiBadge-badge': { right: -14 } }}>LPs e rewarded</Badge>} sx={{ pr: toPubleno ? 3.5 : undefined }}
+          title={toPubleno ? `${toPubleno} bloco(s) rewarded para configurar na Publeno` : undefined} />
         <Tab value="configuracao" label={<Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}><span>Configuração do site</span>
           {p.done < p.total && <Chip size="small" label={`${p.done}/${p.total}`} color="warning" variant="outlined" sx={{ height: 20 }} />}{dirty && <Chip size="small" label="não salvo" color="warning" sx={{ height: 20 }} />}</Stack>} />
       </Tabs>
 
       {tab === 'atividade' && <AgencyActivity siteId={site.id} siteActive={site.status === 'active'} />}
+      {tab === 'lps' && <AgencyLpsTab siteId={site.id} />}
 
       {isConfig && <Grid container spacing={1.75}>
         <Grid size={{ xs: 12, lg: 8 }}>

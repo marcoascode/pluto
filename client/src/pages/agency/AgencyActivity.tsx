@@ -10,7 +10,7 @@ import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox } from '@/components/ui/States';
-import type { ArbAgentEvent, ArbAgentJob, ArbLpTest, ArbLpVariant, ArbOptimizerAction, ArbTask, ArbTaskStatus } from '@/types/api';
+import type { ArbAgentEvent, ArbAgentJob, ArbOptimizerAction, ArbTask, ArbTaskStatus } from '@/types/api';
 import { errMsg } from './shared';
 
 /**
@@ -104,8 +104,6 @@ export function AgencyActivity({ siteId, siteActive }: { siteId: string; siteAct
         <Typography variant="caption" component="div" sx={{ mb: 1 }}>LPs para publicar no WordPress e anúncios para publicar na Meta. Nada vai ao ar sem a sua aprovação.</Typography>
         <TaskTable tasks={inReview} {...table} />
       </CardContent></Card>}
-
-      <LpTestsCard tests={data.lpTests ?? []} siteId={siteId} isSuperAdmin={isSuperAdmin} onMsg={setMsg} />
 
       <Card><CardContent>
         <Typography variant="h3" sx={{ mb: 0.5 }}>Fila de tarefas</Typography>
@@ -327,70 +325,4 @@ function TaskDetail({ t }: { t: ArbTask }) {
   }
   if (t.kind === 'new_lp') return <Typography variant="caption" component="div" color="text.secondary">Palavra-chave "{p.keyword}" · {p.searches ?? '?'} buscas/mês · lance de topo até {p.bidHigh ?? '?'} {p.currency ?? ''} · {p.country}</Typography>;
   return <Typography variant="caption" component="div" color="text.secondary">Pautas necessárias: {p.needed ?? 1} · países {(p.countries ?? []).join(', ')}</Typography>;
-}
-
-/* ───────── 0.18.63 · LPs em teste (uma semana, uma campanha por dia útil, cada uma num gatilho rewarded) ───────── */
-const LP_TEST_STATUS: Record<ArbLpTest['status'], { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
-  testing: { label: 'Em teste', color: 'info' }, approved: { label: 'Aprovada', color: 'success' }, discarded: { label: 'Descartada', color: 'error' },
-  expired: { label: 'Expirada (sem gasto)', color: 'warning' }, cancelled: { label: 'Cancelada', color: 'default' },
-};
-const variantName = (v: ArbLpVariant) => (v.trigger === 'quiz' ? `Quiz ${v.quizQuestions ?? '?'}p` : v.trigger === 'element_custom' ? 'Card' : 'Elemento próprio');
-function variantState(v: ArbLpVariant): { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' } {
-  if (v.status === 'launched') return v.metaCampaignId ? { label: `campanha ${v.metaCampaignId}`, color: 'success' } : { label: v.taskStatus === 'review' ? 'anúncios em revisão' : v.taskStatus === 'failed' ? 'campanha falhou' : 'campanha na fila', color: v.taskStatus === 'failed' ? 'error' : 'info' };
-  if (v.status === 'pending') return { label: 'preparando página e bloco', color: 'default' };
-  if (v.status === 'failed') return { label: 'falhou', color: 'error' };
-  if (v.status === 'skipped') return { label: 'sem campanha', color: 'default' };
-  return v.blockStatus === 'active' ? { label: 'pronta (bloco ativo)', color: 'success' } : { label: 'configurar bloco na Publeno', color: 'warning' };
-}
-const brl = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const dm = (iso: string | null) => (iso ? iso.split('-').reverse().slice(0, 2).join('/') : '—');
-
-function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: ArbLpTest[]; siteId: string; isSuperAdmin: boolean; onMsg: (m: string) => void }) {
-  const act = useAdminMutation(agencyApi.lpTestAction, [qk.agencyActivity(siteId)]);
-  const [cancel, setCancel] = useState<ArbLpTest | null>(null);
-  const run = (t: ArbLpTest, action: 'restart' | 'cancel') => act.mutate({ id: t.id, action }, {
-    onSuccess: () => onMsg(action === 'restart' ? `Teste da LP "${t.title}" reiniciado: a primeira campanha sai no próximo dia útil com variante pronta.` : `Teste da LP "${t.title}" encerrado: nenhuma campanha nova será aberta para ela.`),
-    onError: (e) => onMsg(errMsg(e, 'Não foi possível alterar o teste.')),
-  });
-  return (
-    <Card><CardContent>
-      <Typography variant="h3" sx={{ mb: 0.5 }}>LPs em teste</Typography>
-      <Typography variant="caption" component="div" sx={{ mb: 1 }}>
-        Cada LP nova fica uma semana em teste: em cada dia útil ganha uma campanha com criativos novos, numa variante com outro gatilho rewarded
-        (quiz de 1, 2 ou 3 perguntas, card ou elemento próprio). No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada.
-        Os blocos das variantes ficam em <Box component={RouterLink} to={`/agencia/sites/${siteId}/rewarded`} sx={{ color: 'inherit' }}>Rewarded das LPs</Box>.
-      </Typography>
-      {!tests.length ? <Typography variant="caption">Nenhuma LP em teste ainda: o teste abre quando uma LP nova é publicada.</Typography> : (
-        <Stack spacing={1.25} divider={<Divider flexItem />}>{tests.map((t) => {
-          const n = t.status === 'testing' ? t.numbers : t.result;
-          return (
-            <Box key={t.id} sx={{ minWidth: 0 }}>
-              <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                <Chip size="small" variant="outlined" label={LP_TEST_STATUS[t.status].label} color={LP_TEST_STATUS[t.status].color} />
-                <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}><a href={t.lpUrl} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>{t.title}</a></Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {t.startedOn ? `janela ${dm(t.startedOn)} a ${dm(t.endsOn)}` : 'aguardando a primeira campanha'}
-                  {n ? ` · ROI ${n.roiPct == null ? '—' : `${n.roiPct.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`} · gasto ${brl(n.spendBrl)} · receita ${brl(n.revenueBrl)}` : ''}
-                </Typography>
-                {isSuperAdmin && t.status === 'expired' && <Button size="small" disabled={act.isPending} onClick={() => run(t, 'restart')}>Reiniciar teste</Button>}
-                {isSuperAdmin && t.status === 'testing' && <Button size="small" color="inherit" disabled={act.isPending} onClick={() => setCancel(t)}>Encerrar teste</Button>}
-              </Stack>
-              <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 0.75, flexWrap: 'wrap' }}>{t.variants.map((v) => {
-                const st = variantState(v);
-                return (
-                  <Chip key={v.id} size="small" variant="outlined" color={st.color}
-                    label={`${v.seq}. ${variantName(v)} · ${st.label}${v.launchedOn ? ` · ${dm(v.launchedOn)}` : ''}`}
-                    title={v.error ?? v.lpUrl ?? undefined} />
-                );
-              })}</Stack>
-            </Box>
-          );
-        })}</Stack>
-      )}
-      <ConfirmDialog open={!!cancel} title="Encerrar o teste da LP?" confirmLabel="Encerrar teste" busy={act.isPending}
-        onClose={() => setCancel(null)} onConfirm={() => { if (cancel) run(cancel, 'cancel'); setCancel(null); }}>
-        "{cancel?.title ?? ''}" não recebe mais campanhas de teste. As campanhas que já existem seguem com o Otimizador.
-      </ConfirmDialog>
-    </CardContent></Card>
-  );
 }
