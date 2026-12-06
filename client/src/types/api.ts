@@ -1056,4 +1056,14 @@ export interface ArbOptimizerAction {
   metrics: Record<string, unknown>; error: string | null; metaCampaignId: string; metaAdId: string | null; createdAt: string;
 }
 export interface ArbAgentJob { id: 'agency.orchestrator' | 'agency.optimizer' | 'agency.media-buyer' | 'agency.risk-guardian' | 'agency.content'; label: string; enabled: boolean; everyMinutes: number; lastRunAt: string | null; lastStatus: string | null; nextRunAt: string | null; lastMessage: string | null }
-export interface ArbActivity { tasks: ArbTask[]; events: ArbAgentEvent[]; actions: ArbOptimizerAction[]; jobs: ArbAgentJob[] }
+export interface ArbActivity { tasks: ArbTask[]; events: ArbAgentEvent[]; actions: ArbOptimizerAction[]; jobs: ArbAgentJob[]; lpTests: ArbLpTest[] }
+/** 0.18.63 · teste de LP de uma semana (uma campanha por dia útil, cada uma numa variante com gatilho rewarded diferente) */
+export interface ArbLpTestNumbers { spendBrl: number; revenueBrl: number; profitBrl: number; roiPct: number | null; campaigns: number; from: string; to: string; minRoiPct?: number }
+export interface ArbLpVariant {
+  id: string; seq: number; trigger: ArbTrigger; quizQuestions: number | null; lpUrl: string | null; status: 'pending' | 'created' | 'launched' | 'failed' | 'skipped';
+  error: string | null; blockId: string | null; blockStatus: ArbQuizStatus | null; taskId: string | null; taskStatus: ArbTaskStatus | null; metaCampaignId: string | null; launchedOn: string | null;
+}
+export interface ArbLpTest {
+  id: string; keyword: string; title: string; lpUrl: string; status: 'testing' | 'approved' | 'discarded' | 'expired' | 'cancelled'; testDays: number;
+  startedOn: string | null; endsOn: string | null; result: ArbLpTestNumbers | null; numbers?: ArbLpTestNumbers | null; decidedAt: string | null; createdAt: string; variants: ArbLpVariant[];
+}

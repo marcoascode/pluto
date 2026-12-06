@@ -1,27 +1,45 @@
 /**
- * 0.18.39 · Agência Autônoma — executor do Orquestrador (job agency.orchestrator, a cada 15 min).
+ * 0.18.39 · 0.18.63 · Agência Autônoma — executor do Orquestrador (job agency.orchestrator, a cada 15 min).
  *
+ * 0.18.63 · teste de LP de uma semana (antes: uma campanha por LP; se ela fosse encerrada, a LP ficava de lado).
  * Para cada site "Em operação", a partir da data de início:
- *  1. confere o checklist da Fase 0, o teto mensal de IA e se a conta de anúncio está na sincronização da Meta do Pluto
- *     (sem ela o Otimizador não enxerga custo nem receita, então nenhum teste novo é aberto);
- *  2. conta o portfólio: campanhas Meta ativas do site na conta de anúncio + testes já abertos na fila;
- *  3. abaixo da meta (Skill orchestrator: targetActiveTests, maxNewTestsPerDay), abre tarefas "Novo teste" para o
- *     Gestor de mídia, uma por LP pronta. LP pronta = LP com bloco rewarded ativo e sem campanha ativa nem teste aberto;
- *  4. sem LP pronta, abre uma tarefa "Nova pauta" para a Pesquisa de palavras-chave.
+ *  1. confere o checklist da Fase 0, as travas do Guardião de risco, a conta de anúncio na sincronização da Meta do Pluto
+ *     e o teto mensal de IA;
+ *  2. julga os testes de LP cuja janela terminou (lpTests.ts): ROI da LP ≥ ROI mínimo do site → aprovada; abaixo →
+ *     descartada (não recebe mais campanhas);
+ *  3. só em dia útil (Skill: workDays, padrão segunda a sexta):
+ *     a. LPs novas: garante lpsPerWorkday LP(s) nova(s) por dia (padrão 1), pedindo pauta à Pesquisa de palavras-chave;
+ *     b. campanhas: para cada LP em teste dentro da janela (testDays, padrão 7, contados da primeira campanha), abre UMA
+ *        tarefa "Novo teste" por dia para a próxima variante com o bloco rewarded ativo na Publeno (cada variante = um
+ *        gatilho diferente: quiz de 1/2/3 perguntas, Elemento Customizado ou Elemento próprio). O Gestor de mídia cria
+ *        a campanha com criativos novos, diferentes dos das campanhas anteriores da mesma LP. maxNewTestsPerDay limita o
+ *        total de campanhas novas por dia no site.
  *
  * O Orquestrador não chama a IA: as decisões são regras sobre os dados do Pluto. Tudo o que decide vai para
- * arb_agent_events (Atividade dos agentes). Quem executa as tarefas são os próximos agentes; até eles existirem,
- * a tarefa fica na fila para uma pessoa executar (ex.: em Criar campanhas Meta) e marcar como concluída.
+ * arb_agent_events (Atividade dos agentes).
  */
 import { config } from '../config.js';
 import { one, q } from '../db.js';
 import { addDays, today } from '../lib/dates.js';
 import { checklist } from './agencyChecks.js';
 import { activeSites, agentEvent, aiSpendThisMonth, brl, ddmm, skillParams, syncedMetaAccount, type AgentSite, holdText } from './agencyAgents.js';
+import { decideLpTests, variantLabel, weekday } from './lpTests.js';
 import type { JobResult } from './sync/index.js';
 
-export interface OrchestratorParams { targetActiveTests: number; maxNewTestsPerDay: number }
-export const ORCHESTRATOR_DEFAULTS: OrchestratorParams = { targetActiveTests: 3, maxNewTestsPerDay: 2 };
+export interface OrchestratorParams {
+  /** 0.18.63 · LPs novas por dia útil */
+  lpsPerWorkday: number;
+  /** 0.18.63 · dias da janela de teste de cada LP, contados da primeira campanha */
+  testDays: number;
+  /** 0.18.63 · dias úteis (0 = domingo … 6 = sábado) */
+  workDays: number[];
+  /** teto de campanhas de teste novas por dia no site (todas as LPs) */
+  maxNewTestsPerDay: number;
+  /** até a 0.18.62: tamanho do portfólio; ignorado desde o teste de LP de uma semana */
+  targetActiveTests?: number;
+}
+export const ORCHESTRATOR_DEFAULTS: OrchestratorParams = { lpsPerWorkday: 1, testDays: 7, workDays: [1, 2, 3, 4, 5], maxNewTestsPerDay: 10 };
+const WEEKDAY = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 
 /** Categorias especiais da Meta por nicho: vagas de emprego declaram "Emprego". */
 export const nicheSpecialCategories = (niche: string): string[] => (niche === 'jobs' ? ['EMPLOYMENT'] : []);
@@ -61,110 +79,119 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
     return `aguardando ${ddmm(site.operation_start_date)}`;
   }
 
-  // 1 · travas
+  // 1 · testes de LP cuja janela terminou: decididos mesmo com trava ou teto de IA (decidir não gasta nada)
+  const decided = await decideLpTests(site);
+  const notes: string[] = decided ? [`${decided} teste(s) de LP decidido(s)`] : [];
+
+  // 2 · travas
   const items = await checklist(site);
   const left = items.filter((i) => i.status !== 'ok');
   if (left.length) {
-    await agentEvent(site.id, 'orchestrator', 'warn', `Checklist da Fase 0 com pendências, nenhum teste novo aberto: ${left.map((i) => `${i.label} (${i.message})`).join('; ')}`, { dedupeKey: 'checklist', everyHours: 6 });
-    return 'checklist com pendências';
+    await agentEvent(site.id, 'orchestrator', 'warn', `Checklist da Fase 0 com pendências, nenhuma LP ou campanha nova aberta: ${left.map((i) => `${i.label} (${i.message})`).join('; ')}`, { dedupeKey: 'checklist', everyHours: 6 });
+    return [...notes, 'checklist com pendências'].join('; ');
   }
   const hold = holdText(site.risk_holds);
   if (hold) {
-    await agentEvent(site.id, 'orchestrator', 'warn', `Site travado pelo Guardião de risco, nenhum teste novo aberto: ${hold}.`, { dedupeKey: 'risk-hold', everyHours: 6 });
-    return 'travado pelo Guardião de risco';
+    await agentEvent(site.id, 'orchestrator', 'warn', `Site travado pelo Guardião de risco, nenhuma LP ou campanha nova aberta: ${hold}.`, { dedupeKey: 'risk-hold', everyHours: 6 });
+    return [...notes, 'travado pelo Guardião de risco'].join('; ');
   }
   const account = await syncedMetaAccount(site.meta_ad_account_id);
   if (!account) {
     await agentEvent(site.id, 'orchestrator', 'error',
-      `A conta de anúncio act_${site.meta_ad_account_id} não está na sincronização da Meta do Pluto (Integrações → Contas). Sem ela o Otimizador não enxerga custo nem receita das campanhas, então nenhum teste novo é aberto.`,
+      `A conta de anúncio act_${site.meta_ad_account_id} não está na sincronização da Meta do Pluto (Integrações → Contas). Sem ela o Otimizador não enxerga custo nem receita das campanhas, então nenhuma campanha nova é aberta.`,
       { dedupeKey: 'account-not-synced', everyHours: 6 });
-    return 'conta de anúncio fora da sincronização';
+    return [...notes, 'conta de anúncio fora da sincronização'].join('; ');
   }
   const cap = site.ai_monthly_cap_usd;
   const spent = await aiSpendThisMonth(site.id);
   const capReached = cap != null && cap > 0 && spent >= cap;
   if (capReached) {
-    await agentEvent(site.id, 'orchestrator', 'warn', `Teto mensal de IA atingido (US$ ${spent.toFixed(2)} de US$ ${cap!.toFixed(2)}): nenhum teste novo é aberto até o mês virar ou o teto subir.`, { dedupeKey: 'ai-cap', everyHours: 12 });
-    return 'teto de IA atingido';
+    await agentEvent(site.id, 'orchestrator', 'warn', `Teto mensal de IA atingido (US$ ${spent.toFixed(2)} de US$ ${cap!.toFixed(2)}): nenhuma LP ou campanha nova é aberta até o mês virar ou o teto subir.`, { dedupeKey: 'ai-cap', everyHours: 12 });
+    return [...notes, 'teto de IA atingido'].join('; ');
   }
 
-  // 2 · portfólio
-  const port = await one<{ active: number; open: number; today: number }>(`
-    SELECT (SELECT count(*) FROM campaigns c JOIN integration_accounts a ON a.id = c.account_id
-             WHERE c.platform = 'meta' AND c.status = 'ENABLED' AND c.domain_id = $2 AND a.external_id = $3)::int AS active,
-           (SELECT count(*) FROM arb_tasks t WHERE t.site_id = $1 AND t.kind = 'new_test'
-             AND (t.status IN ('pending', 'in_progress', 'review')
-            OR (t.status = 'done' AND t.result ? 'metaCampaignId'
-                AND NOT EXISTS (SELECT 1 FROM campaigns c2 WHERE c2.platform = 'meta' AND c2.external_id = t.result->>'metaCampaignId'))))::int AS open,
-           (SELECT count(*) FROM arb_tasks t WHERE t.site_id = $1 AND t.kind = 'new_test' AND t.created_by = 'orchestrator'
-             AND t.created_at >= (date_trunc('day', now() AT TIME ZONE '${TZ}') AT TIME ZONE '${TZ}'))::int AS today`,
-    [site.id, site.domain_id, site.meta_ad_account_id]);
-  const { active, open, today: openedToday } = port!;
-  const gap = p.targetActiveTests - active - open;
-  const allowed = Math.max(0, Math.min(gap, p.maxNewTestsPerDay - openedToday));
-  const summary = `${active} campanha(s) ativa(s), ${open} teste(s) na fila, meta ${p.targetActiveTests}`;
-  if (gap <= 0) return `${summary}: portfólio completo`;
-  if (allowed <= 0) {
-    await agentEvent(site.id, 'orchestrator', 'info', `Faltam ${gap} teste(s) para a meta, mas o limite de ${p.maxNewTestsPerDay} teste(s) novo(s) por dia já foi usado.`, { dedupeKey: 'daily-limit', everyHours: 24 });
-    return `${summary}: limite diário atingido`;
-  }
+  // 3 · cadência: só em dia útil
+  if (!p.workDays.includes(weekday(day))) return [...notes, `${WEEKDAY[weekday(day)]}: fora dos dias úteis, nada aberto`].join('; ');
+  notes.push(await requestLps(site, p, day));
+  notes.push(await openCampaigns(site, p, day));
+  return notes.filter(Boolean).join('; ');
+}
 
-  // 3 · LPs prontas: bloco rewarded ativo, sem campanha ativa apontando para ela e sem teste aberto
-  //     (0.18.43: teste publicado pelo Gestor de mídia conta como aberto até a campanha chegar na sincronização da Meta)
-  const lps = await q<{ lp_path: string; lp_url: string }>(`
-    SELECT b.lp_path, min(b.lp_url) AS lp_url
-      FROM arb_rewarded_blocks b
-     WHERE b.site_id = $1 AND b.status = 'active'
-       AND NOT EXISTS (SELECT 1 FROM arb_tasks t WHERE t.site_id = b.site_id AND t.dedupe_key = 'lp:' || b.lp_path
-                     AND (t.status IN ('pending', 'in_progress', 'review')
-            OR (t.status = 'done' AND t.result ? 'metaCampaignId'
-                AND NOT EXISTS (SELECT 1 FROM campaigns c2 WHERE c2.platform = 'meta' AND c2.external_id = t.result->>'metaCampaignId'))))
-       AND NOT EXISTS (
-         SELECT 1 FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id JOIN campaigns c ON c.id = g.campaign_id
-          WHERE c.platform = 'meta' AND c.status = 'ENABLED' AND c.domain_id = $2
-            AND rtrim(COALESCE(substring(a.final_url from '^https?://[^/]+(/[^?#]*)'), ''), '/') = rtrim(b.lp_path, '/'))
-     GROUP BY b.lp_path ORDER BY min(b.created_at) LIMIT $3`, [site.id, site.domain_id, allowed]);
+/** 3a · LPs novas do dia: pede pauta à Pesquisa de palavras-chave até completar lpsPerWorkday (LPs já pedidas hoje contam). */
+async function requestLps(site: AgentSite, p: OrchestratorParams, day: string): Promise<string> {
+  if (p.lpsPerWorkday <= 0) return '';
+  const r = await one<{ asked: number; open: number }>(`
+    SELECT COALESCE(sum(CASE WHEN t.created_at >= (date_trunc('day', now() AT TIME ZONE '${TZ}') AT TIME ZONE '${TZ}') THEN GREATEST(1, COALESCE((t.payload->>'needed')::int, 1)) ELSE 0 END), 0)::int AS asked,
+           count(*) FILTER (WHERE t.status IN ('pending', 'in_progress', 'review'))::int AS open
+      FROM arb_tasks t WHERE t.site_id = $1 AND t.kind = 'new_topic'`, [site.id]);
+  const missing = p.lpsPerWorkday - (r?.asked ?? 0);
+  if (missing <= 0) return `LP(s) do dia já pedida(s)`;
+  if ((r?.open ?? 0) > 0) return 'pesquisa de pauta em andamento';
+  const ins = await one<{ id: string }>(`
+    INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'keyword-research', 'new_topic', $2, $3, 'topic')
+    ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
+    [site.id, `Nova pauta para ${site.hostname} (${ddmm(day)})`, JSON.stringify({ niche: site.niche, languages: site.languages, countries: site.target_geos, needed: missing })]);
+  if (ins) await agentEvent(site.id, 'orchestrator', 'action', `LP(s) nova(s) do dia ${ddmm(day)}: pedido de ${missing} pauta(s) à Pesquisa de palavras-chave (tarefa #${ins.id}). Meta: ${p.lpsPerWorkday} LP nova por dia útil.`);
+  return ins ? `${missing} pauta(s) pedida(s)` : '';
+}
 
-  const start = { date: addDays(day, 1), time: site.campaign_start_time };
-  for (const lp of lps) {
+interface TestRow { id: string; title: string; lp_url: string; started_on: string | null; ends_on: string | null; today_opened: number; launched: number; variants: number }
+interface VariantRow { id: string; seq: number; trigger: 'quiz' | 'element_custom' | 'element_custom_user'; quiz_questions: number | null; lp_url: string; lp_path: string }
+
+/** 3b · uma campanha por dia útil para cada LP em teste, na próxima variante com o bloco ativo. */
+async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string): Promise<string> {
+  const tests = await q<TestRow>(`
+    SELECT t.id::text, t.title, t.lp_url, t.started_on::text, t.ends_on::text,
+           (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id AND v.launched_on = $2::date)::int AS today_opened,
+           (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id AND v.status = 'launched')::int AS launched,
+           (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id)::int AS variants
+      FROM arb_lp_tests t
+     WHERE t.site_id = $1 AND t.status = 'testing' AND (t.ends_on IS NULL OR t.ends_on >= $2::date)
+     ORDER BY t.started_on NULLS LAST, t.id`, [site.id, day]);
+  if (!tests.length) return 'nenhuma LP em teste';
+  const opened = await one<{ n: number }>(`SELECT count(*)::int AS n FROM arb_lp_variants v WHERE v.site_id = $1 AND v.launched_on = $2::date`, [site.id, day]);
+  let budget = p.maxNewTestsPerDay - (opened?.n ?? 0);
+  let n = 0;
+  const waiting: string[] = [];
+  for (const t of tests) {
+    if (t.today_opened > 0) continue;
+    if (t.launched >= t.variants) continue;   // todas as variantes já tiveram campanha: a LP espera o fim da janela
+    if (budget <= 0) {
+      await agentEvent(site.id, 'orchestrator', 'info', `Limite de ${p.maxNewTestsPerDay} campanha(s) de teste nova(s) por dia atingido: as LPs restantes recebem a campanha do dia no próximo dia útil.`, { dedupeKey: 'daily-limit', everyHours: 24 });
+      break;
+    }
+    // próxima variante pronta: página e bloco criados, bloco ativo na Publeno, sem campanha ainda (na ordem da sequência)
+    const v = await one<VariantRow>(`
+      SELECT v.id::text, v.seq, v.trigger, v.quiz_questions, v.lp_url, v.lp_path FROM arb_lp_variants v JOIN arb_rewarded_blocks b ON b.id = v.block_id
+       WHERE v.test_id = $1 AND v.status = 'created' AND b.status = 'active' ORDER BY v.seq LIMIT 1`, [t.id]);
+    if (!v) { waiting.push(t.title); continue; }
+    const start = { date: addDays(day, 1), time: site.campaign_start_time };
+    const startedOn = t.started_on ?? day;
+    const endsOn = t.ends_on ?? addDays(startedOn, p.testDays - 1);
+    const testDay = Math.round((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${startedOn}T12:00:00Z`)) / 86_400_000) + 1;
+    const label = variantLabel(v.trigger, v.quiz_questions);
     const payload = {
-      lpPath: lp.lp_path, lpUrl: lp.lp_url, adAccountId: site.meta_ad_account_id, pageId: site.meta_page_id, pixelId: site.meta_pixel_id,
+      lpPath: v.lp_path, lpUrl: v.lp_url, adAccountId: site.meta_ad_account_id, pageId: site.meta_page_id, pixelId: site.meta_pixel_id,
       dailyBudgetBrl: site.test_budget_brl, start, endDate: null, countries: site.target_geos, languages: site.languages,
       specialAdCategories: nicheSpecialCategories(site.niche), minRoiPct: site.min_roi_pct,
+      lpTestId: t.id, variantId: v.id, variantSeq: v.seq, variantLabel: label, testDay, testDays: p.testDays,
     };
     const ins = await one<{ id: string }>(`
       INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'media-buyer', 'new_test', $2, $3, $4)
       ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
-      [site.id, `Novo teste: ${site.hostname}${lp.lp_path || '/'}`, JSON.stringify(payload), `lp:${lp.lp_path}`]);
-    if (ins) {
-      await agentEvent(site.id, 'orchestrator', 'action',
-        `Teste aberto para a LP ${lp.lp_path || '/'}: orçamento de teste ${brl(site.test_budget_brl)}/dia, início em ${ddmm(start.date)} às ${start.time}${payload.specialAdCategories.length ? ', categoria especial Emprego' : ''}. Tarefa #${ins.id} para o Gestor de mídia.`,
-        { data: { taskId: ins.id, ...payload } });
-    }
+      [site.id, `Novo teste: ${site.hostname}${v.lp_path || '/'} · dia ${testDay} · ${label}`, JSON.stringify(payload), `lpv:${v.id}`]);
+    if (!ins) continue;
+    await q(`UPDATE arb_lp_variants SET status = 'launched', task_id = $2, launched_on = $3::date, updated_at = now() WHERE id = $1`, [v.id, ins.id, day]);
+    if (!t.started_on) await q(`UPDATE arb_lp_tests SET started_on = $2::date, ends_on = $3::date, updated_at = now() WHERE id = $1`, [t.id, startedOn, endsOn]);
+    budget--; n++;
+    await agentEvent(site.id, 'orchestrator', 'action',
+      `Campanha do dia ${testDay}/${p.testDays} da LP "${t.title}": variante ${v.seq} (${label}, ${v.lp_path}), orçamento ${brl(site.test_budget_brl)}/dia, início em ${ddmm(start.date)} às ${start.time}${payload.specialAdCategories.length ? ', categoria especial Emprego' : ''}. Teste até ${ddmm(endsOn)}. Tarefa #${ins.id} para o Gestor de mídia.`,
+      { data: { taskId: ins.id, ...payload } });
   }
-
-  // 4 · sem LP suficiente: pede pauta nova. 0.18.45: LPs já a caminho (sendo escritas, em revisão, ou publicadas há
-  //     até 14 dias esperando o bloco rewarded ficar ativo) contam como vindo, para não pedir pauta de novo
-  const missing = allowed - lps.length;
-  if (missing > 0) {
-    const pipe = await one<{ n: number }>(`
-      SELECT count(*)::int AS n FROM arb_tasks t
-       WHERE t.site_id = $1 AND t.kind = 'new_lp'
-         AND (t.status IN ('pending', 'in_progress', 'review')
-              OR (t.status = 'done' AND t.finished_at > now() - interval '14 days'
-                  AND NOT EXISTS (SELECT 1 FROM arb_rewarded_blocks b WHERE b.site_id = t.site_id AND b.status = 'active'
-                                   AND b.lp_url = t.result->>'url')))`, [site.id]);
-    const coming = pipe?.n ?? 0;
-    const ask = missing - coming;
-    if (ask > 0) {
-      await one<{ id: string }>(`
-        INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'keyword-research', 'new_topic', $2, $3, 'topic')
-        ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
-        [site.id, `Nova pauta para ${site.hostname}`, JSON.stringify({ niche: site.niche, languages: site.languages, countries: site.target_geos, needed: ask })]);
-    }
+  if (waiting.length) {
     await agentEvent(site.id, 'orchestrator', 'warn',
-      `Faltam ${missing} LP(s) pronta(s) para completar o portfólio (LP pronta = bloco rewarded ativo e sem campanha ativa). ${coming} LP(s) a caminho na cadeia de conteúdo${ask > 0 ? `; pedido de ${ask} pauta(s) nova(s) para a Pesquisa de palavras-chave` : ''}.`,
-      { dedupeKey: 'no-lp', everyHours: 12 });
+      `${waiting.length} LP(s) em teste sem variante pronta para a campanha de hoje (bloco rewarded ainda não confirmado como ativo na Publeno): ${waiting.slice(0, 5).map((x) => `"${x}"`).join(', ')}${waiting.length > 5 ? '…' : ''}. Configure os blocos em Rewarded das LPs.`,
+      { dedupeKey: 'no-variant', everyHours: 12 });
   }
-  return `${summary}: ${lps.length} teste(s) aberto(s)${missing > 0 ? `, faltam ${missing} LP(s)` : ''}`;
+  return `${n} campanha(s) de teste aberta(s)${waiting.length ? `, ${waiting.length} LP(s) esperando bloco` : ''}`;
 }

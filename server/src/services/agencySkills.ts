@@ -29,7 +29,7 @@ const COMMON = `
 - Toda ação deve ser registrada com o motivo, para o log e as notificações do painel.`;
 
 /** 0.18.36 · Configurador do rewarded: três gatilhos e teste por nicho (substitui a base só-quiz da 0.18.35). */
-const REWARDED_BASE = `# Rewarded: gatilho e configuração
+const REWARDED_BASE_V1 = `# Rewarded: gatilho e configuração
 ## Papel do rewarded
 É o primeiro bloco que o visitante vê e o que mais rende no site. O visitante pode recusar o anúncio; quem aceita assiste
 a um anúncio curto e recebe o conteúdo (ou segue para o "algo a mais"). Cada LP tem o seu bloco, preso a ela pela
@@ -71,10 +71,46 @@ segmentação "Somente" + caminho da página, nome "pluto-{slug}-{gatilho}".
   A campanha da LP só é criada com o bloco do gatilho padrão (ou as versões do teste em andamento) ativo.
 ${COMMON}`;
 
+/**
+ * 0.18.63 · texto mínimo e curiosidade (o drop-off dos blocos passava de 50%) e as variantes do teste de LP de uma semana.
+ * Montada a partir da base da 0.18.36, que segue em previousBases para a troca automática.
+ */
+const REWARDED_BASE = REWARDED_BASE_V1
+  .replace(`- Quiz: 2 a 4 perguntas leves sobre o tema da LP; alternativas até ~40 caracteres; nenhuma resposta "errada".
+- Card: título até ~70 caracteres, descrição até ~160 dizendo o que o visitante ganha, botão até ~30.
+- Elemento próprio: rótulo do botão até ~40 caracteres, coerente com o destino.`, `- TEXTO MÍNIMO: cada palavra a mais na frente do anúncio é um motivo para sair (o drop-off passava de 50%). Use o menor
+  número de palavras possível e crie curiosidade sobre algo concreto que a LP revela, deixando a resposta para depois do
+  anúncio, para a pessoa assistir até o fim.
+- Quiz: 1 a 3 perguntas (o teste de LP define quantas), cada uma com até ~60 caracteres; 2 ou 3 alternativas de 1 a 4
+  palavras; nenhuma resposta "errada". Tela final em uma frase curta.
+- Card: título até ~45 caracteres, descrição de uma frase (até ~80) dizendo o que o visitante libera, botão de 2 a 4 palavras.
+- Elemento próprio: rótulo do botão de 2 a 5 palavras (até ~30 caracteres), coerente com o destino.`)
+  .replace(`## Teste de gatilho por nicho`, `## Teste de LP de uma semana (variantes)
+- Cada LP nova tem uma variante por gatilho (parâmetro variantSequence; padrão: quiz de 1 pergunta, elemento próprio,
+  quiz de 2, card, quiz de 3). Cada variante é uma página com o mesmo conteúdo e caminho próprio, com o seu bloco.
+- Cada campanha diária da LP usa uma variante diferente: a semana mostra se o problema é a LP, o criativo ou o gatilho.
+- O Journey 360 mede o drop-off de cada variante (caminho) separadamente: use-o para comparar os gatilhos.
+## Teste de gatilho por nicho`);
+
 export const SKILL_SEEDS: SkillSeed[] = [
   {
     key: 'orchestrator', name: 'Orquestrador', description: 'Mantém o portfólio de testes por site, nicho e GEO e dispara os demais agentes.',
     base: `# Orquestrador
+## Objetivo
+Manter cada site da Agência com LPs novas entrando toda semana e dar a cada LP uma chance justa antes de descartá-la.
+## Cadência (dias úteis, segunda a sexta)
+- Uma LP nova por dia útil (parâmetro lpsPerWorkday): pauta → LP publicada como página → variantes com gatilhos rewarded.
+- Cada LP fica em teste por uma semana (testDays, padrão 7) a partir da primeira campanha. Em cada dia útil da janela,
+  uma campanha nova para a LP, com criativos novos e numa variante (gatilho rewarded) diferente.
+- Fim da janela: ROI da LP (todas as campanhas do teste) ≥ ROI mínimo do site → aprovada (as campanhas lucrativas
+  seguem com o Otimizador); abaixo → descartada, sem campanhas novas. Uma campanha ruim não condena a LP: só a semana.
+## Como decidir
+- Só operar sites com o checklist da Fase 0 completo e status "Em operação", a partir da data de início cadastrada.
+- Campanha só abre para variante com o bloco rewarded ativo na Publeno.
+- Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
+- Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
+${COMMON}`,
+    previousBases: [`# Orquestrador
 ## Objetivo
 Manter cada site da Agência com testes ativos suficientes e substituir rapidamente o que deixou de dar lucro.
 ## Ciclo de uma oportunidade
@@ -84,7 +120,7 @@ pauta → LP publicada → criativos e copies → revisão → campanha em teste
 - Repor testes quando o número de campanhas lucrativas de um site/GEO cair abaixo da meta.
 - Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
 - Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
-${COMMON}`,
+${COMMON}`],
   },
   {
     key: 'keyword-research', name: 'Pesquisa de palavras-chave', description: 'Encontra temas com palavras-chave de alto valor no leilão do Google.',
@@ -117,6 +153,22 @@ ${COMMON}`,
   {
     key: 'writer', name: 'Redator (EN/ES)', description: 'Escreve landing pages e artigos de apoio.',
     base: `# Redação de LP e artigos
+## Formato da LP (página do WordPress, layout moderno)
+O Redator escreve a LP em partes e o Pluto monta o layout. Partes:
+1. Introdução curta que confirma a promessa do anúncio logo de cara (o título com a palavra-chave é o H1 da página).
+2. Lista de vantagens/destaques (4 a 6 itens com emoji, título curto e uma frase), em cartões.
+3. Seções úteis (o que faz, salário, requisitos, como começar, perspectivas), com parágrafos curtos e dados verificáveis.
+4. Passo a passo numerado (quando o tema tiver).
+5. Perguntas frequentes (4 a 6), em sanfona.
+6. Fechamento que prepara o clique no "algo a mais" (o Pluto põe o botão).
+## Regras
+- Escrever nativamente no idioma do site (inglês ou espanhol), sem tradução literal.
+- Conteúdo original e útil: nada de texto genérico em massa (política de "scaled content abuse" do Google).
+- Escaneável no celular: frases e parágrafos curtos, listas, nada de paredes de texto.
+- Palavras-chave de alto valor usadas de forma natural; sem repetição artificial.
+- Não citar números (salários, estatísticas) sem fonte confiável.
+${COMMON}`,
+    previousBases: [`# Redação de LP e artigos
 ## Estrutura da LP (guia de uma página)
 1. Título com a palavra-chave principal e a promessa do anúncio.
 2. Introdução curta que confirma a promessa.
@@ -127,7 +179,7 @@ ${COMMON}`,
 - Conteúdo original e útil: nada de texto genérico em massa (política de "scaled content abuse" do Google).
 - Palavras-chave de alto valor usadas de forma natural; sem repetição artificial.
 - Não citar números (salários, estatísticas) sem fonte confiável.
-${COMMON}`,
+${COMMON}`],
   },
   {
     key: 'editor-qa', name: 'Editor / QA', description: 'Revisa qualidade, fatos, SEO e o cumprimento da promessa.',
@@ -147,23 +199,38 @@ ${COMMON}`,
     base: `# Publicação no WordPress
 ## Como publicar
 - REST API do site com o usuário "pluto-agent" e a Application Password do cadastro.
-- Template de LP, categoria e tags do nicho, título e meta descrição de SEO, imagem destacada (enviada em memória).
+- LP publicada como PÁGINA (não post): fora do blog, dos feeds e das categorias. Título de SEO e imagem destacada
+  (enviada em memória).
+- Teste de LP: uma página por variante (mesmo conteúdo, caminho próprio "/v{n}-{slug}/"), cada uma com o seu bloco
+  rewarded; no Elemento próprio, o botão swp-run-rewarded vai na página da variante.
 - Links internos para o "algo a mais" (ex.: categoria de vagas da área).
 ## Regras
 - Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
 - Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
 ${COMMON}`,
+    previousBases: [`# Publicação no WordPress
+## Como publicar
+- REST API do site com o usuário "pluto-agent" e a Application Password do cadastro.
+- Template de LP, categoria e tags do nicho, título e meta descrição de SEO, imagem destacada (enviada em memória).
+- Links internos para o "algo a mais" (ex.: categoria de vagas da área).
+## Regras
+- Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
+- Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
+${COMMON}`],
   },
   {
     key: 'rewarded-quiz', name: 'Configurador do rewarded', description: 'Escolhe e monta o gatilho do rewarded de cada LP (quiz, card ou elemento próprio) e conduz os testes de gatilho por nicho.',
     base: REWARDED_BASE,
     params: {
-      defaultTrigger: 'quiz', questions: 3, alternativesPerQuestion: 3, frequency: 0, device: 'all', waitAdReady: false, showCloseButton: true,
+      defaultTrigger: 'quiz', questions: 3, alternativesPerQuestion: 2, frequency: 0, device: 'all', waitAdReady: false, showCloseButton: true,
       card: { selector: 'body', offsetPct: 0, lockScroll: false },
       ownElement: { placement: 'more_link' },
+      variantSequence: ['quiz:1', 'element_custom_user', 'quiz:2', 'element_custom', 'quiz:3'],
       test: { arms: ['quiz', 'element_custom', 'element_custom_user'], minDays: 14, minSessionsPerArm: 3000, minLiftPct: 10, maxPagesPerSessionDropPct: 15 },
     },
-    previousBases: [`# Quiz do rewarded
+    // 0.18.63: menos texto no quiz (2 alternativas por pergunta)
+    previousParams: { alternativesPerQuestion: [3] },
+    previousBases: [REWARDED_BASE_V1, `# Quiz do rewarded
 ## Papel do quiz
 O rewarded é o primeiro bloco que o visitante vê, antes do conteúdo da LP. O gatilho é um quiz curto da Publeno:
 perguntas → tela final → anúncio premiado que libera o conteúdo (o visitante pode recusar o anúncio).

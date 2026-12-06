@@ -29,6 +29,8 @@
  *  POST   /agency/tasks/:tid/rewrite            0.18.45 · descarta a LP escrita e devolve à fila do Redator (com observações)
  *  POST   /agency/sites/:id/topics/request      0.18.48 · pede uma pesquisa de pauta agora ({ needed: 1 a 5 }), sem esperar o Orquestrador
  *  POST   /agency/agents/run                    0.18.39 · roda agora o Orquestrador, o Otimizador ou o Gestor de mídia
+ *  POST   /agency/lp-tests/:tid/restart        0.18.63 · reinicia um teste de LP expirado (terminou sem gasto)
+ *  POST   /agency/lp-tests/:tid/cancel         0.18.63 · cancela um teste de LP em andamento (sem campanhas novas)
  *  POST   /agency/tasks/:tid/publish            0.18.43 · aprova os anúncios escolhidos de um Novo teste e publica na Meta
  *  POST   /agency/tasks/:tid/regenerate         0.18.43 · reprova os anúncios gerados e devolve a tarefa à fila para gerar de novo
  */
@@ -42,6 +44,7 @@ import { normCta } from '../services/lpCta.js';
 import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } from '../services/agencyChecks.js';
 import { publishLp } from '../services/agencyContent.js';
 import { publishTask } from '../services/agencyMediaBuyer.js';
+import { lpTestNumbers } from '../services/lpTests.js';
 import { graphGet } from '../services/metaGraph.js';
 import { ensureSkills } from '../services/agencySkills.js';
 import { adminClient } from '../services/agencyCosts.js';
@@ -464,7 +467,45 @@ agencyRouter.get('/sites/:id/activity', async (req, res) => {
     SELECT s.id, s.label, s.enabled, s.every_minutes AS "everyMinutes", s.last_run_at AS "lastRunAt", s.last_status AS "lastStatus", s.next_run_at AS "nextRunAt",
            (SELECT message FROM sync_jobs j WHERE j.setting_id = s.id ORDER BY j.id DESC LIMIT 1) AS "lastMessage"
       FROM sync_settings s WHERE s.id = ANY($1) ORDER BY s.id DESC`, [AGENT_JOBS]);
-  res.json({ tasks, events, actions, jobs });
+  // 0.18.63 · testes de LP de uma semana: variantes (gatilho, página, bloco, campanha) e ROI até ontem
+  const site = await loadSite(sid);
+  const lpTests = await q<{ id: string; status: string; startedOn: string | null; endsOn: string | null; result: unknown; numbers?: unknown }>(`
+    SELECT t.id::text, t.keyword, t.title, t.lp_url AS "lpUrl", t.status, t.test_days AS "testDays", t.started_on::text AS "startedOn", t.ends_on::text AS "endsOn",
+           t.result, t.decided_at AS "decidedAt", t.created_at AS "createdAt",
+           COALESCE((SELECT json_agg(json_build_object('id', v.id::text, 'seq', v.seq, 'trigger', v.trigger, 'quizQuestions', v.quiz_questions, 'lpUrl', v.lp_url,
+                    'status', v.status, 'error', v.error, 'blockId', v.block_id::text, 'blockStatus', b.status, 'taskId', v.task_id::text, 'taskStatus', k.status,
+                    'metaCampaignId', k.result->>'metaCampaignId', 'launchedOn', v.launched_on::text) ORDER BY v.seq)
+                FROM arb_lp_variants v LEFT JOIN arb_rewarded_blocks b ON b.id = v.block_id LEFT JOIN arb_tasks k ON k.id = v.task_id WHERE v.test_id = t.id), '[]') AS variants
+      FROM arb_lp_tests t WHERE t.site_id = $1
+     ORDER BY (t.status = 'testing') DESC, t.created_at DESC LIMIT 20`, [sid]);
+  for (const t of lpTests) {
+    if (t.status === 'testing' && t.startedOn) t.numbers = await lpTestNumbers(site.domain_id, t.id, t.startedOn, addDays(today(), -1)).catch(() => null);
+  }
+  res.json({ tasks, events, actions, jobs, lpTests });
+});
+
+/** 0.18.63 · Reinicia um teste de LP expirado (terminou sem gasto) ou cancela um em andamento. */
+agencyRouter.post('/lp-tests/:tid/:action', superAdminOnly, async (req, res) => {
+  const tid = parse(id, req.params.tid);
+  const action = parse(z.enum(['restart', 'cancel']), req.params.action);
+  const t = await one<{ id: string; site_id: string; status: string; title: string }>(`SELECT id::text, site_id::text, status, title FROM arb_lp_tests WHERE id = $1`, [tid]);
+  if (!t) throw notFound('Teste de LP não encontrado.');
+  if (action === 'restart' && t.status !== 'expired') throw conflict('lp_test_not_expired', 'Só um teste expirado (sem gasto) pode ser reiniciado.');
+  if (action === 'cancel' && t.status !== 'testing') throw conflict('lp_test_closed', 'O teste já terminou.');
+  await tx(async (c) => {
+    if (action === 'restart') {
+      await q(`UPDATE arb_lp_tests SET status = 'testing', started_on = NULL, ends_on = NULL, result = NULL, decided_at = NULL, updated_at = now() WHERE id = $1`, [tid], c);
+      await q(`UPDATE arb_lp_variants SET status = CASE WHEN block_id IS NOT NULL AND lp_url IS NOT NULL THEN 'created' ELSE 'pending' END,
+                 task_id = NULL, launched_on = NULL, attempts = 0, error = NULL, updated_at = now() WHERE test_id = $1`, [tid], c);
+    } else {
+      await q(`UPDATE arb_lp_tests SET status = 'cancelled', decided_at = now(), updated_at = now() WHERE id = $1`, [tid], c);
+      await q(`UPDATE arb_lp_variants SET status = 'skipped', updated_at = now() WHERE test_id = $1 AND status IN ('pending', 'created', 'failed')`, [tid], c);
+    }
+  });
+  await q(`INSERT INTO arb_agent_events (site_id, agent, level, message) VALUES ($1, 'orchestrator', 'info', $2)`,
+    [t.site_id, `Teste da LP "${t.title}" ${action === 'restart' ? 'reiniciado' : 'cancelado'} por ${req.user!.name ?? 'um SuperAdmin'}.`]);
+  if (action === 'restart') requestRun('agency.orchestrator');
+  res.json({ ok: true });
 });
 
 agencyRouter.put('/tasks/:tid', superAdminOnly, async (req, res) => {
@@ -573,7 +614,9 @@ agencyRouter.post('/sites/:id/risk/release', superAdminOnly, async (req, res) =>
 });
 
 agencyRouter.post('/tasks/:tid/publish-lp', superAdminOnly, async (req, res) => {
-  res.json(await publishLp(String(parse(id, req.params.tid)), req.user!.id));
+  const r = await publishLp(String(parse(id, req.params.tid)), req.user!.id);
+  if (r.lpTestId) requestRun('agency.content');   // 0.18.63: prepara as variantes da LP na hora
+  res.json(r);
 });
 
 agencyRouter.post('/tasks/:tid/rewrite', superAdminOnly, async (req, res) => {
