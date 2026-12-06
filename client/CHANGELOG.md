@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.67
+- **Agência Autônoma · publicação automática das LPs entre 08:00 e 21:00**: a LP aprovada pelo Editor/QA passa a ser publicada sozinha no WordPress (padrão de `requireReview` do Redator agora é desligado), só dentro da janela **08:00–21:00** (fuso do Pluto; parâmetros `publishFrom`/`publishTo` da Skill Redator). Logo depois, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta → elemento próprio → quiz de 2 → elemento customizado → quiz de 3), disponíveis na aba "LPs e rewarded" do site, para dar tempo de copiá-los para a Publeno no mesmo dia. A ativação dos blocos continua manual no painel da Publeno.
+- LP escrita fora da janela espera o próximo início (aviso na Atividade dos agentes). Falha na publicação deixa a LP para publicação manual, que não tem janela. Com `requireReview: true`, volta a revisão humana.
+
 ## 0.18.66
 - **Agência Autônoma · cadência de domingo a quinta**: o Orquestrador passa a trabalhar na **véspera** de cada dia de campanha. De **domingo a quinta** ele publica a LP do dia e cria as campanhas (uma por LP em teste), que **começam no dia seguinte às 00:00** (horário de início do site): o que é criado no domingo roda a partir de segunda; o de quinta, a partir de sexta. Antes, o trabalho era de segunda a sexta e as campanhas começavam de terça a sábado.
 - O parâmetro `workDays` do Orquestrador agora indica os dias em que as campanhas **começam** (padrão segunda a sexta), e a janela de 7 dias do teste da LP conta do início da primeira campanha.

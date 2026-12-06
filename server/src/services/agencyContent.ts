@@ -36,7 +36,41 @@ import { requestJson, SyncError } from './sync/http.js';
 import type { JobResult } from './sync/index.js';
 
 export interface KeywordParams { minMonthlySearches?: number; seedsPerRequest?: number }
-export interface WriterParams { minWords?: number; maxWords?: number; requireReview?: boolean }
+export interface WriterParams { minWords?: number; maxWords?: number; requireReview?: boolean; publishFrom?: string; publishTo?: string }
+
+/**
+ * 0.18.67 · Publicação automática das LPs (padrão; requireReview true volta à revisão humana) só dentro da janela
+ * publishFrom–publishTo (padrão 08:00–21:00, fuso do Pluto), para dar tempo de copiar para a Publeno, no mesmo dia, os
+ * blocos rewarded gerados com a LP (os blocos continuam sendo ativados à mão no painel da Publeno).
+ */
+const autoPublishOn = (p: WriterParams) => p.requireReview !== true;
+const publishWindow = (p: WriterParams) => ({ from: p.publishFrom ?? '08:00', to: p.publishTo ?? '21:00' });
+function nowHm(): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: config.appTz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+}
+export function inPublishWindow(p: WriterParams): boolean {
+  const w = publishWindow(p), t = nowHm();
+  return t >= w.from && t < w.to;
+}
+
+/** LPs escritas esperando a janela: publica a mais antiga (uma por execução; falha volta para a revisão manual). */
+async function autoPublishQueued(site: AgentSite): Promise<string> {
+  const { params } = await skillParams<WriterParams>('writer');
+  if (!autoPublishOn(params) || !inPublishWindow(params)) return '';
+  const t = await one<{ id: string; title: string }>(`
+    SELECT t.id::text, t.title FROM arb_tasks t
+     WHERE t.site_id = $1 AND t.kind = 'new_lp' AND t.status = 'review' AND t.error IS NULL
+       AND EXISTS (SELECT 1 FROM arb_lp_drafts d WHERE d.task_id = t.id AND d.status = 'review')
+     ORDER BY t.created_at LIMIT 1`, [site.id]);
+  if (!t) return '';
+  try {
+    const r = await publishLp(t.id, null);
+    return `LP publicada: ${r.url}`;
+  } catch (e) {
+    await notify(site.id, 'content', 'critical', `LP não publicada: ${site.hostname}`, `${t.title}: ${errText(e)}. A LP ficou aguardando publicação manual na Atividade dos agentes.`).catch(() => {});
+    return `LP da tarefa #${t.id} não publicada`;
+  }
+}
 
 const LANG_NAME: Record<string, string> = { en: 'English', es: 'Spanish (Español)', pt: 'Brazilian Portuguese' };
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -73,7 +107,8 @@ async function runSite(site: AgentSite): Promise<string> {
   await remindPendingBlocks(site).catch((e) => console.error('[agency.content] lembrete do rewarded', errText(e)));
   const hold = holdText(site.risk_holds);
   if (hold) return 'travado pelo Guardião de risco';
-  const prepared = await prepareVariants(site).catch((e) => { console.error('[agency.content] variantes', errText(e)); return ''; });
+  const published = await autoPublishQueued(site).catch((e) => { console.error('[agency.content] publicação automática', errText(e)); return ''; });
+  const prepared = [published, await prepareVariants(site).catch((e) => { console.error('[agency.content] variantes', errText(e)); return ''; })].filter(Boolean).join('; ');
   const task = await one<Task>(`
     UPDATE arb_tasks SET status = 'in_progress', updated_at = now(), error = NULL
      WHERE id = (SELECT id FROM arb_tasks WHERE site_id = $1 AND kind IN ('new_topic', 'new_lp') AND status = 'pending'
@@ -379,8 +414,13 @@ async function writeLp(site: AgentSite, task: Task): Promise<string> {
     [task.id, site.id, p.topicId ?? null, p.keyword, st.title.slice(0, 200), slug, st.metaDescription.slice(0, 300), st.promise, extraUrl, st.extraLabel.slice(0, 80),
       cat?.id ?? null, JSON.stringify(st.angles ?? []), st.imagePrompt, html, JSON.stringify({ approved: qa.approved, issues: qa.issues ?? [], words: wc })]);
 
-  if (params.requireReview === false) {
+  if (autoPublishOn(params)) {
     await q(`UPDATE arb_tasks SET status = 'review', updated_at = now() WHERE id = $1`, [task.id]);
+    if (!inPublishWindow(params)) {
+      const w = publishWindow(params);
+      await agentEvent(site.id, 'content', 'action', `LP "${st.title}" escrita (${wc} palavras${qa.approved ? '' : `, ${qa.issues.length} correção(ões) do Editor`}). Publicação automática às ${w.from} (janela ${w.from}–${w.to}), com as variantes e os blocos rewarded em seguida, para dar tempo de configurá-los na Publeno no mesmo dia.`);
+      return `LP "${st.title}" esperando a janela de publicação (${w.from}–${w.to})`;
+    }
     try {
       const r = await publishLp(task.id, null);
       return `LP publicada: ${r.url}`;
@@ -570,7 +610,7 @@ async function prepareVariants(site: AgentSite): Promise<string> {
     const list = ready.map((x) => `${x.seq}. ${variantLabel(x.trigger, x.quiz_questions)}: ${new URL(x.lp_url!).pathname}`).join('; ');
     const title = rows.find((r) => r.test_id === testId)?.title ?? '';
     await notify(site.id, 'content', 'warn', `LP nova: configure ${ready.length} bloco(s) rewarded na Publeno (${site.hostname})`,
-      `"${title}": uma variante da LP por gatilho (${list}). Em Configurar Rewarded Video, adicione cada bloco com "Apenas Páginas" no caminho da variante e os campos do roteiro (aba "LPs e rewarded" do site → bloco → "Copiar para a Publeno"); depois confirme "Ativo na Publeno". Em cada dia útil da semana de teste o Orquestrador abre uma campanha para a próxima variante com o bloco ativo.`,
+      `"${title}": uma variante da LP por gatilho (${list}). Em Configurar Rewarded Video, adicione cada bloco com "Apenas Páginas" no caminho da variante e os campos do roteiro (aba "LPs e rewarded" do site → bloco → "Copiar para a Publeno"); depois confirme "Ativo na Publeno". Configure ainda hoje: de domingo a quinta o Orquestrador cria uma campanha por dia para a próxima variante com o bloco ativo, para começar no dia seguinte às 00:00.`,
       { link: `/agencia/sites/${site.id}?aba=lps`, dedupeKey: `lp-test-blocks:${testId}`, everyHours: 24 * 365, userId: site.created_by });
     await agentEvent(site.id, 'content', 'action', `Variantes da LP "${title}" prontas (${list}). Blocos aguardando a configuração na Publeno.`, { dedupeKey: `lp-test-ready:${testId}`, everyHours: 24 * 365 });
   }

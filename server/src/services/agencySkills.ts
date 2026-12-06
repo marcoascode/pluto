@@ -214,6 +214,11 @@ ${COMMON}`,
   {
     key: 'wp-publisher', name: 'Publicador WordPress', description: 'Publica as LPs pela REST API do WordPress.',
     base: `# Publicação no WordPress
+## Quando publicar
+- Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
+  do Redator): logo após a LP, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta →
+  elemento próprio → quiz de 2 → elemento customizado → quiz de 3), e uma pessoa ainda precisa copiar e ativar os
+  blocos no painel da Publeno no mesmo dia. LP escrita fora da janela espera o próximo início.
 ## Como publicar
 - REST API do site com o usuário "pluto-agent" e a Application Password do cadastro.
 - LP publicada como PÁGINA (não post): fora do blog, dos feeds e das categorias. Título de SEO e imagem destacada
@@ -226,6 +231,17 @@ ${COMMON}`,
 - Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
 ${COMMON}`,
     previousBases: [`# Publicação no WordPress
+## Como publicar
+- REST API do site com o usuário "pluto-agent" e a Application Password do cadastro.
+- LP publicada como PÁGINA (não post): fora do blog, dos feeds e das categorias. Título de SEO e imagem destacada
+  (enviada em memória).
+- Teste de LP: uma página por variante (mesmo conteúdo, caminho próprio "/v{n}-{slug}/"), cada uma com o seu bloco
+  rewarded; no Elemento próprio, o botão swp-run-rewarded vai na página da variante.
+- Links internos para o "algo a mais" (ex.: categoria de vagas da área).
+## Regras
+- Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
+- Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
+${COMMON}`, `# Publicação no WordPress
 ## Como publicar
 - REST API do site com o usuário "pluto-agent" e a Application Password do cadastro.
 - Template de LP, categoria e tags do nicho, título e meta descrição de SEO, imagem destacada (enviada em memória).
