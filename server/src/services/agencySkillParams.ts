@@ -154,8 +154,11 @@ const riskGuardian = z.object({
 
 /** 0.18.45 · cadeia de conteúdo */
 const keywordResearch = z.object({ minMonthlySearches: int(10, 1_000_000), seedsPerRequest: int(1, 20) }).partial().strict();
-const writer = z.object({ minWords: int(300, 5000), maxWords: int(400, 8000), requireReview: z.boolean() }).partial().strict()
-  .superRefine((p, ctx) => { if (p.minWords != null && p.maxWords != null && p.minWords > p.maxWords) ctx.addIssue({ code: 'custom', path: ['minWords'], message: 'maior que maxWords' }); });
+const writer = z.object({ minWords: int(300, 5000), maxWords: int(400, 8000), requireReview: z.boolean(), publishFrom: hhmm, publishTo: hhmm }).partial().strict()
+  .superRefine((p, ctx) => {
+    if (p.minWords != null && p.maxWords != null && p.minWords > p.maxWords) ctx.addIssue({ code: 'custom', path: ['minWords'], message: 'maior que maxWords' });
+    if ((p.publishFrom ?? '08:00') >= (p.publishTo ?? '21:00')) ctx.addIssue({ code: 'custom', path: ['publishTo'], message: 'o fim da janela de publicação precisa ser depois do início' });
+  });
 
 const SCHEMAS: Record<string, z.ZodType> = { 'media-buyer': mediaBuyer, optimizer, orchestrator, 'risk-guardian': riskGuardian, 'keyword-research': keywordResearch, writer, 'rewarded-quiz': rewardedQuiz };
 
@@ -191,7 +194,8 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
   ],
   writer: [
     { key: 'minWords / maxWords', type: 'número', description: 'Tamanho da LP em palavras. Padrão 900 a 1600.' },
-    { key: 'requireReview', type: 'true | false', description: 'Padrão true: a LP escrita espera a aprovação de um SuperAdmin antes de ir para o WordPress. false: publica sozinha depois do Editor/QA.' },
+    { key: 'requireReview', type: 'true | false', description: 'Padrão false (0.18.67): a LP aprovada pelo Editor/QA é publicada sozinha no WordPress, dentro da janela de publicação, e as variantes com os blocos rewarded são geradas em seguida. true: a LP espera a aprovação de um SuperAdmin na Atividade dos agentes (a publicação manual não tem janela).' },
+    { key: 'publishFrom / publishTo', type: '"HH:MM"', description: 'Janela da publicação automática das LPs, no fuso do Pluto (padrão 08:00 a 21:00): dá tempo de copiar os blocos rewarded criados com a LP para a Publeno no mesmo dia. LP escrita fora da janela espera o próximo início.' },
   ],
   'risk-guardian': [
     { key: 'maxDailySpendBrlPerSite', type: 'R$ ou null', description: 'Teto de gasto diário por site (soma das campanhas Meta do site, hoje, no fuso da conta). Padrão null: desligado.' },
