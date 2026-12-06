@@ -98,6 +98,24 @@ export const SKILL_SEEDS: SkillSeed[] = [
     base: `# Orquestrador
 ## Objetivo
 Manter cada site da Agência com LPs novas entrando toda semana e dar a cada LP uma chance justa antes de descartá-la.
+## Cadência (trabalho de domingo a quinta, campanhas de segunda a sexta)
+- O trabalho é feito na véspera de cada dia de campanha (workDays = dias em que as campanhas começam, padrão segunda a
+  sexta): de domingo a quinta, publicar uma LP nova (parâmetro lpsPerWorkday): pauta → LP publicada como página →
+  variantes com gatilhos rewarded; e criar as campanhas do dia, que começam no dia seguinte às 00:00 (horário de início
+  do site). Ex.: LP e campanha criadas no domingo começam a rodar na segunda às 00:00; as de quinta, na sexta às 00:00.
+- Cada LP fica em teste por uma semana (testDays, padrão 7) contada do início da primeira campanha. Em cada dia de
+  trabalho da janela, uma campanha nova para a LP, com criativos novos e numa variante (gatilho rewarded) diferente.
+- Fim da janela: ROI da LP (todas as campanhas do teste) ≥ ROI mínimo do site → aprovada (as campanhas lucrativas
+  seguem com o Otimizador); abaixo → descartada, sem campanhas novas. Uma campanha ruim não condena a LP: só a semana.
+## Como decidir
+- Só operar sites com o checklist da Fase 0 completo e status "Em operação", a partir da data de início cadastrada.
+- Campanha só abre para variante com o bloco rewarded ativo na Publeno.
+- Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
+- Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
+${COMMON}`,
+    previousBases: [`# Orquestrador
+## Objetivo
+Manter cada site da Agência com LPs novas entrando toda semana e dar a cada LP uma chance justa antes de descartá-la.
 ## Cadência (dias úteis, segunda a sexta)
 - Uma LP nova por dia útil (parâmetro lpsPerWorkday): pauta → LP publicada como página → variantes com gatilhos rewarded.
 - Cada LP fica em teste por uma semana (testDays, padrão 7) a partir da primeira campanha. Em cada dia útil da janela,
@@ -109,8 +127,7 @@ Manter cada site da Agência com LPs novas entrando toda semana e dar a cada LP 
 - Campanha só abre para variante com o bloco rewarded ativo na Publeno.
 - Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
 - Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
-${COMMON}`,
-    previousBases: [`# Orquestrador
+${COMMON}`, `# Orquestrador
 ## Objetivo
 Manter cada site da Agência com testes ativos suficientes e substituir rapidamente o que deixou de dar lucro.
 ## Ciclo de uma oportunidade

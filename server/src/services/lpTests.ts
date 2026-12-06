@@ -6,7 +6,8 @@
  * "/v{n}-{slug}/"), então cada uma tem o seu bloco na Publeno ("Apenas Páginas" = caminho da variante) e o Journey 360
  * mede o drop-off de cada gatilho separadamente. O prefixo (e não um sufixo) evita que um caminho contenha o outro.
  *
- * Em cada dia útil da janela o Orquestrador abre uma campanha nova para a próxima variante pronta (bloco ativo). No fim
+ * Em cada dia de trabalho da janela (véspera de um dia de campanha; padrão domingo a quinta, com as campanhas começando de
+ * segunda a sexta às 00:00) o Orquestrador abre uma campanha nova para a próxima variante pronta (bloco ativo). No fim
  * da janela a LP é julgada pelo ROI de todas as campanhas do teste (inclusive as cópias de escala do Otimizador):
  * ROI ≥ ROI mínimo do site → aprovada; abaixo → descartada (não recebe mais campanhas); sem gasto → expirada.
  */
@@ -22,7 +23,7 @@ export const VARIANT_KEYS = ['quiz:1', 'quiz:2', 'quiz:3', 'element_custom', 'el
 export type VariantKey = (typeof VARIANT_KEYS)[number];
 /**
  * Ordem padrão: os formatos se alternam a cada campanha (quiz → próprio → quiz → card → quiz) e o quiz cresce de 1 para
- * 3 perguntas. Cinco variantes = os cinco dias úteis de uma janela de 7 dias.
+ * 3 perguntas. Cinco variantes = os cinco dias de campanha (segunda a sexta) de uma janela de 7 dias.
  */
 export const DEFAULT_SEQUENCE: VariantKey[] = ['quiz:1', 'element_custom_user', 'quiz:2', 'element_custom', 'quiz:3'];
 

@@ -1,7 +1,7 @@
 /**
  * 0.18.43 · Agência Autônoma — Gestor de mídia (job agency.media-buyer, a cada 15 min).
  *
- * 0.18.63 · No teste de LP de uma semana, cada LP recebe uma campanha por dia útil, cada uma numa variante (gatilho
+ * 0.18.63 · No teste de LP de uma semana, cada LP recebe uma campanha por dia de trabalho (domingo a quinta, para começar no dia seguinte), cada uma numa variante (gatilho
  * rewarded) diferente. O Copywriter recebe os anúncios das campanhas anteriores da mesma LP e precisa trazer ângulos,
  * ganchos e criativos novos: a semana serve para separar "LP ruim" de "criativo ruim".
  *

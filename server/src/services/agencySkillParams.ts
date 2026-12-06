@@ -231,9 +231,9 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'maxDuplicatesPerCampaign', type: '1 a 10', description: 'Duplicação: quantas cópias uma campanha original pode gerar (padrão 1). Cópias não geram novas cópias.' },
   ],
   orchestrator: [
-    { key: 'lpsPerWorkday', type: '0 a 5', description: 'LPs novas por dia útil: o Orquestrador pede pauta à Pesquisa de palavras-chave até completar (padrão 1; 0 = não pede).' },
-    { key: 'testDays', type: '3 a 30', description: 'Janela do teste de cada LP, contada do dia da primeira campanha (padrão 7). Em cada dia útil da janela a LP ganha uma campanha nova, numa variante (gatilho rewarded) diferente. No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada, sem campanhas novas.' },
-    { key: 'workDays', type: '[0-6, …]', description: 'Dias úteis em que o Orquestrador abre LPs e campanhas (0 = domingo … 6 = sábado). Padrão [1, 2, 3, 4, 5]: segunda a sexta.' },
+    { key: 'lpsPerWorkday', type: '0 a 5', description: 'LPs novas por dia de trabalho (véspera de cada dia de campanha; padrão domingo a quinta): o Orquestrador pede pauta à Pesquisa de palavras-chave até completar (padrão 1; 0 = não pede).' },
+    { key: 'testDays', type: '3 a 30', description: 'Janela do teste de cada LP, contada do dia em que a primeira campanha começa (padrão 7). Em cada dia de campanha (workDays) da janela a LP ganha uma campanha nova, numa variante (gatilho rewarded) diferente. No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada, sem campanhas novas.' },
+    { key: 'workDays', type: '[0-6, …]', description: 'Dias em que as campanhas de teste COMEÇAM, às 00:00 (horário de início do site) (0 = domingo … 6 = sábado). O Orquestrador trabalha na véspera: publica a LP do dia e cria as campanhas para começarem no dia seguinte. Padrão [1, 2, 3, 4, 5]: trabalha de domingo a quinta, campanhas de segunda a sexta.' },
     { key: 'maxNewTestsPerDay', type: '0 a 50', description: 'Teto de campanhas de teste novas por dia no site, somando todas as LPs em teste (padrão 10; 0 = não abre campanhas).' },
     { key: 'targetActiveTests', type: '1 a 50', description: 'Obsoleto desde a 0.18.63 (o portfólio fixo deu lugar ao teste de LP de uma semana): aceito, mas ignorado.' },
   ],

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.66
+- **Agência Autônoma · cadência de domingo a quinta**: o Orquestrador passa a trabalhar na **véspera** de cada dia de campanha. De **domingo a quinta** ele publica a LP do dia e cria as campanhas (uma por LP em teste), que **começam no dia seguinte às 00:00** (horário de início do site): o que é criado no domingo roda a partir de segunda; o de quinta, a partir de sexta. Antes, o trabalho era de segunda a sexta e as campanhas começavam de terça a sábado.
+- O parâmetro `workDays` do Orquestrador agora indica os dias em que as campanhas **começam** (padrão segunda a sexta), e a janela de 7 dias do teste da LP conta do início da primeira campanha.
+
 ## 0.18.65
 - **Otimizador · proteção do CPC barato**: anúncio com CPC abaixo de **R$ 1,80** fica ativo por pelo menos **2 dias** a partir do primeiro registro do CPC abaixo de R$ 1,80, **mesmo com o ROI abaixo do mínimo**, desde que o **drop-off da URL** não passe de **50%** (drop-off = 100% − conclusão do rewarded da página no Journey 360, desde o primeiro dia da campanha). Nesse período o corte por ROI pula o anúncio protegido (pausa o de maior gasto entre os demais) e não encerra a campanha por causa dele. Sem o drop-off da página no Journey 360, a proteção não vale e a Atividade dos agentes avisa. Os cortes por custo seguem valendo. O primeiro registro de cada anúncio fica em `arb_ad_cpc_marks` (migration 053).
 - **Regras de custo por país**: todas as regras de campanha até aqui passam a ser as dos **Estados Unidos (US)**. Novo parâmetro `countryRules` da Skill Otimizador, por código do país: `costCuts` (corte por custo) e `cpcProtect` (`maxCpcBrl`, `minDays`, `maxDropOffPct`). Outro país segue a mesma lógica com os próprios valores; país sem valores cadastrados fica só com a análise de ROI, com aviso na Atividade. O país vem da segmentação gravada na campanha pelo Gestor de mídia (a cópia de escala herda o da original) ou dos países-alvo do site.
