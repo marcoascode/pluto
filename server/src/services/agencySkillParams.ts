@@ -58,6 +58,13 @@ const mediaBuyer = z.object({
   if (p.optimizationEvent && p.alternativeEvent && p.optimizationEvent === p.alternativeEvent) add('alternativeEvent', 'é igual ao optimizationEvent');
 });
 
+const costCutsSchema = z.array(z.object({
+  minImpressions: int(1, 1_000_000),
+  maxBrl: z.number().positive('use um valor maior que zero').max(100_000, 'máximo 100000'),
+  metric: z.enum(['cpc', 'spend']).optional(),
+  maxClicks: int(0, 1_000_000).optional(),
+}).strict()).max(10, 'máximo 10 regras');
+
 const optimizer = z.object({
   minCreativesLeft: int(1, 10),
   /** 0.18.39 · executor do Otimizador no agendador */
@@ -74,13 +81,17 @@ const optimizer = z.object({
   /** 0.18.41 · escala por aumento de orçamento ou por duplicação da campanha */
   scaleMethod: z.enum(['budget', 'duplicate']),
   maxDuplicatesPerCampaign: int(1, 10),
-  /** 0.18.56 · corte imediato por custo ([] desliga) */
-  costCuts: z.array(z.object({
-    minImpressions: int(1, 1_000_000),
-    maxBrl: z.number().positive('use um valor maior que zero').max(100_000, 'máximo 100000'),
-    metric: z.enum(['cpc', 'spend']).optional(),
-    maxClicks: int(0, 1_000_000).optional(),
-  }).strict()).max(10, 'máximo 10 regras'),
+  /** 0.18.56 · corte imediato por custo ([] desliga). 0.18.65: antigo, vale como countryRules.US.costCuts */
+  costCuts: costCutsSchema,
+  /** 0.18.65 · regras de custo por país (código ISO de 2 letras): as atuais são as dos EUA (US) */
+  countryRules: z.record(z.string().regex(/^[A-Z]{2}$/, 'use o código do país com 2 letras maiúsculas (ex.: US, BR)'), z.object({
+    costCuts: costCutsSchema.optional(),
+    cpcProtect: z.object({
+      maxCpcBrl: z.number().positive('use um valor maior que zero').max(1_000, 'máximo 1000'),
+      minDays: int(1, 14),
+      maxDropOffPct: z.number().min(0, 'mínimo 0').max(100, 'máximo 100'),
+    }).strict().nullable().optional(),
+  }).strict()),
 }).partial().strict().superRefine((p, ctx) => {
   const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
   if ((p.scaleMinRoiPct == null) !== (p.scaleStepBrl == null)) add(p.scaleMinRoiPct == null ? 'scaleMinRoiPct' : 'scaleStepBrl', 'a escala precisa dos dois: scaleMinRoiPct (ROI que libera o aumento) e scaleStepBrl (quanto aumentar, em R$)');
@@ -215,7 +226,8 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'onScaleDecline', type: '"revert" | "pause"', description: 'Se, na análise seguinte a um aumento, o ROI ficar abaixo de scaleMinRoiPct: revert = volta ao orçamento anterior; pause = pausa o conjunto (ou a campanha, em CBO) escalado (padrão revert). Na duplicação, as duas opções pausam a cópia (a original segue no orçamento anterior).' },
     { key: 'scaleCooldownHours', type: '1 a 720', description: 'Depois de voltar o orçamento, espera estas horas antes de tentar escalar de novo (padrão 72).' },
     { key: 'scaleMethod', type: '"budget" | "duplicate"', description: 'Como escalar: budget = soma scaleStepBrl ao orçamento da própria campanha; duplicate = copia a campanha vencedora (só os criativos ativos ficam ativos) com orçamento = orçamento atual + scaleStepBrl, e a original segue como está (padrão budget).' },
-    { key: 'costCuts', type: '[{ "minImpressions", "maxBrl", "metric": "cpc"|"spend", "maxClicks" }]', description: 'Corte por custo, antes da análise de ROI e sem esperar amostra, regra a regra na ordem da lista: pausa na hora o anúncio com pelo menos minImpressions impressões e CPC (gasto na Meta ÷ cliques no link; só conta com pelo menos 1 clique) acima de maxBrl. Com "metric": "spend", compara o gasto total; com "maxClicks", a regra só vale para anúncio com até tantos cliques (0 = nenhum clique). Sem anúncio ativo sobrando, encerra a campanha. Padrão: [{10 impressões, 0 cliques, gasto > 10}, {20, CPC > 6}, {100, CPC > 4}]; [] desliga.' },
+    { key: 'countryRules', type: '{ "US": { "costCuts": [{ "minImpressions", "maxBrl", "metric": "cpc"|"spend", "maxClicks" }], "cpcProtect": { "maxCpcBrl", "minDays", "maxDropOffPct" } }, "BR": {…} }', description: 'Regras de custo por país da campanha (código ISO de 2 letras; o país vem da segmentação da campanha, ou dos países-alvo do site). A lógica é a mesma em todos os países; só os valores mudam. costCuts = corte por custo, antes da análise de ROI e sem esperar amostra, regra a regra na ordem: pausa na hora o anúncio com pelo menos minImpressions impressões e CPC (gasto na Meta ÷ cliques no link; só com pelo menos 1 clique) acima de maxBrl; com "metric": "spend" compara o gasto total; com "maxClicks" só vale para anúncio com até tantos cliques (0 = nenhum); sem anúncio ativo sobrando, encerra a campanha; [] desliga. cpcProtect = proteção do CPC barato: o anúncio com CPC abaixo de maxCpcBrl fica ativo por pelo menos minDays dias contados do primeiro registro do CPC abaixo do valor, mesmo com o ROI abaixo do mínimo, desde que o drop-off da URL (100% − conclusão do rewarded no Journey 360) não passe de maxDropOffPct; null desliga. Padrão US: costCuts [{10 impressões, 0 cliques, gasto > 10}, {20, CPC > 6}, {100, CPC > 4}] e cpcProtect { 1.8, 2 dias, 50% }. País sem regra aqui: sem corte por custo e sem proteção (só a análise de ROI), com aviso na Atividade.' },
+    { key: 'costCuts', type: '(antigo)', description: 'Formato anterior à 0.18.65: se preenchido, vale como countryRules.US.costCuts. Prefira countryRules.' },
     { key: 'maxDuplicatesPerCampaign', type: '1 a 10', description: 'Duplicação: quantas cópias uma campanha original pode gerar (padrão 1). Cópias não geram novas cópias.' },
   ],
   orchestrator: [

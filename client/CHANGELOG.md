@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.65
+- **Otimizador · proteção do CPC barato**: anúncio com CPC abaixo de **R$ 1,80** fica ativo por pelo menos **2 dias** a partir do primeiro registro do CPC abaixo de R$ 1,80, **mesmo com o ROI abaixo do mínimo**, desde que o **drop-off da URL** não passe de **50%** (drop-off = 100% − conclusão do rewarded da página no Journey 360, desde o primeiro dia da campanha). Nesse período o corte por ROI pula o anúncio protegido (pausa o de maior gasto entre os demais) e não encerra a campanha por causa dele. Sem o drop-off da página no Journey 360, a proteção não vale e a Atividade dos agentes avisa. Os cortes por custo seguem valendo. O primeiro registro de cada anúncio fica em `arb_ad_cpc_marks` (migration 053).
+- **Regras de custo por país**: todas as regras de campanha até aqui passam a ser as dos **Estados Unidos (US)**. Novo parâmetro `countryRules` da Skill Otimizador, por código do país: `costCuts` (corte por custo) e `cpcProtect` (`maxCpcBrl`, `minDays`, `maxDropOffPct`). Outro país segue a mesma lógica com os próprios valores; país sem valores cadastrados fica só com a análise de ROI, com aviso na Atividade. O país vem da segmentação gravada na campanha pelo Gestor de mídia (a cópia de escala herda o da original) ou dos países-alvo do site.
+- O parâmetro antigo `costCuts` sai sozinho quando ainda está no padrão; se foi editado, continua valendo como os `costCuts` dos EUA.
+
 ## 0.18.64
 - **Site da Agência · nova aba "LPs e rewarded"**, entre "Atividade dos agentes" e "Configuração do site" (`?aba=lps`). Reúne o cartão **LPs em teste** (antes na Atividade dos agentes) e tudo o que ficava na tela **Rewarded das LPs**: gatilho padrão, teste de gatilho em andamento, lista de blocos com o funil do Journey 360 (**Atualizar funil**), **Novo bloco**, geração pela IA, edição, roteiro **Copiar para a Publeno** e confirmação **Ativo na Publeno**. A aba mostra quantos blocos aguardam configuração na Publeno.
 - O botão "Rewarded das LPs" do topo do site saiu. Links antigos (`/agencia/sites/:id/rewarded`, inclusive os dos avisos com `?bloco=`) levam para a aba nova, já com o bloco aberto.

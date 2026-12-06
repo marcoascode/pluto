@@ -24,9 +24,7 @@ import { conflict, HttpError, notFound, parse } from '../lib/http.js';
 import { blankConfig, blockConfigSchema, checkBlock, lpOf, normPath, ownElementHtml, parseConfig, pasteSheet, QUIZ_LIMITS, TRIGGERS, type Trigger } from '../services/rewardedBlock.js';
 import { generateBlock, modalDefaults } from '../services/rewardedBlockAi.js';
 import { defaultTrigger, evaluateTest, testDefaults, type TestRow } from '../services/rewardedTests.js';
-import { fetchPublenoDomains, publenoToken } from '../services/sync/publeno.js';
-import { journeyArticles } from '../services/sync/publenoMcp.js';
-import { normHost } from '../services/sync/common.js';
+import { journeyArticles, publenoDomainId } from '../services/sync/publenoMcp.js';
 
 export const rewardedRouter = Router();
 
@@ -179,15 +177,6 @@ rewardedRouter.delete('/rewarded/:qid', superAdminOnly, async (req, res) => {
   res.status(204).end();
 });
 
-/** id do domínio na Publeno: o ligado pela integração ou, se faltar, o de mesmo hostname na lista da Publeno. */
-async function publenoDomainId(site: { hostname: string; publeno_domain_id: string | null }): Promise<number> {
-  if (site.publeno_domain_id) return Number(site.publeno_domain_id);
-  const list = await fetchPublenoDomains(await publenoToken());
-  const found = list.find((d) => d.host === normHost(site.hostname));
-  if (!found || !/^\d+$/.test(found.id)) throw new HttpError(404, 'publeno_domain', `O domínio ${site.hostname} não aparece na conta da Publeno.`);
-  return Number(found.id);
-}
-
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 rewardedRouter.post('/sites/:id/rewarded/metrics', async (req, res) => {
   const site = await siteOf(parse(id, req.params.id));
@@ -195,7 +184,11 @@ rewardedRouter.post('/sites/:id/rewarded/metrics', async (req, res) => {
   const end = new Date();
   const start = new Date(end.getTime() - (b.days - 1) * 86_400_000);
   let data: Awaited<ReturnType<typeof journeyArticles>>;
-  try { data = await journeyArticles(await publenoDomainId(site), isoDay(start), isoDay(end)); } catch (e) {
+  try {
+    const pid = await publenoDomainId(site);
+    if (pid == null) throw new HttpError(404, 'publeno_domain', `O domínio ${site.hostname} não aparece na conta da Publeno.`);
+    data = await journeyArticles(pid, isoDay(start), isoDay(end));
+  } catch (e) {
     if (e instanceof HttpError) throw e;
     throw new HttpError(502, 'publeno_mcp', (e as Error).message);
   }

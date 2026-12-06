@@ -31,16 +31,29 @@
  * clique (anúncio sem clique é tratado pelas regras de gasto). Se nenhum anúncio ativo sobra, a campanha é encerrada.
  * Os que sobram seguem para a análise de ROI abaixo.
  *
+ * 0.18.65 · REGRAS POR PAÍS: os valores acima (e a proteção abaixo) são as regras dos EUA (countryRules.US). Campanha em
+ * outro país segue a mesma lógica com os valores do país em countryRules; país sem regra fica sem corte por custo e sem
+ * proteção (só a análise de ROI), com aviso. O país vem da segmentação da campanha (tarefa do Gestor de mídia; a cópia de
+ * escala herda o da original) ou, sem tarefa, dos países-alvo do site.
+ *
+ * 0.18.65 · PROTEÇÃO DO CPC BARATO (cpcProtect; EUA: CPC < R$ 1,80, 2 dias, drop-off ≤ 50%): o Otimizador registra o
+ * primeiro momento em que vê o CPC (vida inteira) do anúncio abaixo do valor (arb_ad_cpc_marks). Por minDays dias a partir
+ * daí, o anúncio não é pausado pelo ROI abaixo do mínimo (nem a campanha é encerrada por isso) enquanto o drop-off da URL
+ * (100% − conclusão do rewarded da página no Journey 360, desde o primeiro dia da campanha) não passar de maxDropOffPct.
+ * Drop-off desconhecido (Journey sem dados da página) não protege. Os cortes por custo continuam valendo.
+ *
  * Não age com dados velhos: a conta de anúncio precisa ter sincronizado nas últimas 3 horas.
  * Não chama a IA. Cada decisão fica em arb_optimizer_actions e na Atividade dos agentes.
  */
 import { config } from '../config.js';
 import { one, q } from '../db.js';
 import { decrypt } from '../lib/crypto.js';
-import { today } from '../lib/dates.js';
+import { addDays, today } from '../lib/dates.js';
 import { aggregate } from './metrics.js';
 import { graphGet, graphList, graphPost, toHttpError } from './metaGraph.js';
-import { activeSites, agentEvent, brl, holdText, notify, pct, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
+import { activeSites, agentEvent, brl, ddmm, holdText, notify, pct, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
+import { normPath } from './rewardedBlock.js';
+import { journeyArticles, publenoDomainId } from './sync/publenoMcp.js';
 import { HttpError } from '../lib/http.js';
 import { SyncError } from './sync/http.js';
 import type { JobResult } from './sync/index.js';
@@ -52,9 +65,14 @@ export interface OptimizerParams {
   minCreativesLeft: number; mode: 'auto' | 'suggest'; minHoursBeforeAction: number; minSpendBrl: number; hoursBetweenActions: number;
   scaleMinRoiPct?: number; scaleStepBrl?: number; scaleMaxBudgetBrl?: number; onScaleDecline: 'revert' | 'pause'; scaleCooldownHours: number;
   scaleMethod: 'budget' | 'duplicate'; maxDuplicatesPerCampaign: number;
-  /** 0.18.56 · corte imediato por custo, regra a regra, na ordem */
-  costCuts: CostCut[];
+  /** 0.18.56 · corte imediato por custo (formato antigo: se preenchido, vale como countryRules.US.costCuts) */
+  costCuts?: CostCut[];
+  /** 0.18.65 · regras de custo por país (código ISO de 2 letras) */
+  countryRules: Record<string, CountryRule>;
 }
+/** 0.18.65 · Proteção do CPC barato: ativo por minDays dias desde o 1º CPC < maxCpcBrl, se o drop-off ≤ maxDropOffPct. */
+export interface CpcProtect { maxCpcBrl: number; minDays: number; maxDropOffPct: number }
+export interface CountryRule { costCuts?: CostCut[]; cpcProtect?: CpcProtect | null }
 /** Regra de corte: a partir de minImpressions (e, com maxClicks, só com até tantos cliques), CPC ou gasto acima de maxBrl. */
 export interface CostCut { minImpressions: number; maxBrl: number; metric?: 'cpc' | 'spend'; maxClicks?: number }
 export const COST_CUTS_DEFAULT: CostCut[] = [
@@ -62,7 +80,32 @@ export const COST_CUTS_DEFAULT: CostCut[] = [
   { minImpressions: 20, metric: 'cpc', maxBrl: 6 },
   { minImpressions: 100, metric: 'cpc', maxBrl: 4 },
 ];
-const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72, scaleMethod: 'budget' as const, maxDuplicatesPerCampaign: 1, costCuts: COST_CUTS_DEFAULT };
+export const CPC_PROTECT_DEFAULT: CpcProtect = { maxCpcBrl: 1.8, minDays: 2, maxDropOffPct: 50 };
+/** Regras dos EUA: as de todas as campanhas até a 0.18.64. */
+export const COUNTRY_RULES_DEFAULT: Record<string, CountryRule> = { US: { costCuts: COST_CUTS_DEFAULT, cpcProtect: CPC_PROTECT_DEFAULT } };
+const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72, scaleMethod: 'budget' as const, maxDuplicatesPerCampaign: 1, countryRules: COUNTRY_RULES_DEFAULT };
+
+/** Regras efetivas de uma campanha. country = país das regras (null quando não há regra única para a campanha). */
+export interface Rules { country: string | null; countries: string[]; costCuts: CostCut[]; cpcProtect: CpcProtect | null; problem: string | null }
+/**
+ * Regras dos países da campanha. Nos EUA, o que faltar em countryRules.US usa o padrão; nos outros países, o que faltar
+ * fica desligado. Campanha com vários países só tem regras se todos tiverem as mesmas.
+ */
+export function rulesFor(p: Pick<OptimizerParams, 'countryRules' | 'costCuts'>, rawCountries: string[]): Rules {
+  const countries = [...new Set(rawCountries.map((x) => String(x).trim().toUpperCase()).filter(Boolean))];
+  const table: Record<string, CountryRule> = { ...p.countryRules };
+  if (p.costCuts) table.US = { ...table.US, costCuts: p.costCuts };   // formato antigo = regras dos EUA
+  const off = (problem: string | null): Rules => ({ country: null, countries, costCuts: [], cpcProtect: null, problem });
+  if (!countries.length) return off('campanha sem país identificado');
+  const missing = countries.filter((cc) => !table[cc]);
+  if (missing.length) return off(`sem regras de custo para ${missing.join(', ')} em countryRules`);
+  const eff = countries.map((cc) => {
+    const r = table[cc];
+    return { costCuts: r.costCuts ?? (cc === 'US' ? COST_CUTS_DEFAULT : []), cpcProtect: r.cpcProtect === undefined ? (cc === 'US' ? CPC_PROTECT_DEFAULT : null) : r.cpcProtect };
+  });
+  if (new Set(eff.map((e) => JSON.stringify(e))).size > 1) return off(`os países ${countries.join(', ')} têm regras de custo diferentes em countryRules`);
+  return { country: countries.length === 1 ? countries[0] : null, countries, ...eff[0], problem: null };
+}
 const STALE_HOURS = 3;
 const TZ = config.appTz.replace(/[^A-Za-z0-9_/+-]/g, '');
 const HOUR = 3_600_000;
@@ -78,6 +121,7 @@ export async function runAgencyOptimizer(): Promise<JobResult> {
   const { params, version, invalid } = await skillParams<OptimizerParams>('optimizer');
   if (invalid.length) await agentEvent(null, 'optimizer', 'warn', `Parâmetros da Skill Otimizador (v${version}) inválidos, usando os padrões (escala desligada): ${invalid.join('; ')}`, { dedupeKey: 'params', everyHours: 24 });
 
+  dropOffCache.clear();
   const notes: string[] = [];
   let failed = 0;
   for (const site of sites) {
@@ -131,8 +175,13 @@ async function optimizeSite(site: AgentSite, p: OptimizerParams): Promise<string
 
 async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Account, token: string, c: Camp): Promise<Outcome> {
   if (!c.first_date) return 'waiting';
-  const cut = await costGuard(site, p, token, c);
+  const ctx = await campaignContext(site, p, c);
+  const live = await activeAds(c);
+  if (!live.length) return 'waiting';
+  const life = await adLifetime(site, c, live);
+  const cut = await costGuard(site, p, token, c, ctx.rules, live, life);
   if (cut) return cut;
+  await markCheapCpc(site, c, ctx.rules, live, life);
   const last = await one<LastAction>(`
     SELECT action, status, created_at, budget_level, budget_object_id, budget_before_minor::text, budget_after_minor::text
       FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND status IN ('ok', 'suggested') ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
@@ -144,10 +193,7 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
   if (hours < p.minHoursBeforeAction) return 'waiting';
   if (last && hours < p.hoursBetweenActions) return 'waiting';
 
-  const ads = await q<Ad>(`
-    SELECT a.id::text, a.external_id, a.name FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id
-     WHERE g.campaign_id = $1 AND a.status = 'ACTIVE' ORDER BY a.id`, [c.id]);
-  if (!ads.length) return 'waiting';
+  const ads = live;
 
   const from = last ? (await one<{ d: string }>(`SELECT ($1::timestamptz AT TIME ZONE '${TZ}')::date::text AS d`, [windowStart]))!.d : c.first_date;
   const to = today();
@@ -194,12 +240,21 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
   }
 
   // 2 · abaixo do ROI mínimo: corta o criativo de maior gasto; no mínimo de criativos, encerra a campanha
+  //     0.18.65: anúncio protegido pelo CPC barato não é pausado, e a campanha com anúncio protegido não é encerrada
   if (roi == null || roi < site.min_roi_pct) {
-    if (ads.length > p.minCreativesLeft) {
-      const worst = ads.map((a) => ({ a, spend: perAd.get(a.id)?.spend ?? 0, roi: perAd.get(a.id)?.roi ?? null })).sort((x, y) => y.spend - x.spend)[0];
+    const prot = await protectedAds(site, c, ctx, ads, life);
+    const protText = prot.size ? ` Protegido(s) pelo CPC barato (${prot.size}): ${[...prot.values()].join('; ')}.` : '';
+    const candidates = ads.filter((a) => !prot.has(a.id));
+    if (ads.length > p.minCreativesLeft && candidates.length) {
+      const worst = candidates.map((a) => ({ a, spend: perAd.get(a.id)?.spend ?? 0, roi: perAd.get(a.id)?.roi ?? null })).sort((x, y) => y.spend - x.spend)[0];
       return act(site, p, token, { campaign: c, ad: worst.a, action: 'pause_ad', objectId: worst.a.external_id, body: { status: 'PAUSED' },
-        reason: `${roiText}: pausar o anúncio de maior gasto, "${worst.a.name}" (${brl(worst.spend)}, ROI ${pct(worst.roi)}). Ficam ${ads.length - 1} anúncio(s) ativo(s).`,
-        metrics: { ...metrics, adSpendBrl: worst.spend, adRoiPct: worst.roi } });
+        reason: `${roiText}: pausar o anúncio de maior gasto${prot.size ? ' fora da proteção do CPC barato' : ''}, "${worst.a.name}" (${brl(worst.spend)}, ROI ${pct(worst.roi)}). Ficam ${ads.length - 1} anúncio(s) ativo(s).${protText}`,
+        metrics: { ...metrics, adSpendBrl: worst.spend, adRoiPct: worst.roi, protectedAds: prot.size } });
+    }
+    if (prot.size) {
+      await agentEvent(site.id, 'optimizer', 'info', `Campanha "${c.name}" com ${roiText}, mas mantida: ${prot.size === ads.length ? 'todos os anúncios ativos estão' : 'o mínimo de criativos inclui anúncio'} na proteção do CPC barato.${protText}`,
+        { dedupeKey: `cpc-protect:${c.external_id}`, everyHours: 12, data: { ...metrics, protectedAds: prot.size } });
+      return 'ok';
     }
     return act(site, p, token, { campaign: c, ad: null, action: 'end_campaign', objectId: c.external_id, body: { status: 'PAUSED' },
       reason: `${roiText}, já com ${ads.length} criativo(s), o mínimo da Skill: encerrar a campanha "${c.name}" (pausada na Meta, nada é apagado).`, metrics });
@@ -263,19 +318,12 @@ export function costCutHit(x: AdCost, cuts: CostCut[]): CostCut | null {
  * 0.18.56 · Corte imediato por custo: pausa os anúncios ativos que atingem uma regra de costCuts e, sem anúncio ativo
  * sobrando, encerra a campanha. Devolve null quando nenhum anúncio foi cortado (segue a análise de ROI).
  */
-async function costGuard(site: AgentSite, p: OptimizerParams, token: string, c: Camp): Promise<Outcome | null> {
-  if (!p.costCuts.length) return null;
-  const ads = await q<Ad>(`
-    SELECT a.id::text, a.external_id, a.name FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id
-     WHERE g.campaign_id = $1 AND a.status = 'ACTIVE' ORDER BY a.id`, [c.id]);
-  if (!ads.length) return null;
+async function costGuard(site: AgentSite, p: OptimizerParams, token: string, c: Camp, rules: Rules, ads: Ad[], life: Map<string, AdCost>): Promise<Outcome | null> {
+  if (!rules.costCuts.length || !ads.length) return null;
   const to = today();
-  const perAd = await aggregate({ from: c.first_date!, to, domainIds: [site.domain_id], filter: null, groupBy: 'm.ad_id',
-    where: `m.platform = 'meta' AND m.campaign_id = $5::bigint AND m.ad_id = ANY($6::bigint[])`, params: [c.id, ads.map((a) => a.id)] });
   const hits = ads.map((a) => {
-    const m = perAd.get(a.id);
-    const x: AdCost = { impressions: m?.metaImpressions ?? 0, clicks: m?.metaLinkClicks ?? 0, spend: m?.metaSpend ?? 0 };
-    return { a, x, rule: costCutHit(x, p.costCuts) };
+    const x = life.get(a.id)!;
+    return { a, x, rule: costCutHit(x, rules.costCuts) };
   }).filter((h) => h.rule);
   if (!hits.length) return null;
 
@@ -290,10 +338,10 @@ async function costGuard(site: AgentSite, p: OptimizerParams, token: string, c: 
   for (const { a, x, rule } of todo) {
     const r = rule!;
     const metric = (r.metric ?? 'cpc') === 'spend' ? `gasto ${brl(x.spend)} acima de ${brl(r.maxBrl)}` : `CPC ${brl(cpcOf(x)!)} acima de ${brl(r.maxBrl)}`;
-    const ruleText = `a partir de ${r.minImpressions} impressões${r.maxClicks != null ? (r.maxClicks === 0 ? ' sem clique' : ` com até ${r.maxClicks} clique(s)`) : ''}`;
+    const ruleText = `a partir de ${r.minImpressions} impressões${r.maxClicks != null ? (r.maxClicks === 0 ? ' sem clique' : ` com até ${r.maxClicks} clique(s)`) : ''}${rules.country ? `, ${rules.country}` : ''}`;
     out.push(await act(site, p, token, { campaign: c, ad: a, action: 'pause_ad', objectId: a.external_id, body: { status: 'PAUSED' },
       reason: `Corte por custo: "${a.name}" com ${x.impressions} impressões, ${x.clicks} clique(s) no link e ${metric} (regra: ${ruleText}). Pausado sem esperar a análise de ROI.`,
-      metrics: { from: c.first_date, to, adImpressions: x.impressions, adLinkClicks: x.clicks, adSpendBrl: x.spend, adCpcBrl: cpcOf(x), rule: r } }));
+      metrics: { from: c.first_date, to, adImpressions: x.impressions, adLinkClicks: x.clicks, adSpendBrl: x.spend, adCpcBrl: cpcOf(x), rule: r, countries: rules.countries } }));
   }
   const left = ads.length - todo.length;
   if (left === 0 && !out.includes('failed')) {
@@ -302,6 +350,116 @@ async function costGuard(site: AgentSite, p: OptimizerParams, token: string, c: 
       metrics: { from: c.first_date, to, pausedAds: todo.length } }));
   }
   return out.includes('failed') ? 'failed' : out.includes('acted') ? 'acted' : 'suggested';
+}
+
+async function activeAds(c: Camp): Promise<Ad[]> {
+  return q<Ad>(`
+    SELECT a.id::text, a.external_id, a.name FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id
+     WHERE g.campaign_id = $1 AND a.status = 'ACTIVE' ORDER BY a.id`, [c.id]);
+}
+
+/** Impressões, cliques no link e gasto na Meta de cada anúncio, na vida inteira (desde o primeiro dia com gasto). */
+async function adLifetime(site: AgentSite, c: Camp, ads: Ad[]): Promise<Map<string, AdCost>> {
+  const perAd = await aggregate({ from: c.first_date!, to: today(), domainIds: [site.domain_id], filter: null, groupBy: 'm.ad_id',
+    where: `m.platform = 'meta' AND m.campaign_id = $5::bigint AND m.ad_id = ANY($6::bigint[])`, params: [c.id, ads.map((a) => a.id)] });
+  return new Map(ads.map((a) => {
+    const m = perAd.get(a.id);
+    return [a.id, { impressions: m?.metaImpressions ?? 0, clicks: m?.metaLinkClicks ?? 0, spend: m?.metaSpend ?? 0 }];
+  }));
+}
+
+/** 0.18.65 · Países e URL da campanha (tarefa do Gestor de mídia; a cópia de escala usa a da original) e as regras dela. */
+interface CampCtx { rules: Rules; lpPath: string | null }
+async function campaignContext(site: AgentSite, p: OptimizerParams, c: Camp): Promise<CampCtx> {
+  const origin = await one<{ ext: string }>(`
+    SELECT meta_campaign_id AS ext FROM arb_optimizer_actions WHERE action = 'scale_duplicate' AND status = 'ok' AND budget_object_id = $1 ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
+  const t = await one<{ rc: unknown; pc: unknown; lp_path: string | null; lp_url: string | null }>(`
+    SELECT result->'countries' AS rc, payload->'countries' AS pc, payload->>'lpPath' AS lp_path, payload->>'lpUrl' AS lp_url
+      FROM arb_tasks WHERE site_id = $1 AND result->>'metaCampaignId' = ANY($2::text[])
+     ORDER BY (result->>'metaCampaignId' = $3) DESC, id DESC LIMIT 1`, [site.id, [c.external_id, origin?.ext].filter(Boolean), c.external_id]);
+  const list = (v: unknown) => (Array.isArray(v) && v.length ? v.map(String) : null);
+  const countries = list(t?.rc) ?? list(t?.pc) ?? site.target_geos ?? [];
+  let lpPath: string | null = t?.lp_path ? normPath(t.lp_path) : null;
+  if (!lpPath && t?.lp_url) { try { lpPath = normPath(new URL(t.lp_url).pathname); } catch { /* URL inválida: sem drop-off */ } }
+  const rules = rulesFor(p, countries);
+  if (rules.problem) {
+    await agentEvent(site.id, 'optimizer', 'warn', `Campanha "${c.name}": ${rules.problem}. Sem corte por custo e sem proteção do CPC barato nela (só a análise de ROI). Cadastre os valores do país no parâmetro countryRules da Skill Otimizador.`,
+      { dedupeKey: `country-rules:${countries.join(',')}`, everyHours: 24 });
+  }
+  return { rules, lpPath };
+}
+
+/** 0.18.65 · Registra o primeiro momento em que o CPC (vida inteira) do anúncio ficou abaixo do valor do país. */
+async function markCheapCpc(site: AgentSite, c: Camp, rules: Rules, ads: Ad[], life: Map<string, AdCost>): Promise<void> {
+  const pr = rules.cpcProtect;
+  if (!pr) return;
+  for (const a of ads) {
+    const cpc = cpcOf(life.get(a.id)!);
+    if (cpc == null || cpc >= pr.maxCpcBrl) continue;
+    const ins = await one<{ at: Date }>(`
+      INSERT INTO arb_ad_cpc_marks (meta_ad_id, site_id, meta_campaign_id, country, threshold_brl, first_cpc_brl) VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (meta_ad_id) DO NOTHING RETURNING first_below_at AS at`, [a.external_id, site.id, c.external_id, rules.country, pr.maxCpcBrl, cpc]);
+    if (ins) {
+      await agentEvent(site.id, 'optimizer', 'info', `CPC barato: "${a.name}" (campanha "${c.name}") com CPC ${brl(cpc)}, abaixo de ${brl(pr.maxCpcBrl)}${rules.country ? ` (${rules.country})` : ''}. Fica ativo por pelo menos ${pr.minDays} dia(s), mesmo com ROI abaixo do mínimo, enquanto o drop-off da URL não passar de ${pct(pr.maxDropOffPct)}.`,
+        { data: { metaAdId: a.external_id, cpcBrl: cpc, ...pr } });
+    }
+  }
+}
+
+/** Conclusão do rewarded por caminho (Journey 360), por site e período, uma vez por execução do Otimizador. */
+const dropOffCache = new Map<string, Promise<Map<string, number | null> | string>>();
+async function completionByPath(site: AgentSite, from: string): Promise<Map<string, number | null> | string> {
+  const start = from < addDays(today(), -89) ? addDays(today(), -89) : from;
+  const key = `${site.id}:${start}`;
+  if (!dropOffCache.has(key)) {
+    dropOffCache.set(key, (async () => {
+      try {
+        const d = await one<{ pid: string | null }>(`SELECT publeno_domain_id::text AS pid FROM domains WHERE id = $1`, [site.domain_id]);
+        const pid = await publenoDomainId({ hostname: site.hostname, publeno_domain_id: d?.pid ?? null });
+        if (pid == null) return `o domínio ${site.hostname} não aparece na conta da Publeno`;
+        const data = await journeyArticles(pid, start, today());
+        return new Map(data.articles.map((x) => [normPath(x.path), x.rewarded_completion_pct ?? null]));
+      } catch (e) { return `Journey 360 indisponível (${errText(e)})`; }
+    })());
+  }
+  return dropOffCache.get(key)!;
+}
+
+/**
+ * 0.18.65 · Anúncios ativos dentro da proteção do CPC barato (id → texto para o motivo): primeiro CPC abaixo do valor
+ * há menos de minDays dias e drop-off da URL ≤ maxDropOffPct. Drop-off desconhecido não protege (com aviso).
+ */
+async function protectedAds(site: AgentSite, c: Camp, ctx: CampCtx, ads: Ad[], life: Map<string, AdCost>): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const pr = ctx.rules.cpcProtect;
+  if (!pr || !ads.length) return out;
+  const marks = await q<{ meta_ad_id: string; first_below_at: Date; until: Date }>(`
+    SELECT meta_ad_id, first_below_at, first_below_at + make_interval(days => $2) AS until FROM arb_ad_cpc_marks
+     WHERE meta_ad_id = ANY($1::text[]) AND first_below_at + make_interval(days => $2) > now()`, [ads.map((a) => a.external_id), pr.minDays]);
+  if (!marks.length) return out;
+  const unknown = async (why: string) => {
+    await agentEvent(site.id, 'optimizer', 'warn', `Campanha "${c.name}": ${marks.length} anúncio(s) com CPC abaixo de ${brl(pr.maxCpcBrl)}, mas sem o drop-off da URL (${why}); a proteção do CPC barato não vale sem ele e a análise de ROI segue normal.`,
+      { dedupeKey: `cpc-protect-dropoff:${c.external_id}`, everyHours: 12 });
+    return out;
+  };
+  if (!ctx.lpPath) return unknown('a campanha não tem LP conhecida pela Agência');
+  const byPath = await completionByPath(site, c.first_date!);
+  if (typeof byPath === 'string') return unknown(byPath);
+  const done = byPath.get(ctx.lpPath);
+  if (done == null) return unknown(`o Journey 360 não tem a conclusão do rewarded de ${ctx.lpPath}`);
+  const dropOff = Math.max(0, 100 - done);
+  if (dropOff > pr.maxDropOffPct) {
+    await agentEvent(site.id, 'optimizer', 'info', `Campanha "${c.name}": ${marks.length} anúncio(s) com CPC abaixo de ${brl(pr.maxCpcBrl)} sem proteção, porque o drop-off de ${ctx.lpPath} está em ${pct(dropOff)} (acima de ${pct(pr.maxDropOffPct)}).`,
+      { dedupeKey: `cpc-protect-high:${c.external_id}`, everyHours: 12 });
+    return out;
+  }
+  const fmt = (d: Date) => `${ddmm(new Date(d).toLocaleDateString('sv-SE', { timeZone: TZ }))} ${new Date(d).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })}`;
+  for (const m of marks) {
+    const a = ads.find((x) => x.external_id === m.meta_ad_id)!;
+    const cpc = cpcOf(life.get(a.id)!);
+    out.set(a.id, `"${a.name}" (CPC ${cpc == null ? '—' : brl(cpc)}, abaixo de ${brl(pr.maxCpcBrl)} desde ${fmt(m.first_below_at)}, protegido até ${fmt(m.until)}, drop-off ${pct(dropOff)})`);
+  }
+  return out;
 }
 
 /** Onde está o orçamento diário (exportada para o teste contra a Meta): na campanha (CBO) ou no único conjunto ativo (ABO). */
