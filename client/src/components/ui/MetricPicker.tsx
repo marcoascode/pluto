@@ -8,7 +8,7 @@ export function usePicked(screen: keyof typeof PICKERS): MetricKey[] {
   const { prefs } = usePrefs();
   const all = PICKERS[screen].all;
   // ordem dos blocos; nas telas de campanha o ROI e o ROI do dia ficam na ponta direita (mesmo em escolhas antigas)
-  return orderFor(screen, noSessions((prefs.metrics?.[screen] as MetricKey[] | undefined) ?? PICKERS[screen].def, PICKERS[screen].keepRps).filter((k) => all.includes(k)));
+  return orderFor(screen, noSessions((prefs.metrics?.[screen] as MetricKey[] | undefined) ?? PICKERS[screen].def).filter((k) => all.includes(k)));
 }
 
 /**
