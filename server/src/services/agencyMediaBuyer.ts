@@ -66,6 +66,8 @@ export async function runAgencyMediaBuyer(): Promise<JobResult> {
   if (invalid.length) await agentEvent(null, 'media-buyer', 'warn', `Parâmetros da Skill Gestor de mídia (v${version}) inválidos, usando os padrões: ${invalid.join('; ')}`, { dedupeKey: 'params', everyHours: 24 });
   const notes: string[] = [];
   let failed = 0;
+  const recovered = await recoverOrphans(params).catch((e) => { console.error('[agency.media-buyer] recuperação de tarefas presas', errText(e)); return ''; });
+  if (recovered) notes.push(recovered);
   for (const site of sites) {
     try { notes.push(`${site.hostname}: ${await runSite(site, params)}`); } catch (e) {
       failed++;
@@ -75,6 +77,57 @@ export async function runAgencyMediaBuyer(): Promise<JobResult> {
   return { status: failed === sites.length ? 'failed' : 'success', message: notes.join(' · ').slice(0, 500) };
 }
 
+/**
+ * 0.18.75 · Tarefas new_test presas em "Em andamento": o processo reiniciou (deploy) no meio da geração dos anúncios ou da
+ * publicação na Meta e nada as retomava. Parada há mais de 20 min = órfã (nenhuma execução leva tanto tempo).
+ *  - geração interrompida → volta para a fila (os anúncios são gerados de novo);
+ *  - publicação interrompida → apaga na Meta a campanha incompleta (se chegou a ser criada) e volta para "Em revisão";
+ *    sem revisão humana (requireReview desligado), publica de novo nesta mesma rodada;
+ *  - na 3ª interrupção, a tarefa falha (evita laço).
+ */
+async function recoverOrphans(p: MediaBuyerParams): Promise<string> {
+  const rows = await q<{ id: string; site_id: string; publishing: boolean; campaign_id: string | null; recoveries: number }>(`
+    SELECT t.id::text, t.site_id::text, COALESCE((t.payload->>'publishing')::boolean, false) AS publishing,
+           t.payload->>'pendingCampaignId' AS campaign_id, COALESCE((t.payload->>'recoveries')::int, 0) AS recoveries
+      FROM arb_tasks t
+     WHERE t.kind = 'new_test' AND t.agent = 'media-buyer' AND t.status = 'in_progress' AND t.updated_at < now() - interval '20 minutes'
+     ORDER BY t.id`);
+  if (!rows.length) return '';
+  const sites = await activeSites();
+  let resumed = 0;
+  const republish: string[] = [];
+  for (const r of rows) {
+    const site = sites.find((s) => s.id === r.site_id);
+    let leftover = '';
+    if (r.campaign_id && site?.meta_token_enc) {
+      await graphDelete(decrypt(site.meta_token_enc), r.campaign_id).catch((e) => {
+        leftover = ` A campanha incompleta ${r.campaign_id} não pôde ser apagada (${errText(e)}): apague no Gerenciador de Anúncios.`;
+      });
+    } else if (r.campaign_id) {
+      leftover = ` A campanha incompleta ${r.campaign_id} pode ter ficado na Meta: confira no Gerenciador de Anúncios.`;
+    }
+    const fail = r.recoveries >= 2;
+    const status = fail ? 'failed' : r.publishing ? 'review' : 'pending';
+    const upd = await one<{ id: string }>(`
+      UPDATE arb_tasks SET status = $2, error = $3, updated_at = now(), finished_at = CASE WHEN $2 = 'failed' THEN now() ELSE finished_at END,
+             payload = (payload - 'publishing' - 'pendingCampaignId') || jsonb_build_object('recoveries', $4::int)
+       WHERE id = $1 AND status = 'in_progress' RETURNING id::text`,
+      [r.id, status, fail ? 'interrompida 3 vezes por reinício do servidor' : null, r.recoveries + 1]);
+    if (!upd) continue;
+    const step = r.publishing ? 'a publicação na Meta' : 'a geração dos anúncios';
+    const campaignNote = r.campaign_id && !leftover ? ` A campanha incompleta ${r.campaign_id} foi apagada na Meta.` : '';
+    const msg = fail
+      ? `Tarefa #${r.id} interrompida pela 3ª vez por reinício do servidor (${step}): marcada como falha.${campaignNote}${leftover}`
+      : `Tarefa #${r.id} estava presa em "Em andamento" (o servidor reiniciou durante ${step}): ${status === 'review'
+          ? (p.requireReview === false ? 'publicando de novo agora' : 'voltou para "Em revisão"; publique de novo na Atividade dos agentes') : 'voltou para a fila e os anúncios são gerados de novo'}.${campaignNote}${leftover}`;
+    await agentEvent(r.site_id, 'media-buyer', fail || leftover ? 'error' : 'warn', msg);
+    if (!fail) resumed++;
+    if (status === 'review' && p.requireReview === false) republish.push(r.id);
+  }
+  for (const id of republish) await publishTask(id, null, null).catch(() => {}); // o erro já fica na tarefa e na Atividade
+  return resumed ? `${resumed} tarefa(s) presa(s) retomada(s)` : '';
+}
+
 async function runSite(site: AgentSite, p: MediaBuyerParams): Promise<string> {
   const hold = holdText(site.risk_holds);
   if (hold) {
@@ -82,7 +135,7 @@ async function runSite(site: AgentSite, p: MediaBuyerParams): Promise<string> {
     return 'travado pelo Guardião de risco';
   }
   const task = await one<Task>(`
-    UPDATE arb_tasks SET status = 'in_progress', updated_at = now(), error = NULL
+    UPDATE arb_tasks SET status = 'in_progress', updated_at = now(), error = NULL, payload = payload - 'publishing' - 'pendingCampaignId'
      WHERE id = (SELECT id FROM arb_tasks WHERE site_id = $1 AND kind = 'new_test' AND agent = 'media-buyer' AND status = 'pending'
                   ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
     RETURNING id::text, title, payload`, [site.id]);
@@ -321,7 +374,8 @@ export interface PublishResult { metaCampaignId: string; adsetIds: string[]; adI
 export async function publishTask(taskId: string, approvedIds: string[] | null, userId: string | null): Promise<PublishResult> {
   // status anterior (RETURNING devolve o valor novo): revisão → em andamento durante a publicação
   const t = await one<Task & { site_id: string; status: string }>(`
-    UPDATE arb_tasks t SET status = 'in_progress', updated_at = now(), updated_by = COALESCE($2, t.updated_by)
+    UPDATE arb_tasks t SET status = 'in_progress', updated_at = now(), updated_by = COALESCE($2, t.updated_by),
+           payload = (t.payload - 'pendingCampaignId') || '{"publishing": true}'::jsonb
       FROM (SELECT id, status AS prev FROM arb_tasks WHERE id = $1 FOR UPDATE) p
      WHERE t.id = p.id AND t.kind = 'new_test' AND t.status IN ('review', 'in_progress')
     RETURNING t.id::text, t.title, t.payload, t.site_id::text, p.prev AS status`, [taskId, userId]);
@@ -342,7 +396,7 @@ export async function publishTask(taskId: string, approvedIds: string[] | null, 
     if (!drafts.length) throw new Error('nenhum anúncio aprovado');
     const { params } = await skillParams<MediaBuyerParams>('media-buyer');
     const r = await createOnMeta(site, t, drafts, params);
-    await q(`UPDATE arb_tasks SET status = 'done', result = $2, error = NULL, updated_at = now(), finished_at = now() WHERE id = $1`, [taskId, JSON.stringify(r)]);
+    await q(`UPDATE arb_tasks SET status = 'done', result = $2, error = NULL, updated_at = now(), finished_at = now(), payload = payload - 'publishing' - 'pendingCampaignId' WHERE id = $1`, [taskId, JSON.stringify(r)]);
     await notify(site.id, 'media-buyer', 'info', `Campanha de teste criada: ${site.hostname}`, `Campanha ${r.metaCampaignId} para ${t.payload.lpUrl}, ${r.adIds.length} anúncio(s), início ${r.startTime}.`);
     await agentEvent(site.id, 'media-buyer', 'action',
       `Campanha de teste criada na Meta (tarefa #${taskId}): ${r.metaCampaignId}, ${r.adsetIds.length} conjunto(s), ${r.adIds.length} anúncio(s), ${brl(Number(t.payload.dailyBudgetBrl))}/dia, início ${r.startTime}. LP ${t.payload.lpUrl}.`);
@@ -351,7 +405,7 @@ export async function publishTask(taskId: string, approvedIds: string[] | null, 
     const msg = errText(e).slice(0, 1000);
     // na revisão, volta para revisão (dá para corrigir o cadastro e publicar de novo); no job, a tarefa falha
     const back = t.status === 'review' ? 'review' : 'failed';
-    await q(`UPDATE arb_tasks SET status = $2, error = $3, updated_at = now(), finished_at = CASE WHEN $2 = 'failed' THEN now() END WHERE id = $1`, [taskId, back, msg]);
+    await q(`UPDATE arb_tasks SET status = $2, error = $3, updated_at = now(), finished_at = CASE WHEN $2 = 'failed' THEN now() END, payload = payload - 'publishing' - 'pendingCampaignId' WHERE id = $1`, [taskId, back, msg]);
     await agentEvent(t.site_id, 'media-buyer', 'error', `Não consegui publicar a tarefa #${taskId} na Meta: ${msg}`);
     throw e instanceof HttpError ? e : new HttpError(502, 'publish_failed', `Não consegui publicar na Meta: ${msg}`);
   }
@@ -398,6 +452,8 @@ async function createOnMeta(site: AgentSite, t: Task, drafts: Draft[], p: MediaB
       ...(cbo ? { daily_budget: budgetMinor, bid_strategy: strategy } : { is_adset_budget_sharing_enabled: false }),
     });
     campaignId = camp.id;
+    // 0.18.75: guarda o id já criado; se o servidor reiniciar no meio, a recuperação apaga a campanha incompleta
+    await q(`UPDATE arb_tasks SET payload = payload || jsonb_build_object('pendingCampaignId', $2::text), updated_at = now() WHERE id = $1`, [t.id, campaignId]);
     await pace();
 
     const targeting: Record<string, unknown> = {
