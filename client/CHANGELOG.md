@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.74
+- **Agência · tarefas presas em "Em andamento" voltam sozinhas**: se o servidor reinicia (deploy) no meio da pesquisa de pauta, da redação ou da publicação de uma LP, a tarefa deixa de ficar presa. Depois de 20 min parada, a pesquisa e a redação voltam para a fila e a publicação com rascunho pronto volta para "Em revisão" e é publicada automaticamente (dentro da janela de publicação). Cada retomada aparece na Atividade dos agentes. Na 3ª interrupção, a tarefa é marcada como falha.
+- **Agência · LP escrita logo depois da pauta**: o Orquestrador dispara a cadeia de conteúdo assim que pede a pauta do dia, e cada rodada processa até 3 tarefas em sequência (pauta → LP). A LP fica pronta minutos após a pauta, de madrugada, e é publicada às 08:00, no início da janela. Antes, a pauta e a LP esperavam rodadas separadas de 15 min.
+
 ## 0.18.73
 - **"Selecionar métricas" · as 15 métricas da seção "Receitas" em todas as telas** (Dashboard, Relatórios, Google Ads, Meta Ads, Domínio, URLs, Ad Manager e Placements), na ordem: Imp. ADX, Cliques ADX, CPC ADX, CTR, eCPM, Drop-off, RPS, Respostas servidas, Viewability, Fill Rate, Ad Requests, Retenção, Retenção Push, Retenção WhatsApp e Receita. As escolhas salvas e os padrões de cada tela não mudam.
 
