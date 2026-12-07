@@ -143,7 +143,8 @@ const ordered = (keys: MetricKey[], mixed?: boolean) => (mixed ? byBlockOrder(ke
 export const noSessions = (keys: MetricKey[]): MetricKey[] =>
   [...new Set(keys.map((k): MetricKey => (k === 'sessions' ? 'impressions' : k === 'sessionRpm' ? 'ecpm' : k)))];
 export const PICKERS: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed: boolean }> = Object.fromEntries(
-  Object.entries(PICKERS_RAW).map(([k, v]) => [k, { all: ordered(noSessions(v.all), v.mixed), def: ordered(noSessions(v.def), v.mixed), mixed: !!v.mixed }]));
+  // 0.18.73: as 15 métricas da seção Receitas em todas as telas
+  Object.entries(PICKERS_RAW).map(([k, v]) => [k, { all: ordered(noSessions([...v.all, ...BLOCKS[2].keys]), v.mixed), def: ordered(noSessions(v.def), v.mixed), mixed: !!v.mixed }]));
 /** Ordena a escolha do usuário para a tela (blocos; ROI na ponta nas telas não mistas). */
 export const orderFor = (screen: string, keys: MetricKey[]) => ordered(keys, PICKERS[screen]?.mixed);
 

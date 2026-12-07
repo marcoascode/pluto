@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.18.73
+- **"Selecionar métricas" · as 15 métricas da seção "Receitas" em todas as telas** (Dashboard, Relatórios, Google Ads, Meta Ads, Domínio, URLs, Ad Manager e Placements), na ordem: Imp. ADX, Cliques ADX, CPC ADX, CTR, eCPM, Drop-off, RPS, Respostas servidas, Viewability, Fill Rate, Ad Requests, Retenção, Retenção Push, Retenção WhatsApp e Receita. As escolhas salvas e os padrões de cada tela não mudam.
+
 ## 0.18.72
 - **"Selecionar métricas" · RPS em todos os seletores** (Dashboard, Relatórios, Google Ads, Meta Ads, Domínio, URLs, Ad Manager e Placements): Receita ÷ Sessões, com as sessões medidas pela tag da Publeno; fica vazio onde o domínio não tem sessões.
 - **Ordem única da seção "Receitas"** em todos os seletores: Imp. ADX, Cliques ADX, CPC ADX, CTR, eCPM, Drop-off, RPS, Respostas servidas, Viewability, Fill Rate, Ad Requests, Retenção, Retenção Push, Retenção WhatsApp e Receita (cada tela mostra as que oferece). O nome "Drop-off" fica como está. A coluna Receita continua no bloco Resultados dos relatórios.
