@@ -108,7 +108,8 @@ async function runSite(site: AgentSite): Promise<string> {
   const hold = holdText(site.risk_holds);
   if (hold) return 'travado pelo Guardião de risco';
   const published = await autoPublishQueued(site).catch((e) => { console.error('[agency.content] publicação automática', errText(e)); return ''; });
-  const prepared = [published, await prepareVariants(site).catch((e) => { console.error('[agency.content] variantes', errText(e)); return ''; })].filter(Boolean).join('; ');
+  const prepared = [published, await prepareVariants(site).catch((e) => { console.error('[agency.content] variantes', errText(e)); return ''; }),
+    await variantsHousekeeping(site).catch((e) => { console.error('[agency.content] variantes (SEO e limpeza)', errText(e)); return ''; })].filter(Boolean).join('; ');
   const task = await one<Task>(`
     UPDATE arb_tasks SET status = 'in_progress', updated_at = now(), error = NULL
      WHERE id = (SELECT id FROM arb_tasks WHERE site_id = $1 AND kind IN ('new_topic', 'new_lp') AND status = 'pending'
@@ -162,8 +163,8 @@ async function wp<T = any>(site: AgentSite, path: string, o: { method?: string; 
   let body: BodyInit | undefined;
   if (o.raw) { headers['Content-Type'] = o.raw.type; headers['Content-Disposition'] = `attachment; filename="${o.raw.filename}"`; body = new Uint8Array(o.raw.data); }
   else if (o.body !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(o.body); }
-  // redirect manual: a credencial nunca segue para outro endereço
-  const r = await fetch(`${wpBase(site)}/wp-json/wp/v2/${path}`, { method: o.method ?? 'GET', headers, body, redirect: 'manual', signal: AbortSignal.timeout(90_000) });
+  // redirect manual: a credencial nunca segue para outro endereço. Caminho com "/" na frente = outro namespace da REST API
+  const r = await fetch(path.startsWith('/') ? `${wpBase(site)}/wp-json${path}` : `${wpBase(site)}/wp-json/wp/v2/${path}`, { method: o.method ?? 'GET', headers, body, redirect: 'manual', signal: AbortSignal.timeout(90_000) });
   const text = await r.text();
   let j: any = null;
   try { j = JSON.parse(text); } catch { /* não-JSON */ }
@@ -537,6 +538,156 @@ interface VariantRow {
   id: string; test_id: string; seq: number; trigger: 'quiz' | 'element_custom' | 'element_custom_user'; quiz_questions: number | null;
   lp_url: string | null; lp_path: string | null; wp_page_id: string | null; block_id: string | null; attempts: number;
   base_url: string; base_path: string; base_page_id: string | null; title: string; html: string | null; extra_url: string | null;
+}
+
+/* ───────────── 0.18.68 · variantes: noindex/canonical, limpeza no fim do teste e volta no reinício ───────────── */
+
+const MAX_SEO_ATTEMPTS = 3;
+/** 0.18.69: o plugin próprio "Sepe noindex/canonical pages" (wordpress/sepe-noindex-canonical) tem prioridade. */
+type SeoPlugin = 'sepe' | 'rankmath' | 'yoast' | null;
+const seoPluginCache = new Map<string, Promise<SeoPlugin>>();
+/** Plugin de SEO do site pelos namespaces da REST API (cache de 6 h). */
+function seoPlugin(site: AgentSite): Promise<SeoPlugin> {
+  const key = `${site.id}:${Math.floor(Date.now() / 21_600_000)}`;
+  if (!seoPluginCache.has(key)) {
+    seoPluginCache.set(key, wp<{ namespaces?: string[] }>(site, '/?_fields=namespaces').then((r) => {
+      const ns = r?.namespaces ?? [];
+      return ns.includes('sepe/v1') ? 'sepe' : ns.includes('rankmath/v1') ? 'rankmath' : ns.includes('yoast/v1') ? 'yoast' : null;
+    }).catch(() => null));
+  }
+  return seoPluginCache.get(key)!;
+}
+
+/** Lê o HTML público da página (sem credencial) e confere o noindex e o canonical que o plugin escreveu no <head>. */
+async function publicSeo(url: string): Promise<{ noindex: boolean; canonical: string | null }> {
+  const u = new URL(url);
+  u.searchParams.set('pluto_seo', String(Date.now()));   // fura o cache de página
+  const r = await fetch(u, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PlutoAgency/1.0)' }, signal: AbortSignal.timeout(30_000) });
+  const html = (await r.text()).slice(0, 400_000);
+  const head = html.split(/<\/head>/i)[0];
+  const robots = [...head.matchAll(/<meta[^>]+name=["']robots["'][^>]*>/gi)].map((m) => m[0]).join(' ');
+  const canon = head.match(/<link[^>]+rel=["']canonical["'][^>]*>/i)?.[0].match(/href=["']([^"']+)["']/i)?.[1] ?? null;
+  return { noindex: /noindex/i.test(robots) || /noindex/i.test(r.headers.get('x-robots-tag') ?? ''), canonical: canon };
+}
+const samePage = (a: string | null, b: string) => !!a && a.replace(/\/+$/, '').toLowerCase() === b.replace(/\/+$/, '').toLowerCase();
+
+/** Grava noindex + canonical (LP original) na variante pelo plugin de SEO. */
+async function writeSeo(site: AgentSite, plugin: Exclude<SeoPlugin, null>, pageId: number, canonical: string): Promise<void> {
+  if (plugin === 'sepe') {
+    await wp(site, `pages/${pageId}`, { method: 'POST', body: { meta: { sepe_noindex: true, sepe_canonical: canonical } } });
+  } else if (plugin === 'rankmath') {
+    await wp(site, '/rankmath/v1/updateMeta', { method: 'POST', body: { objectType: 'post', objectID: pageId,
+      meta: { rank_math_robots: ['noindex', 'follow'], rank_math_canonical_url: canonical } } });
+  } else {
+    // o Yoast só aceita estes campos pela REST API quando o site os registra (show_in_rest); a conferência no HTML decide
+    await wp(site, `pages/${pageId}`, { method: 'POST', body: { meta: { '_yoast_wpseo_meta-robots-noindex': '1', _yoast_wpseo_canonical: canonical } } });
+  }
+}
+
+/**
+ * Manutenção das variantes 2+ (a 1ª é a própria LP e nunca é mexida):
+ *  1. teste reiniciado: variante que tinha ido para rascunho volta a ser publicada (o bloco volta para "aguardando a
+ *     Publeno", para ser confirmado de novo);
+ *  2. SEO: noindex e canonical para a LP original, pelo plugin Sepe noindex/canonical pages, Rank Math ou Yoast (nesta
+ *     ordem), conferidos no HTML público (até 3 tentativas). Variante que ficou sem SEO (site sem plugin, ou não
+ *     confirmado por Rank Math/Yoast) é refeita quando o plugin Sepe aparece no site;
+ *  3. limpeza: teste encerrado (aprovada, descartada, expirada ou cancelada) → variante sem campanha ativa na Meta (nem
+ *     cópia de escala ativa) volta a rascunho no WordPress e o bloco dela é arquivado no Pluto.
+ */
+async function variantsHousekeeping(site: AgentSite): Promise<string> {
+  const notes: string[] = [];
+  type V = { id: string; seq: number; wp_page_id: string; lp_url: string; block_id: string | null; test_id: string; title: string; base_url: string; seo_attempts: number };
+  const cols = `v.id::text, v.seq, v.wp_page_id::text, v.lp_url, v.block_id::text, v.test_id::text, t.title, t.lp_url AS base_url, v.seo_attempts`;
+
+  // 1 · reinício
+  const back = await q<V>(`SELECT ${cols} FROM arb_lp_variants v JOIN arb_lp_tests t ON t.id = v.test_id
+     WHERE v.site_id = $1 AND t.status = 'testing' AND v.retired_at IS NOT NULL AND v.wp_page_id IS NOT NULL ORDER BY v.id LIMIT 10`, [site.id]);
+  for (const v of back) {
+    try {
+      await wp(site, `pages/${v.wp_page_id}`, { method: 'POST', body: { status: 'publish' } });
+      await q(`UPDATE arb_lp_variants SET retired_at = NULL, updated_at = now() WHERE id = $1`, [v.id]);
+      if (v.block_id) await q(`UPDATE arb_rewarded_blocks SET status = 'review', updated_at = now() WHERE id = $1 AND status = 'archived'`, [v.block_id]).catch(() => {});
+      await agentEvent(site.id, 'content', 'action', `Teste da LP "${v.title}" reiniciado: a variante ${v.seq} (${v.lp_url}) voltou ao ar. Confirme o bloco dela na Publeno ("Ativo na Publeno") para ela receber campanha.`);
+    } catch (e) {
+      await agentEvent(site.id, 'content', 'error', `Não consegui republicar a variante ${v.seq} da LP "${v.title}" (${v.lp_url}): ${errText(e)}`, { dedupeKey: `variant-back:${v.id}`, everyHours: 24 });
+    }
+  }
+
+  // 2 · noindex + canonical
+  const pending = await one<{ n: number; retry: number }>(`
+    SELECT count(*) FILTER (WHERE seo_status IS NULL AND seo_attempts < $2)::int AS n,
+           count(*) FILTER (WHERE seo_status = 'unsupported' OR (seo_status = 'unverified' AND COALESCE(seo_note, '') NOT LIKE 'sepe%'))::int AS retry
+      FROM arb_lp_variants WHERE site_id = $1 AND seq > 1 AND wp_page_id IS NOT NULL AND lp_url IS NOT NULL AND retired_at IS NULL`, [site.id, MAX_SEO_ATTEMPTS]);
+  const detected = pending && (pending.n || pending.retry) ? await seoPlugin(site) : null;
+  // plugin Sepe instalado depois: refaz as variantes que ficaram sem SEO
+  if (detected === 'sepe' && pending!.retry) {
+    await q(`UPDATE arb_lp_variants SET seo_status = NULL, seo_attempts = 0, updated_at = now()
+              WHERE site_id = $1 AND seq > 1 AND retired_at IS NULL AND (seo_status = 'unsupported' OR (seo_status = 'unverified' AND COALESCE(seo_note, '') NOT LIKE 'sepe%'))`, [site.id]);
+  }
+  const seo = pending && (pending.n || (detected === 'sepe' && pending.retry)) ? await q<V>(`SELECT ${cols} FROM arb_lp_variants v JOIN arb_lp_tests t ON t.id = v.test_id
+     WHERE v.site_id = $1 AND v.seq > 1 AND v.wp_page_id IS NOT NULL AND v.lp_url IS NOT NULL AND v.retired_at IS NULL
+       AND v.seo_status IS NULL AND v.seo_attempts < $2 ORDER BY v.id LIMIT 5`, [site.id, MAX_SEO_ATTEMPTS]) : [];
+  if (seo.length) {
+    const plugin = detected;
+    if (!plugin) {
+      await q(`UPDATE arb_lp_variants SET seo_status = 'unsupported', seo_note = 'sem o plugin Sepe noindex/canonical pages, Rank Math ou Yoast na REST API do site', updated_at = now() WHERE id = ANY($1::bigint[])`, [seo.map((v) => v.id)]);
+      await agentEvent(site.id, 'content', 'warn', `As variantes das LPs de ${site.hostname} ficam indexáveis: instale e ative no WordPress o plugin "Sepe noindex/canonical pages" (pasta wordpress/sepe-noindex-canonical do repositório do Pluto) e o Pluto marca noindex e canonical nelas, inclusive nas que já existem.`,
+        { dedupeKey: 'variant-seo-unsupported', everyHours: 24 * 7 });
+    }
+    for (const v of plugin ? seo : []) {
+      let note = '';
+      try {
+        await writeSeo(site, plugin!, Number(v.wp_page_id), v.base_url);
+        const got = await publicSeo(v.lp_url);
+        if (got.noindex && samePage(got.canonical, v.base_url)) {
+          await q(`UPDATE arb_lp_variants SET seo_status = 'ok', seo_attempts = seo_attempts + 1, seo_note = $2, updated_at = now() WHERE id = $1`, [v.id, plugin]);
+          continue;
+        }
+        note = `${plugin}: no HTML público, noindex ${got.noindex ? 'ok' : 'ausente'} e canonical ${got.canonical ?? 'ausente'}`;
+      } catch (e) { note = `${plugin}: ${errText(e)}`.slice(0, 500); }
+      const last = v.seo_attempts + 1 >= MAX_SEO_ATTEMPTS;
+      await q(`UPDATE arb_lp_variants SET seo_attempts = seo_attempts + 1, seo_note = $2, seo_status = CASE WHEN $3 THEN 'unverified' ELSE NULL END, updated_at = now() WHERE id = $1`, [v.id, note, last]);
+      if (last) {
+        await agentEvent(site.id, 'content', 'warn', `Variante ${v.seq} da LP "${v.title}" (${v.lp_url}) sem noindex/canonical confirmado depois de ${MAX_SEO_ATTEMPTS} tentativas (${note}).${plugin === 'sepe' ? ' Confira se o cache de página do site foi limpo.' : ' Instale o plugin "Sepe noindex/canonical pages" no WordPress: o Pluto refaz a marcação sozinho.'}`,
+          { dedupeKey: `variant-seo:${v.id}`, everyHours: 24 * 365 });
+      }
+    }
+    notes.push(`SEO de ${seo.length} variante(s) conferido`);
+  }
+
+  // 3 · limpeza no fim do teste
+  const done = await q<V & { test_status: string }>(`
+    SELECT ${cols}, t.status AS test_status FROM arb_lp_variants v JOIN arb_lp_tests t ON t.id = v.test_id
+     WHERE v.site_id = $1 AND t.status IN ('approved', 'discarded', 'expired', 'cancelled') AND v.seq > 1
+       AND v.wp_page_id IS NOT NULL AND v.retired_at IS NULL
+       AND NOT EXISTS (
+         WITH orig AS (SELECT tk.result->>'metaCampaignId' AS ext FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.result ? 'metaCampaignId')
+         SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.status = 'ENABLED'
+            AND c.external_id IN (SELECT ext FROM orig UNION SELECT x.budget_object_id FROM arb_optimizer_actions x
+                                   WHERE x.action = 'scale_duplicate' AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig)))
+       -- campanha publicada e ainda não sincronizada também conta como ativa
+       AND NOT EXISTS (SELECT 1 FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.result ? 'metaCampaignId'
+                          AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.external_id = tk.result->>'metaCampaignId'))
+     ORDER BY v.test_id, v.seq LIMIT 10`, [site.id]);
+  const byTest = new Map<string, string[]>();
+  for (const v of done) {
+    try {
+      await wp(site, `pages/${v.wp_page_id}`, { method: 'POST', body: { status: 'draft' } });
+    } catch (e) {
+      if (!/HTTP 404|rest_post_invalid_id|Invalid post ID/i.test(errText(e))) {   // página apagada à mão: só marca
+        await agentEvent(site.id, 'content', 'error', `Não consegui tirar do ar a variante ${v.seq} da LP "${v.title}" (${v.lp_url}): ${errText(e)}`, { dedupeKey: `variant-retire:${v.id}`, everyHours: 24 });
+        continue;
+      }
+    }
+    await q(`UPDATE arb_lp_variants SET retired_at = now(), updated_at = now() WHERE id = $1`, [v.id]);
+    if (v.block_id) await q(`UPDATE arb_rewarded_blocks SET status = 'archived', updated_at = now() WHERE id = $1`, [v.block_id]).catch(() => {});
+    byTest.set(v.title, [...(byTest.get(v.title) ?? []), new URL(v.lp_url).pathname]);
+  }
+  for (const [title, paths] of byTest) {
+    await agentEvent(site.id, 'content', 'action', `Teste da LP "${title}" encerrado: ${paths.length} variante(s) sem campanha ativa voltaram a rascunho no WordPress (${paths.join(', ')}) e os blocos delas foram arquivados no Pluto. A LP original segue no ar. Se quiser, desative esses blocos no painel da Publeno.`);
+  }
+  if (byTest.size) notes.push(`${[...byTest.values()].flat().length} variante(s) arquivada(s)`);
+  return notes.join('; ');
 }
 
 /**

@@ -474,7 +474,8 @@ agencyRouter.get('/sites/:id/activity', async (req, res) => {
            t.result, t.decided_at AS "decidedAt", t.created_at AS "createdAt",
            COALESCE((SELECT json_agg(json_build_object('id', v.id::text, 'seq', v.seq, 'trigger', v.trigger, 'quizQuestions', v.quiz_questions, 'lpUrl', v.lp_url,
                     'status', v.status, 'error', v.error, 'blockId', v.block_id::text, 'blockStatus', b.status, 'taskId', v.task_id::text, 'taskStatus', k.status,
-                    'metaCampaignId', k.result->>'metaCampaignId', 'launchedOn', v.launched_on::text) ORDER BY v.seq)
+                    'metaCampaignId', k.result->>'metaCampaignId', 'launchedOn', v.launched_on::text,
+                    'seoStatus', v.seo_status, 'seoNote', v.seo_note, 'retiredAt', v.retired_at) ORDER BY v.seq)
                 FROM arb_lp_variants v LEFT JOIN arb_rewarded_blocks b ON b.id = v.block_id LEFT JOIN arb_tasks k ON k.id = v.task_id WHERE v.test_id = t.id), '[]') AS variants
       FROM arb_lp_tests t WHERE t.site_id = $1
      ORDER BY (t.status = 'testing') DESC, t.created_at DESC LIMIT 20`, [sid]);
