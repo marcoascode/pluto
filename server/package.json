@@ -1,6 +1,6 @@
 {
   "name": "pluto-server",
-  "version": "0.18.69",
+  "version": "0.18.70",
   "private": true,
   "type": "module",
   "engines": {

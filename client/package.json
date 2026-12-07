@@ -1,6 +1,6 @@
 {
   "name": "pluto-web",
-  "version": "0.18.69",
+  "version": "0.18.70",
   "description": "Front-end do Pluto Mídia (React + Vite + TypeScript + MUI) integrado à API Node.js/MySQL",
   "scripts": {
     "dev": "vite",

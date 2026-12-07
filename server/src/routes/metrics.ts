@@ -14,6 +14,7 @@ import { AD_SOURCES, aggregate, retentionChannel, roiDays, total, toMetrics, typ
 import * as fx from '../services/fx.js';
 import { utmTemplates } from '../services/utm.js';
 import { gadsColumns } from '../services/googleAdsEdit.js';
+import { optimizerMarkers } from '../services/optimizerMarkers.js';
 
 export const metricsRouter = Router();
 
@@ -143,7 +144,13 @@ metricsRouter.get('/campaigns', async (req, res) => {
   ]);
   const accounts = [...new Map(all.filter((c) => c.status !== 'REMOVED').map((c) => [c.account_id, { id: c.account_id, name: c.account_name }])).values()];
   // 0.18.20: Custo/Conv, CPA/ROAS desejado e orçamento (moeda da conta) — editáveis por quem tem can_edit_google_ads
-  const out = platform === 'google' ? await withGads(rows, ids, p.from, p.to) : rows;
+  // 0.18.70 · Meta: quantos anúncios ativos de cada campanha estão em regra de manutenção ou escala do Otimizador
+  let out: object[] = rows;
+  if (platform === 'google') out = await withGads(rows, ids, p.from, p.to);
+  else {
+    const mk = (await optimizerMarkers(ids)).byCampaign;
+    out = rows.map((r, i) => { const m = mk.get(ids[i]); return m ? { ...r, optimizer: m } : r; });
+  }
   res.json({ comparison: prev && cmp ? { ...prev, metrics: cmp } : null, totals, totalsRoiDays: trd(''), campaigns: out, accounts });
 });
 
@@ -175,10 +182,13 @@ metricsRouter.get('/campaigns/:platform/:id/children', async (req, res) => {
   ]);
   // 0.18.59 · Meta: effective_status do conjunto/anúncio (menu pausar/ativar/excluir na tela)
   const meta = c.platform === 'meta';
+  // 0.18.70 · marcadores das regras de manutenção e escala do Otimizador (só anúncios ativos)
+  const markers = meta ? (await optimizerMarkers([c.db_id])).byAd : null;
   res.json({ groups: groups.map((g) => ({ id: g.ext, name: g.name, metrics: gm.get(g.id) ?? toMetrics(), roiDays: grd(g.id),
     ...(c.platform === 'google' ? { gadsTarget: { cpa: g.cpa === null ? null : Number(g.cpa), roas: g.roas } } : {}),
     ...(meta ? { status: g.status } : {}),
-    ads: ads.filter((a) => a.gid === g.id).map((a) => ({ id: a.ext, name: a.name, metrics: am.get(a.id) ?? toMetrics(), roiDays: ard(a.id), ...(meta ? { status: a.status } : {}) })) })) });
+    ads: ads.filter((a) => a.gid === g.id).map((a) => ({ id: a.ext, name: a.name, metrics: am.get(a.id) ?? toMetrics(), roiDays: ard(a.id),
+      ...(meta ? { status: a.status, ...(markers?.get(a.id) ? { markers: markers.get(a.id) } : {}) } : {}) })) })) });
 });
 
 const regionName = new Intl.DisplayNames(['pt-BR'], { type: 'region' });

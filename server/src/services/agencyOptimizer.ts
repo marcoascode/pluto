@@ -454,6 +454,9 @@ async function protectedAds(site: AgentSite, c: Camp, ctx: CampCtx, ads: Ad[], l
     return out;
   }
   const fmt = (d: Date) => `${ddmm(new Date(d).toLocaleDateString('sv-SE', { timeZone: TZ }))} ${new Date(d).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })}`;
+  // 0.18.70: registra a aplicação da proteção (marcador "Mantido" na tela Meta Ads)
+  await q(`UPDATE arb_ad_cpc_marks SET last_protected_at = now(), drop_off_pct = $2, min_days = $3 WHERE meta_ad_id = ANY($1::text[])`,
+    [marks.map((m) => m.meta_ad_id), Math.round(dropOff * 10) / 10, pr.minDays]);
   for (const m of marks) {
     const a = ads.find((x) => x.external_id === m.meta_ad_id)!;
     const cpc = cpcOf(life.get(a.id)!);

@@ -43,6 +43,7 @@ export function CampaignsView({ platform }: { platform: Platform }) {
           </Card>
           {isG && canEditGoogleAds && <Typography variant="caption" component="p" sx={{ mt: 1.25 }}>Clique no CPA / ROAS desejado ou no orçamento para mudar ali mesmo, na linha da campanha. A alteração vai direto para o Google Ads e fica no registro.</Typography>}
           {!isG && canEditMetaAds && <Typography variant="caption" component="p" sx={{ mt: 1.25 }}>O botão à esquerda do nome pausa, ativa ou exclui a campanha, o conjunto ou o anúncio direto na Meta. Toda ação pede confirmação e fica no registro.</Typography>}
+          {!isG && <Typography variant="caption" component="p" sx={{ mt: 1.25 }}>Marcadores da Agência nos anúncios ativos: <b>Escala</b> = o Otimizador aumentou o orçamento ou duplicou a campanha; <b>Mantido</b> = mantido pela proteção do CPC barato, mesmo com o ROI abaixo do mínimo. Passe o mouse no marcador para ver o detalhe.</Typography>}
           <Typography variant="caption" component="p" sx={{ mt: 1.25 }}>Clique na seta para abrir {isG ? 'grupos de anúncios e criativos' : 'conjuntos e criativos'}. O globo abre os países da campanha.</Typography>
         </>
       )}

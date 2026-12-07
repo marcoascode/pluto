@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.70
+- **Meta Ads · marcadores do Otimizador nos anúncios**: na tela Meta Ads (`/meta-ads`), os anúncios **ativos** em que o Otimizador da Agência aplicou uma regra que os mantém rodando ou os escala ganham um marcador, com o detalhe ao passar o mouse:
+  - **Mantido · CPC < R$ 1,80** (valor do país): proteção do CPC barato aplicada — o anúncio segue ativo com o ROI abaixo do mínimo, até o fim dos dias de proteção (com o drop-off da URL visto);
+  - **Escalado · R$ X/dia**: orçamento da campanha (CBO) ou do conjunto aumentado e ainda no patamar novo;
+  - **Cópia de escala**: anúncio da campanha criada pela duplicação de escala; **Duplicado p/ escala**: anúncio da campanha original que foi copiada.
+- A linha da campanha mostra quantos anúncios ativos estão em cada regra (**Escala · n**, **Mantido · n**), para achar sem abrir. Anúncios pausados não recebem marcador; sugestões do modo "suggest" também não.
+- O Otimizador passa a registrar quando a proteção do CPC barato foi de fato aplicada (migration 055).
+
 ## 0.18.69
 - **Plugin do WordPress "Sepe noindex/canonical pages"** (pasta `wordpress/sepe-noindex-canonical` do repositório): marca as variantes das LPs em teste com **noindex, follow** (meta robots e cabeçalho X-Robots-Tag), **canonical para a LP original** e as tira dos sitemaps, com ou sem Yoast/Rank Math. Reconhece a variante pelos campos que o Pluto grava (`sepe_noindex`, `sepe_canonical`) ou pelo padrão de slug `v{n}-{slug}` (n ≥ 2) com a LP original existente; a LP original e o resto do site não mudam.
 - O Pluto detecta o plugin pela rota `/wp-json/sepe/v1/status` e passa a usá-lo no lugar do Rank Math/Yoast. Variantes que tinham ficado indexáveis (site sem plugin de SEO ou marcação não confirmada) são refeitas sozinhas quando o plugin é ativado.
