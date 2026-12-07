@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.69
+- **Plugin do WordPress "Sepe noindex/canonical pages"** (pasta `wordpress/sepe-noindex-canonical` do repositório): marca as variantes das LPs em teste com **noindex, follow** (meta robots e cabeçalho X-Robots-Tag), **canonical para a LP original** e as tira dos sitemaps, com ou sem Yoast/Rank Math. Reconhece a variante pelos campos que o Pluto grava (`sepe_noindex`, `sepe_canonical`) ou pelo padrão de slug `v{n}-{slug}` (n ≥ 2) com a LP original existente; a LP original e o resto do site não mudam.
+- O Pluto detecta o plugin pela rota `/wp-json/sepe/v1/status` e passa a usá-lo no lugar do Rank Math/Yoast. Variantes que tinham ficado indexáveis (site sem plugin de SEO ou marcação não confirmada) são refeitas sozinhas quando o plugin é ativado.
+
 ## 0.18.68
 - **Variantes das LPs em teste · noindex e canonical**: as variantes 2 a 5 (mesmo conteúdo da LP, caminho próprio para cada gatilho ter o seu bloco na Publeno e o seu drop-off no Journey 360) passam a receber **noindex** e **canonical para a LP original**, gravados pelo plugin de SEO do site (Rank Math pela API dele; Yoast quando o site libera os campos na REST API) e conferidos no HTML público da página (até 3 tentativas). Site sem Rank Math nem Yoast: aviso na Atividade dos agentes e as variantes seguem indexáveis. A LP original não é mexida.
 - **Limpeza no fim do teste**: com o teste da LP aprovado, descartado, expirado ou encerrado, cada variante sem campanha ativa na Meta (nem cópia de escala ativa) volta a **rascunho** no WordPress e o bloco dela é arquivado no Pluto. Em LP aprovada, as variantes com campanha rodando ficam no ar até a campanha parar. **Reiniciar teste** republica as variantes e devolve os blocos para confirmação na Publeno.

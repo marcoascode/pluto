@@ -225,8 +225,8 @@ ${COMMON}`,
   (enviada em memória).
 - Teste de LP: uma página por variante (mesmo conteúdo, caminho próprio "/v{n}-{slug}/"), cada uma com o seu bloco
   rewarded; no Elemento próprio, o botão swp-run-rewarded vai na página da variante.
-- As variantes 2 em diante levam noindex e canonical para a LP original (pelo Rank Math ou Yoast do site, conferidos no
-  HTML público). No fim do teste, as variantes sem campanha ativa voltam a rascunho e os blocos delas são arquivados;
+- As variantes 2 em diante levam noindex e canonical para a LP original (pelo plugin "Sepe noindex/canonical pages";
+  sem ele, pelo Rank Math ou Yoast do site; conferidos no HTML público). No fim do teste, as variantes sem campanha ativa voltam a rascunho e os blocos delas são arquivados;
   a LP original continua no ar. Teste reiniciado republica as variantes.
 - Links internos para o "algo a mais" (ex.: categoria de vagas da área).
 ## Regras
@@ -234,6 +234,25 @@ ${COMMON}`,
 - Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
 ${COMMON}`,
     previousBases: [`# Publicação no WordPress
+## Quando publicar
+- Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
+  do Redator): logo após a LP, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta →
+  elemento próprio → quiz de 2 → elemento customizado → quiz de 3), e uma pessoa ainda precisa copiar e ativar os
+  blocos no painel da Publeno no mesmo dia. LP escrita fora da janela espera o próximo início.
+## Como publicar
+- REST API do site com o usuário "pluto-agent" e a Application Password do cadastro.
+- LP publicada como PÁGINA (não post): fora do blog, dos feeds e das categorias. Título de SEO e imagem destacada
+  (enviada em memória).
+- Teste de LP: uma página por variante (mesmo conteúdo, caminho próprio "/v{n}-{slug}/"), cada uma com o seu bloco
+  rewarded; no Elemento próprio, o botão swp-run-rewarded vai na página da variante.
+- As variantes 2 em diante levam noindex e canonical para a LP original (pelo Rank Math ou Yoast do site, conferidos no
+  HTML público). No fim do teste, as variantes sem campanha ativa voltam a rascunho e os blocos delas são arquivados;
+  a LP original continua no ar. Teste reiniciado republica as variantes.
+- Links internos para o "algo a mais" (ex.: categoria de vagas da área).
+## Regras
+- Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
+- Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
+${COMMON}`, `# Publicação no WordPress
 ## Quando publicar
 - Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
   do Redator): logo após a LP, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta →

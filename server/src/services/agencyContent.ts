@@ -543,7 +543,8 @@ interface VariantRow {
 /* ───────────── 0.18.68 · variantes: noindex/canonical, limpeza no fim do teste e volta no reinício ───────────── */
 
 const MAX_SEO_ATTEMPTS = 3;
-type SeoPlugin = 'rankmath' | 'yoast' | null;
+/** 0.18.69: o plugin próprio "Sepe noindex/canonical pages" (wordpress/sepe-noindex-canonical) tem prioridade. */
+type SeoPlugin = 'sepe' | 'rankmath' | 'yoast' | null;
 const seoPluginCache = new Map<string, Promise<SeoPlugin>>();
 /** Plugin de SEO do site pelos namespaces da REST API (cache de 6 h). */
 function seoPlugin(site: AgentSite): Promise<SeoPlugin> {
@@ -551,7 +552,7 @@ function seoPlugin(site: AgentSite): Promise<SeoPlugin> {
   if (!seoPluginCache.has(key)) {
     seoPluginCache.set(key, wp<{ namespaces?: string[] }>(site, '/?_fields=namespaces').then((r) => {
       const ns = r?.namespaces ?? [];
-      return ns.includes('rankmath/v1') ? 'rankmath' : ns.includes('yoast/v1') ? 'yoast' : null;
+      return ns.includes('sepe/v1') ? 'sepe' : ns.includes('rankmath/v1') ? 'rankmath' : ns.includes('yoast/v1') ? 'yoast' : null;
     }).catch(() => null));
   }
   return seoPluginCache.get(key)!;
@@ -572,7 +573,9 @@ const samePage = (a: string | null, b: string) => !!a && a.replace(/\/+$/, '').t
 
 /** Grava noindex + canonical (LP original) na variante pelo plugin de SEO. */
 async function writeSeo(site: AgentSite, plugin: Exclude<SeoPlugin, null>, pageId: number, canonical: string): Promise<void> {
-  if (plugin === 'rankmath') {
+  if (plugin === 'sepe') {
+    await wp(site, `pages/${pageId}`, { method: 'POST', body: { meta: { sepe_noindex: true, sepe_canonical: canonical } } });
+  } else if (plugin === 'rankmath') {
     await wp(site, '/rankmath/v1/updateMeta', { method: 'POST', body: { objectType: 'post', objectID: pageId,
       meta: { rank_math_robots: ['noindex', 'follow'], rank_math_canonical_url: canonical } } });
   } else {
@@ -585,7 +588,9 @@ async function writeSeo(site: AgentSite, plugin: Exclude<SeoPlugin, null>, pageI
  * Manutenção das variantes 2+ (a 1ª é a própria LP e nunca é mexida):
  *  1. teste reiniciado: variante que tinha ido para rascunho volta a ser publicada (o bloco volta para "aguardando a
  *     Publeno", para ser confirmado de novo);
- *  2. SEO: noindex e canonical para a LP original, pelo Rank Math ou Yoast, conferidos no HTML público (até 3 tentativas);
+ *  2. SEO: noindex e canonical para a LP original, pelo plugin Sepe noindex/canonical pages, Rank Math ou Yoast (nesta
+ *     ordem), conferidos no HTML público (até 3 tentativas). Variante que ficou sem SEO (site sem plugin, ou não
+ *     confirmado por Rank Math/Yoast) é refeita quando o plugin Sepe aparece no site;
  *  3. limpeza: teste encerrado (aprovada, descartada, expirada ou cancelada) → variante sem campanha ativa na Meta (nem
  *     cópia de escala ativa) volta a rascunho no WordPress e o bloco dela é arquivado no Pluto.
  */
@@ -609,14 +614,24 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
   }
 
   // 2 · noindex + canonical
-  const seo = await q<V>(`SELECT ${cols} FROM arb_lp_variants v JOIN arb_lp_tests t ON t.id = v.test_id
+  const pending = await one<{ n: number; retry: number }>(`
+    SELECT count(*) FILTER (WHERE seo_status IS NULL AND seo_attempts < $2)::int AS n,
+           count(*) FILTER (WHERE seo_status = 'unsupported' OR (seo_status = 'unverified' AND COALESCE(seo_note, '') NOT LIKE 'sepe%'))::int AS retry
+      FROM arb_lp_variants WHERE site_id = $1 AND seq > 1 AND wp_page_id IS NOT NULL AND lp_url IS NOT NULL AND retired_at IS NULL`, [site.id, MAX_SEO_ATTEMPTS]);
+  const detected = pending && (pending.n || pending.retry) ? await seoPlugin(site) : null;
+  // plugin Sepe instalado depois: refaz as variantes que ficaram sem SEO
+  if (detected === 'sepe' && pending!.retry) {
+    await q(`UPDATE arb_lp_variants SET seo_status = NULL, seo_attempts = 0, updated_at = now()
+              WHERE site_id = $1 AND seq > 1 AND retired_at IS NULL AND (seo_status = 'unsupported' OR (seo_status = 'unverified' AND COALESCE(seo_note, '') NOT LIKE 'sepe%'))`, [site.id]);
+  }
+  const seo = pending && (pending.n || (detected === 'sepe' && pending.retry)) ? await q<V>(`SELECT ${cols} FROM arb_lp_variants v JOIN arb_lp_tests t ON t.id = v.test_id
      WHERE v.site_id = $1 AND v.seq > 1 AND v.wp_page_id IS NOT NULL AND v.lp_url IS NOT NULL AND v.retired_at IS NULL
-       AND v.seo_status IS NULL AND v.seo_attempts < $2 ORDER BY v.id LIMIT 5`, [site.id, MAX_SEO_ATTEMPTS]);
+       AND v.seo_status IS NULL AND v.seo_attempts < $2 ORDER BY v.id LIMIT 5`, [site.id, MAX_SEO_ATTEMPTS]) : [];
   if (seo.length) {
-    const plugin = await seoPlugin(site);
+    const plugin = detected;
     if (!plugin) {
-      await q(`UPDATE arb_lp_variants SET seo_status = 'unsupported', seo_note = 'sem Rank Math nem Yoast na REST API do site', updated_at = now() WHERE id = ANY($1::bigint[])`, [seo.map((v) => v.id)]);
-      await agentEvent(site.id, 'content', 'warn', `As variantes das LPs de ${site.hostname} ficam indexáveis: o site não tem Rank Math nem Yoast na REST API do WordPress, e o Pluto precisa de um deles para marcar noindex e canonical para a LP original.`,
+      await q(`UPDATE arb_lp_variants SET seo_status = 'unsupported', seo_note = 'sem o plugin Sepe noindex/canonical pages, Rank Math ou Yoast na REST API do site', updated_at = now() WHERE id = ANY($1::bigint[])`, [seo.map((v) => v.id)]);
+      await agentEvent(site.id, 'content', 'warn', `As variantes das LPs de ${site.hostname} ficam indexáveis: instale e ative no WordPress o plugin "Sepe noindex/canonical pages" (pasta wordpress/sepe-noindex-canonical do repositório do Pluto) e o Pluto marca noindex e canonical nelas, inclusive nas que já existem.`,
         { dedupeKey: 'variant-seo-unsupported', everyHours: 24 * 7 });
     }
     for (const v of plugin ? seo : []) {
@@ -633,7 +648,7 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
       const last = v.seo_attempts + 1 >= MAX_SEO_ATTEMPTS;
       await q(`UPDATE arb_lp_variants SET seo_attempts = seo_attempts + 1, seo_note = $2, seo_status = CASE WHEN $3 THEN 'unverified' ELSE NULL END, updated_at = now() WHERE id = $1`, [v.id, note, last]);
       if (last) {
-        await agentEvent(site.id, 'content', 'warn', `Variante ${v.seq} da LP "${v.title}" (${v.lp_url}) sem noindex/canonical confirmado depois de ${MAX_SEO_ATTEMPTS} tentativas (${note}). Ajuste no plugin de SEO da página, se quiser tirá-la do Google.`,
+        await agentEvent(site.id, 'content', 'warn', `Variante ${v.seq} da LP "${v.title}" (${v.lp_url}) sem noindex/canonical confirmado depois de ${MAX_SEO_ATTEMPTS} tentativas (${note}).${plugin === 'sepe' ? ' Confira se o cache de página do site foi limpo.' : ' Instale o plugin "Sepe noindex/canonical pages" no WordPress: o Pluto refaz a marcação sozinho.'}`,
           { dedupeKey: `variant-seo:${v.id}`, everyHours: 24 * 365 });
       }
     }
