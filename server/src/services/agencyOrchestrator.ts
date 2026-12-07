@@ -134,6 +134,8 @@ async function requestLps(site: AgentSite, p: OrchestratorParams, day: string): 
     ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
     [site.id, `Nova pauta para ${site.hostname} (${ddmm(day)})`, JSON.stringify({ niche: site.niche, languages: site.languages, countries: site.target_geos, needed: missing })]);
   if (ins) await agentEvent(site.id, 'orchestrator', 'action', `LP(s) nova(s) do dia ${ddmm(day)}: pedido de ${missing} pauta(s) à Pesquisa de palavras-chave (tarefa #${ins.id}). Meta: ${p.lpsPerWorkday} LP nova por dia, na véspera de cada dia de campanha.`);
+  // 0.18.74: dispara o job de conteúdo na hora (pauta → LP), sem esperar a próxima rodada de 15 min; import dinâmico evita ciclo
+  if (ins) await import('./sync/index.js').then((m) => m.requestRun('agency.content')).catch((e) => console.error('[agency.orchestrator] disparo do conteúdo', (e as Error).message));
   return ins ? `${missing} pauta(s) pedida(s)` : '';
 }
 

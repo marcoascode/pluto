@@ -83,10 +83,38 @@ export async function runAgencyContent(): Promise<JobResult> {
   if (!sites.length) return { status: 'skipped', message: 'nenhum site da Agência em operação' };
   const notes: string[] = [];
   let failed = 0;
+  const recovered = await recoverOrphans().catch((e) => { console.error('[agency.content] recuperação de tarefas presas', errText(e)); return 0; });
+  if (recovered) notes.push(`${recovered} tarefa(s) presa(s) retomada(s)`);
   for (const site of sites) {
     try { notes.push(`${site.hostname}: ${await runSite(site)}`); } catch (e) { failed++; notes.push(`${site.hostname}: erro (${errText(e)})`); }
   }
   return { status: failed === sites.length ? 'failed' : 'success', message: notes.join(' · ').slice(0, 500) };
+}
+
+/** 0.18.74 · Tarefas de pauta/LP presas em "Em andamento": o processo reiniciou (deploy) no meio da pesquisa, da redação ou da
+ *  publicação e nada as retomava, porque o job só pega tarefas "Na fila". Enquanto este job roda, nenhuma outra execução dele está
+ *  ativa no processo; o que estiver em andamento há mais de 20 min ficou órfão. Pesquisa/redação voltam para a fila; publicação com
+ *  rascunho pronto volta para "Em revisão" (a publicação automática a retoma). Após 2 retomadas, a tarefa falha (evita laço). */
+async function recoverOrphans(): Promise<number> {
+  const rows = await q<{ id: string; site_id: string; kind: string; status: string; recoveries: number }>(`
+    UPDATE arb_tasks t SET
+           status = CASE WHEN COALESCE((t.payload->>'recoveries')::int, 0) >= 2 THEN 'failed'
+                         WHEN t.kind = 'new_lp' AND EXISTS (SELECT 1 FROM arb_lp_drafts d WHERE d.task_id = t.id AND d.status = 'review') THEN 'review'
+                         ELSE 'pending' END,
+           error = CASE WHEN COALESCE((t.payload->>'recoveries')::int, 0) >= 2 THEN 'interrompida 3 vezes por reinício do servidor' ELSE NULL END,
+           finished_at = CASE WHEN COALESCE((t.payload->>'recoveries')::int, 0) >= 2 THEN now() ELSE t.finished_at END,
+           payload = jsonb_set(t.payload, '{recoveries}', to_jsonb(COALESCE((t.payload->>'recoveries')::int, 0) + 1)),
+           updated_at = now()
+     WHERE t.kind IN ('new_topic', 'new_lp') AND t.status = 'in_progress' AND t.updated_at < now() - interval '20 minutes'
+    RETURNING t.id::text, t.site_id::text, t.kind, t.status, (t.payload->>'recoveries')::int AS recoveries`);
+  for (const r of rows) {
+    const what = r.kind === 'new_topic' ? 'Pesquisa de pauta' : 'LP';
+    const msg = r.status === 'failed'
+      ? `${what} (tarefa #${r.id}) interrompida pela 3ª vez por reinício do servidor: marcada como falha. Recrie a tarefa se ainda for necessária.`
+      : `${what} (tarefa #${r.id}) estava presa em "Em andamento" (servidor reiniciou no meio): ${r.status === 'review' ? 'voltou para "Em revisão" e a publicação é retomada' : 'voltou para a fila e é retomada agora'}.`;
+    await agentEvent(r.site_id, 'content', r.status === 'failed' ? 'error' : 'warn', msg);
+  }
+  return rows.filter((r) => r.status !== 'failed').length;
 }
 
 /** 0.18.46 · Lembra quem cadastrou o site dos blocos das LPs novas que seguem sem confirmação de ativo na Publeno (1x por dia). */
@@ -110,12 +138,26 @@ async function runSite(site: AgentSite): Promise<string> {
   const published = await autoPublishQueued(site).catch((e) => { console.error('[agency.content] publicação automática', errText(e)); return ''; });
   const prepared = [published, await prepareVariants(site).catch((e) => { console.error('[agency.content] variantes', errText(e)); return ''; }),
     await variantsHousekeeping(site).catch((e) => { console.error('[agency.content] variantes (SEO e limpeza)', errText(e)); return ''; })].filter(Boolean).join('; ');
+  // 0.18.74: várias tarefas por execução (pauta → LP na mesma rodada), até 3 tarefas ou ~8 min, para a LP sair logo após a pauta
+  const done: string[] = [];
+  const started = Date.now();
+  for (let i = 0; i < 3 && Date.now() - started < 8 * 60_000; i++) {
+    const r = await runNextTask(site);
+    if (r == null) break;
+    done.push(r);
+    if (r.includes('falhou')) break;
+  }
+  if (!done.length) return prepared || 'nenhuma pauta ou LP na fila';
+  return [prepared, ...done].filter(Boolean).join('; ');
+}
+
+async function runNextTask(site: AgentSite): Promise<string | null> {
   const task = await one<Task>(`
     UPDATE arb_tasks SET status = 'in_progress', updated_at = now(), error = NULL
      WHERE id = (SELECT id FROM arb_tasks WHERE site_id = $1 AND kind IN ('new_topic', 'new_lp') AND status = 'pending'
                   ORDER BY (kind = 'new_lp') DESC, created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
     RETURNING id::text, kind, title, payload`, [site.id]);
-  if (!task) return prepared || 'nenhuma pauta ou LP na fila';
+  if (!task) return null;
   try {
     const cap = site.ai_monthly_cap_usd, spent = await aiSpendThisMonth(site.id);
     if (cap != null && cap > 0 && spent >= cap) throw new Error(`teto mensal de IA atingido (US$ ${spent.toFixed(2)} de US$ ${cap.toFixed(2)})`);
