@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.71
+- **Meta Ads · novas métricas na seção "Receitas" do "Selecionar métricas"**: Cliques ADX, CPC ADX, CTR, Drop-off, RPS e Viewability, além de Imp. ADX, eCPM e Receita. Ordem na seção: Imp. ADX, Cliques ADX, CPC ADX, CTR, eCPM, Drop-off, RPS, Viewability, Receita. Valem para campanha, conjunto e anúncio, com a receita do Ad Manager/Publeno atribuída a cada um.
+- **RPS** (Receita ÷ Sessões, com as sessões medidas pela tag da Publeno) volta a ser selecionável, por enquanto só em Meta Ads; fica vazio onde o domínio não tem sessões.
+- Nas outras telas, a seção "Receitas" segue a mesma ordem (Drop-off antes de Fill Rate e Viewability; Receita no fim da seção). A posição da coluna Receita nos relatórios não muda.
+
 ## 0.18.70
 - **Meta Ads · marcadores do Otimizador nos anúncios**: na tela Meta Ads (`/meta-ads`), os anúncios **ativos** em que o Otimizador da Agência aplicou uma regra que os mantém rodando ou os escala ganham um marcador, com o detalhe ao passar o mouse:
   - **Mantido · CPC < R$ 1,80** (valor do país): proteção do CPC barato aplicada — o anúncio segue ativo com o ROI abaixo do mínimo, até o fim dos dias de proteção (com o drop-off da URL visto);
