@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.75
+- **Agência · Gestor de mídia: tarefas de teste presas em "Em andamento" voltam sozinhas**. Vale quando o servidor reinicia (deploy) no meio da geração dos anúncios ou da publicação na Meta. Depois de 20 min parada:
+  - **Geração interrompida:** a tarefa volta para a fila e os anúncios são gerados de novo.
+  - **Publicação interrompida:** a campanha incompleta que tenha chegado a ser criada na Meta é apagada, para não começar a rodar pela metade. Depois, a tarefa volta para "Em revisão". Sem revisão humana (`requireReview` desligado), é publicada de novo na mesma rodada.
+  - **Na 3ª interrupção:** a tarefa é marcada como falha.
+  - **Atividade dos agentes:** cada retomada aparece lá, com aviso se a campanha incompleta não pôde ser apagada.
+
 ## 0.18.74
 - **Agência · tarefas presas em "Em andamento" voltam sozinhas**: se o servidor reinicia (deploy) no meio da pesquisa de pauta, da redação ou da publicação de uma LP, a tarefa deixa de ficar presa. Depois de 20 min parada, a pesquisa e a redação voltam para a fila e a publicação com rascunho pronto volta para "Em revisão" e é publicada automaticamente (dentro da janela de publicação). Cada retomada aparece na Atividade dos agentes. Na 3ª interrupção, a tarefa é marcada como falha.
 - **Agência · LP escrita logo depois da pauta**: o Orquestrador dispara a cadeia de conteúdo assim que pede a pauta do dia, e cada rodada processa até 3 tarefas em sequência (pauta → LP). A LP fica pronta minutos após a pauta, de madrugada, e é publicada às 08:00, no início da janela. Antes, a pauta e a LP esperavam rodadas separadas de 15 min.
