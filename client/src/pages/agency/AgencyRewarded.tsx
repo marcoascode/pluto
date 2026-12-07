@@ -563,7 +563,7 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
       <Typography variant="caption" component="div" sx={{ mb: 1 }}>
         Cada LP nova fica uma semana em teste: de domingo a quinta ganha uma campanha por dia, com criativos novos, que começa no dia seguinte às 00:00 (segunda a sexta), numa variante com outro gatilho rewarded
         (quiz de 1, 2 ou 3 perguntas, card ou elemento próprio). No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada.
-        Os blocos de cada variante ficam em “Blocos rewarded das LPs”, logo abaixo.
+        As variantes 2 a 5 recebem noindex e canonical para a LP original (Rank Math ou Yoast) e, no fim do teste, as que não têm campanha ativa voltam a rascunho. Os blocos de cada variante ficam em “Blocos rewarded das LPs”, logo abaixo.
       </Typography>
       {!tests.length ? <Typography variant="caption">Nenhuma LP em teste ainda: o teste abre quando uma LP nova é publicada.</Typography> : (
         <Stack spacing={1.25} divider={<Divider flexItem />}>{tests.map((t) => {
@@ -584,8 +584,9 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
                 const st = variantState(v);
                 return (
                   <Chip key={v.id} size="small" variant="outlined" color={st.color}
-                    label={`${v.seq}. ${variantName(v)} · ${st.label}${v.launchedOn ? ` · ${dm(v.launchedOn)}` : ''}`}
-                    title={v.error ?? v.lpUrl ?? undefined} />
+                    label={`${v.seq}. ${variantName(v)} · ${st.label}${v.launchedOn ? ` · ${dm(v.launchedOn)}` : ''}${v.retiredAt ? ' · em rascunho' : ''}${v.seq > 1 && v.seoStatus === 'ok' ? ' · noindex' : ''}`}
+                    title={[v.error, v.lpUrl, v.seq > 1 && v.seoStatus && v.seoStatus !== 'ok' ? `SEO: ${v.seoStatus === 'unsupported' ? 'sem Rank Math/Yoast, página indexável' : `noindex/canonical não confirmado (${v.seoNote ?? ''})`}` : null,
+                      v.retiredAt ? 'Voltou a rascunho no fim do teste (sem campanha ativa)' : null].filter(Boolean).join(' · ') || undefined} />
                 );
               })}</Stack>
             </Box>

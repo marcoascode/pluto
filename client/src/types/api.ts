@@ -1062,6 +1062,8 @@ export interface ArbLpTestNumbers { spendBrl: number; revenueBrl: number; profit
 export interface ArbLpVariant {
   id: string; seq: number; trigger: ArbTrigger; quizQuestions: number | null; lpUrl: string | null; status: 'pending' | 'created' | 'launched' | 'failed' | 'skipped';
   error: string | null; blockId: string | null; blockStatus: ArbQuizStatus | null; taskId: string | null; taskStatus: ArbTaskStatus | null; metaCampaignId: string | null; launchedOn: string | null;
+  /** 0.18.68 · noindex/canonical da variante (2+) e retirada do ar no fim do teste */
+  seoStatus?: 'ok' | 'unsupported' | 'unverified' | null; seoNote?: string | null; retiredAt?: string | null;
 }
 export interface ArbLpTest {
   id: string; keyword: string; title: string; lpUrl: string; status: 'testing' | 'approved' | 'discarded' | 'expired' | 'cancelled'; testDays: number;

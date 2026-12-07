@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.68
+- **Variantes das LPs em teste · noindex e canonical**: as variantes 2 a 5 (mesmo conteúdo da LP, caminho próprio para cada gatilho ter o seu bloco na Publeno e o seu drop-off no Journey 360) passam a receber **noindex** e **canonical para a LP original**, gravados pelo plugin de SEO do site (Rank Math pela API dele; Yoast quando o site libera os campos na REST API) e conferidos no HTML público da página (até 3 tentativas). Site sem Rank Math nem Yoast: aviso na Atividade dos agentes e as variantes seguem indexáveis. A LP original não é mexida.
+- **Limpeza no fim do teste**: com o teste da LP aprovado, descartado, expirado ou encerrado, cada variante sem campanha ativa na Meta (nem cópia de escala ativa) volta a **rascunho** no WordPress e o bloco dela é arquivado no Pluto. Em LP aprovada, as variantes com campanha rodando ficam no ar até a campanha parar. **Reiniciar teste** republica as variantes e devolve os blocos para confirmação na Publeno.
+- A aba "LPs e rewarded" mostra em cada variante se o noindex foi confirmado e se ela está em rascunho. Migration 054.
+
 ## 0.18.67
 - **Agência Autônoma · publicação automática das LPs entre 08:00 e 21:00**: a LP aprovada pelo Editor/QA passa a ser publicada sozinha no WordPress (padrão de `requireReview` do Redator agora é desligado), só dentro da janela **08:00–21:00** (fuso do Pluto; parâmetros `publishFrom`/`publishTo` da Skill Redator). Logo depois, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta → elemento próprio → quiz de 2 → elemento customizado → quiz de 3), disponíveis na aba "LPs e rewarded" do site, para dar tempo de copiá-los para a Publeno no mesmo dia. A ativação dos blocos continua manual no painel da Publeno.
 - LP escrita fora da janela espera o próximo início (aviso na Atividade dos agentes). Falha na publicação deixa a LP para publicação manual, que não tem janela. Com `requireReview: true`, volta a revisão humana.
