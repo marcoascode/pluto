@@ -231,6 +231,8 @@ export interface CampaignRow {
   accountName: string;
   /** 0.18.24: REMOVED = excluída (só aparece se teve gasto/receita no período) */
   status: 'ENABLED' | 'PAUSED' | 'REMOVED';
+  /** 0.18.70 · Meta: anúncios ativos em regra de manutenção (keep) ou escala (scale) do Otimizador */
+  optimizer?: { keep: number; scale: number };
   metrics: Metrics;
   roiDays: RoiDays;
   /** 0.18.20 · só Google Ads: Custo/Conv, CPA/ROAS desejado e orçamento (moeda da conta). null = ainda não lido. */
@@ -298,7 +300,10 @@ export interface ChildRow {
   gadsTarget?: { cpa: number | null; roas: number | null };
   /** 0.18.59 · Meta: effective_status do conjunto/anúncio (ACTIVE, PAUSED, CAMPAIGN_PAUSED, ADSET_PAUSED, DELETED…) */
   status?: string | null;
+  /** 0.18.70 · Meta: regras de manutenção ou escala do Otimizador aplicadas ao anúncio ativo */
+  markers?: AdMarker[];
 }
+export interface AdMarker { kind: 'keep' | 'scale'; label: string; detail: string }
 export interface CampaignChildrenResponse {
   groups: (ChildRow & { ads: ChildRow[] })[]; // Google: Ad Group → Ad | Meta: Ad Set → Ad
 }

@@ -1,4 +1,4 @@
-import { Box, Grid, IconButton, Link, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel, Tooltip, Typography, useMediaQuery, useTheme } from '@mui/material';
+import { Box, Chip, Grid, IconButton, Link, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel, Tooltip, Typography, useMediaQuery, useTheme } from '@mui/material';
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
@@ -7,7 +7,7 @@ import { useCampaignChildren } from '@/hooks/queries';
 import { usePicked } from '@/components/ui/MetricPicker';
 import { MetricValue, RoiChip } from '@/components/ui/Values';
 import { METRIC_DEFS, metricValue, type MetricKey, type PICKERS } from '@/lib/metrics';
-import type { CampaignRow, ChildRow, Metrics, RoiDays } from '@/types/api';
+import type { AdMarker, CampaignRow, ChildRow, Metrics, RoiDays } from '@/types/api';
 import { CountryDrawer } from './CountryDrawer';
 import { CampaignDomainSelect } from './CampaignDomainSelect';
 import { domainLabel, money, pct0 } from '@/lib/format';
@@ -22,6 +22,25 @@ import { MetaStatusMenu, metaState, type MetaAction } from './MetaStatusMenu';
 /** 0.18.59 · Meta: pausar/ativar/excluir campanha, conjunto ou anúncio (menu à esquerda do nome). */
 export type MetaRunRow = (level: MetaLevel, c: CampaignRow, row: { id: string; name: string }, action: MetaAction, confirmName?: string) => Promise<void>;
 const META_LABEL: Record<MetaLevel, [string, string]> = { campaign: ['Campanha', 'a'], adset: ['Conjunto', 'o'], ad: ['Anúncio', 'o'] };
+
+/** 0.18.70 · Marcadores do Otimizador: Mantido (proteção do CPC barato) e Escala (orçamento aumentado ou cópia). */
+const MARK_COLOR = { keep: 'info', scale: 'success' } as const;
+function MarkerChip({ kind, label, detail }: { kind: AdMarker['kind']; label: string; detail: string }) {
+  return <Tooltip title={detail}><Chip size="small" variant="outlined" color={MARK_COLOR[kind]} label={label} sx={{ height: 20, fontSize: 11, '& .MuiChip-label': { px: 0.75 } }} /></Tooltip>;
+}
+function Markers({ list }: { list?: AdMarker[] }) {
+  if (!list?.length) return null;
+  return <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 0.5 }}>{list.map((m, i) => <MarkerChip key={i} {...m} />)}</Stack>;
+}
+function CampaignMarkers({ c }: { c: CampaignRow }) {
+  const o = c.optimizer;
+  if (!o || (!o.keep && !o.scale)) return null;
+  const ads = (n: number) => `${n} anúncio${n > 1 ? 's' : ''} ativo${n > 1 ? 's' : ''}`;
+  return <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', mt: 0.5 }}>
+    {o.scale > 0 && <MarkerChip kind="scale" label={`Escala · ${o.scale}`} detail={`${ads(o.scale)} em regra de escala do Otimizador (orçamento aumentado ou cópia de escala). Abra a campanha para ver em cada anúncio.`} />}
+    {o.keep > 0 && <MarkerChip kind="keep" label={`Mantido · ${o.keep}`} detail={`${ads(o.keep)} mantido(s) pela proteção do CPC barato, mesmo com o ROI abaixo do mínimo. Abra a campanha para ver em cada anúncio.`} />}
+  </Stack>;
+}
 
 /** 0.18.20: o que a tela mostra depois de salvar (valor relido no Google Ads). */
 function savedMessage(c: CampaignRow, field: 'target' | 'budget', r: GadsEditResponse) {
@@ -120,7 +139,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
         {rows.map((c) => (
           <Fragment key={c.id}>
             <Box sx={{ p: 1.75, borderBottom: 1, borderColor: 'divider', boxShadow: neg(c.metrics) ? `inset 3px 0 0 ${p.neg}` : 'none' }}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{statusMenu(c)}<Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label="Abrir" /><Box sx={{ flex: 1, minWidth: 0 }}><Typography sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>{c.name}</Typography>{sub(c)}</Box><RoiChip v={c.metrics.roi} />{globe(c)}</Stack>
+              <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{statusMenu(c)}<Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label="Abrir" /><Box sx={{ flex: 1, minWidth: 0 }}><Typography sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>{c.name}</Typography>{sub(c)}<CampaignMarkers c={c} /></Box><RoiChip v={c.metrics.roi} />{globe(c)}</Stack>
               {grid(c.metrics, c.roiDays)}
               {gadsOn && c.gads && (
                 <Grid container spacing={1} sx={{ mt: 1 }}>{GADS_HEADERS.map(([f, label]) => <Grid key={f} size={4}><Typography variant="caption" sx={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.05em' }}>{label}</Typography><Typography component="div" sx={{ fontWeight: 600, fontSize: 13.5 }}><GadsCell c={c} field={f} canEdit={canEditGoogleAds} onSave={saveGads} /></Typography></Grid>)}</Grid>
@@ -147,7 +166,7 @@ export function CampaignTable({ screen, campaigns, totals, totalsRoiDays, showDo
               <Fragment key={c.id}>
                 <TableRow>
                   <TableCell sx={stickyCell(p.panel, neg(c.metrics) ? { boxShadow: `inset 3px 0 0 ${p.neg}` } : {})}>
-                    <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{statusMenu(c)}<Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label={c.platform === 'google' ? 'Ver grupos' : 'Ver conjuntos'} /><Box sx={{ flex: 1, minWidth: 0 }}>{c.name}{sub(c)}</Box>{globe(c)}</Stack>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{statusMenu(c)}<Toggle open={open.has(c.id)} onClick={() => toggle(c.id)} label={c.platform === 'google' ? 'Ver grupos' : 'Ver conjuntos'} /><Box sx={{ flex: 1, minWidth: 0 }}>{c.name}{sub(c)}<CampaignMarkers c={c} /></Box>{globe(c)}</Stack>
                   </TableCell>
                   {gadsCells(c)}
                   {ms.map((k) => <TableCell key={k} align="right"><MetricValue k={k} v={metricValue(c.metrics, c.roiDays, k)} /></TableCell>)}
@@ -199,8 +218,8 @@ function Children({ c, ms, grid, gads, meta }: { c: CampaignRow; ms: MetricKey[]
             <TableRow sx={{ '& td': { bgcolor: p.rowL1 } }}><TableCell sx={name(p.rowL1, 3.5)}><Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{menu('adset', g)}<Toggle open={open.has(g.id)} onClick={() => toggle(g.id)} label="Ver criativos" /><Box>{g.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l1} {g.id}{stLabel(g)}</Typography></Box></Stack></TableCell>{groupCells(g)}{cells(g)}</TableRow>
           )}
           {open.has(g.id) && g.ads.map((a) => grid
-            ? <Box key={a.id} sx={{ p: 1.5, pl: 5, bgcolor: p.rowL2, borderBottom: 1, borderColor: 'divider' }}><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }} >{menu('ad', a)}<Typography sx={{ flex: 1 }}>{a.name}{stLabel(a) && <Typography component="span" variant="caption">{stLabel(a)}</Typography>}</Typography><RoiChip v={a.metrics.roi} /></Stack>{grid(a.metrics, a.roiDays)}</Box>
-            : <TableRow key={a.id} sx={{ '& td': { bgcolor: p.rowL2, fontSize: 12.5 } }}><TableCell sx={name(p.rowL2, meta && isMeta ? 4 : 7)}><Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{menu('ad', a)}<Box>{a.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l2} {a.id}{stLabel(a)}</Typography></Box></Stack></TableCell>{blankCells()}{cells(a)}</TableRow>)}
+            ? <Box key={a.id} sx={{ p: 1.5, pl: 5, bgcolor: p.rowL2, borderBottom: 1, borderColor: 'divider' }}><Stack direction="row" spacing={1} sx={{ alignItems: 'center' }} >{menu('ad', a)}<Box sx={{ flex: 1 }}><Typography>{a.name}{stLabel(a) && <Typography component="span" variant="caption">{stLabel(a)}</Typography>}</Typography><Markers list={a.markers} /></Box><RoiChip v={a.metrics.roi} /></Stack>{grid(a.metrics, a.roiDays)}</Box>
+            : <TableRow key={a.id} sx={{ '& td': { bgcolor: p.rowL2, fontSize: 12.5 } }}><TableCell sx={name(p.rowL2, meta && isMeta ? 4 : 7)}><Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start' }} >{menu('ad', a)}<Box>{a.name}<Typography variant="caption" component="div" sx={{ fontFamily: p.mono, fontSize: 11 }}>{l2} {a.id}{stLabel(a)}</Typography><Markers list={a.markers} /></Box></Stack></TableCell>{blankCells()}{cells(a)}</TableRow>)}
         </Fragment>
       ))}
     </>
