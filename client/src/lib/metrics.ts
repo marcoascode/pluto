@@ -65,9 +65,9 @@ export const METRIC_DEFS: Record<MetricKey, { label: string; kind: Kind; hint?: 
   impressions: { label: 'Imp. ADX', kind: 'int', hint: 'Impressões de anúncio no Ad Manager' },
   adClicks: { label: 'Cliques ADX', kind: 'int' }, cpcAdx: { label: 'CPC ADX', kind: 'money', hint: 'Receita ÷ cliques ADX' },
   ctr: { label: 'CTR', kind: 'pct2', hint: 'Cliques ADX ÷ Imp. ADX' }, ecpm: { label: 'eCPM', kind: 'money' },
-  responsesServed: { label: 'Respostas servidas', kind: 'int' }, viewability: { label: 'Viewability', kind: 'pct' },
-  dropOffRate: { label: 'Drop-off', kind: 'drop' }, fillRate: { label: 'Fill Rate', kind: 'pct' },
-  sessions: { label: 'Sessões', kind: 'int' }, rps: { label: 'RPS', kind: 'money3', hint: 'Receita ÷ Sessões' },
+  responsesServed: { label: 'Respostas servidas', kind: 'int' }, viewability: { label: 'Viewability', kind: 'pct', hint: 'Impressões visíveis ÷ Imp. ADX' },
+  dropOffRate: { label: 'Drop-off', kind: 'drop', hint: '(Respostas servidas − Imp. ADX) ÷ Respostas servidas' }, fillRate: { label: 'Fill Rate', kind: 'pct' },
+  sessions: { label: 'Sessões', kind: 'int' }, rps: { label: 'RPS', kind: 'money3', hint: 'Receita ÷ Sessões (sessões medidas pela tag da Publeno)' },
   sessionRpm: { label: 'RPM de Sessão', kind: 'money', hint: 'Receita ÷ Sessões × 1000' },
   adRequests: { label: 'Ad Requests', kind: 'int' },
   // Retenção (utm_source de push / WhatsApp colocado à mão nos links de retenção)
@@ -88,7 +88,8 @@ export type BlockKey = 'results' | 'costs' | 'revenue' | 'roiDays';
 export const BLOCKS: { key: BlockKey; label: string; keys: MetricKey[] }[] = [
   { key: 'results', label: 'Resultados', keys: ['revenue', 'spend', 'profit', 'roi', 'margin', 'unattributedRevenue', 'attributionRate'] },
   { key: 'costs', label: 'Despesas', keys: ['googleSpend', 'metaSpend', 'iva', 'googleShare', 'metaShare', 'metaImpressions', 'metaLinkClicks', 'cpcLink', 'metaResults', 'cpr', 'metaLeads', 'cpl', 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc'] },
-  { key: 'revenue', label: 'Receitas', keys: ['revenue', 'impressions', 'adClicks', 'cpcAdx', 'ctr', 'ecpm', 'responsesServed', 'viewability', 'dropOffRate', 'fillRate', 'adRequests', 'retentionRevenue', 'pushRevenue', 'whatsappRevenue'] },
+  // 0.18.71: ordem pedida para Meta Ads (Imp. ADX → … → Viewability → Receita); RPS só aparece onde a tela libera (keepRps)
+  { key: 'revenue', label: 'Receitas', keys: ['impressions', 'adClicks', 'cpcAdx', 'ctr', 'ecpm', 'responsesServed', 'dropOffRate', 'fillRate', 'rps', 'viewability', 'adRequests', 'revenue', 'retentionRevenue', 'pushRevenue', 'whatsappRevenue'] },
   { key: 'roiDays', label: 'ROI por dia', keys: ['r0', 'r1', 'r2', 'r3'] },
 ];
 /** Ordem global de exibição (primeira ocorrência de cada métrica nos blocos). */
@@ -111,7 +112,7 @@ export function roiLast(keys: MetricKey[]): MetricKey[] {
  */
 const R: MetricKey[] = ['revenue', 'spend', 'iva', 'profit', 'roi', 'margin'];
 const META_RES: MetricKey[] = ['metaImpressions', 'metaLinkClicks', 'cpcLink', 'metaResults', 'cpr', 'metaLeads', 'cpl'];
-const PICKERS_RAW: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed?: boolean }> = {
+const PICKERS_RAW: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed?: boolean; keepRps?: boolean }> = {
   home: { all: ['rps', 'sessionRpm', 'ecpm', 'dropOffRate', 'impressions', 'adRequests', 'responsesServed', 'fillRate', 'ctr', 'adClicks', 'cpcAdx', 'viewability', 'sessions', 'retentionRevenue', 'pushRevenue', 'whatsappRevenue'], def: ['sessionRpm', 'ecpm', 'dropOffRate', 'impressions', 'ctr'] },
   reports: {
     mixed: true,
@@ -119,7 +120,8 @@ const PICKERS_RAW: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed?: 
     def: ['revenue', 'spend', 'iva', 'profit', 'roi', 'margin', 'googleSpend', 'metaSpend', 'googleShare', 'metaShare', 'sessions', 'sessionRpm', 'dropOffRate', 'retentionRevenue'],
   },
   google: { all: [...R, 'googleSpend', 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc', 'ecpm', 'sessions', 'rps', 'sessionRpm', 'r0', 'r1', 'r2', 'r3'], def: ['spend', 'revenue', 'profit', 'roi', 'sessionRpm', 'r1', 'r2', 'r3'] },
-  meta: { all: [...R, 'metaSpend', ...META_RES, 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc', 'ecpm', 'sessions', 'rps', 'sessionRpm', 'r0', 'r1', 'r2', 'r3'], def: ['spend', 'revenue', 'profit', 'roi', 'metaLinkClicks', 'cpcLink', 'sessionRpm'] },
+  // 0.18.71: Receitas com Imp. ADX, Cliques ADX, CPC ADX, CTR, eCPM, Drop-off, RPS (sessões da Publeno) e Viewability
+  meta: { keepRps: true, all: [...R, 'metaSpend', ...META_RES, 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc', 'impressions', 'adClicks', 'cpcAdx', 'ctr', 'ecpm', 'dropOffRate', 'rps', 'viewability', 'r0', 'r1', 'r2', 'r3'], def: ['spend', 'revenue', 'profit', 'roi', 'metaLinkClicks', 'cpcLink', 'sessionRpm'] },
   domain: { all: [...R, 'googleSpend', 'metaSpend', ...META_RES, 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc', 'ecpm', 'sessions', 'rps', 'sessionRpm', 'retentionRevenue', 'pushRevenue', 'whatsappRevenue', 'r0', 'r1', 'r2', 'r3'], def: ['spend', 'revenue', 'profit', 'roi', 'sessionRpm', 'ecpm'] },
   urls: {
     mixed: true,
@@ -137,10 +139,10 @@ const ordered = (keys: MetricKey[], mixed?: boolean) => (mixed ? byBlockOrder(ke
  * 0.15: o dash não usa sessões (o site não manda tracking de sessão). RPM de Sessão e RPS saem das telas e
  * Sessões vira Impressões (Ad Manager); onde o padrão tinha RPM entra o eCPM. Escolhas salvas passam pela mesma troca.
  */
-export const noSessions = (keys: MetricKey[]): MetricKey[] =>
-  [...new Set(keys.map((k): MetricKey => (k === 'sessions' ? 'impressions' : k === 'sessionRpm' ? 'ecpm' : k)).filter((k) => k !== 'rps'))];
-export const PICKERS: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed: boolean }> = Object.fromEntries(
-  Object.entries(PICKERS_RAW).map(([k, v]) => [k, { all: ordered(noSessions(v.all), v.mixed), def: ordered(noSessions(v.def), v.mixed), mixed: !!v.mixed }]));
+export const noSessions = (keys: MetricKey[], keepRps = false): MetricKey[] =>
+  [...new Set(keys.map((k): MetricKey => (k === 'sessions' ? 'impressions' : k === 'sessionRpm' ? 'ecpm' : k)).filter((k) => keepRps || k !== 'rps'))];
+export const PICKERS: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed: boolean; keepRps: boolean }> = Object.fromEntries(
+  Object.entries(PICKERS_RAW).map(([k, v]) => [k, { all: ordered(noSessions(v.all, v.keepRps), v.mixed), def: ordered(noSessions(v.def, v.keepRps), v.mixed), mixed: !!v.mixed, keepRps: !!v.keepRps }]));
 /** Ordena a escolha do usuário para a tela (blocos; ROI na ponta nas telas não mistas). */
 export const orderFor = (screen: string, keys: MetricKey[]) => ordered(keys, PICKERS[screen]?.mixed);
 
