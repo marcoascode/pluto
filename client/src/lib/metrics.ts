@@ -88,8 +88,8 @@ export type BlockKey = 'results' | 'costs' | 'revenue' | 'roiDays';
 export const BLOCKS: { key: BlockKey; label: string; keys: MetricKey[] }[] = [
   { key: 'results', label: 'Resultados', keys: ['revenue', 'spend', 'profit', 'roi', 'margin', 'unattributedRevenue', 'attributionRate'] },
   { key: 'costs', label: 'Despesas', keys: ['googleSpend', 'metaSpend', 'iva', 'googleShare', 'metaShare', 'metaImpressions', 'metaLinkClicks', 'cpcLink', 'metaResults', 'cpr', 'metaLeads', 'cpl', 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc'] },
-  // 0.18.71: ordem pedida para Meta Ads (Imp. ADX → … → Viewability → Receita); RPS só aparece onde a tela libera (keepRps)
-  { key: 'revenue', label: 'Receitas', keys: ['impressions', 'adClicks', 'cpcAdx', 'ctr', 'ecpm', 'responsesServed', 'dropOffRate', 'fillRate', 'rps', 'viewability', 'adRequests', 'revenue', 'retentionRevenue', 'pushRevenue', 'whatsappRevenue'] },
+  // 0.18.72: ordem única da seção Receitas em todos os seletores (Receita no fim; a coluna Receita segue no bloco Resultados)
+  { key: 'revenue', label: 'Receitas', keys: ['impressions', 'adClicks', 'cpcAdx', 'ctr', 'ecpm', 'dropOffRate', 'rps', 'responsesServed', 'viewability', 'fillRate', 'adRequests', 'retentionRevenue', 'pushRevenue', 'whatsappRevenue', 'revenue'] },
   { key: 'roiDays', label: 'ROI por dia', keys: ['r0', 'r1', 'r2', 'r3'] },
 ];
 /** Ordem global de exibição (primeira ocorrência de cada métrica nos blocos). */
@@ -112,7 +112,7 @@ export function roiLast(keys: MetricKey[]): MetricKey[] {
  */
 const R: MetricKey[] = ['revenue', 'spend', 'iva', 'profit', 'roi', 'margin'];
 const META_RES: MetricKey[] = ['metaImpressions', 'metaLinkClicks', 'cpcLink', 'metaResults', 'cpr', 'metaLeads', 'cpl'];
-const PICKERS_RAW: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed?: boolean; keepRps?: boolean }> = {
+const PICKERS_RAW: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed?: boolean }> = {
   home: { all: ['rps', 'sessionRpm', 'ecpm', 'dropOffRate', 'impressions', 'adRequests', 'responsesServed', 'fillRate', 'ctr', 'adClicks', 'cpcAdx', 'viewability', 'sessions', 'retentionRevenue', 'pushRevenue', 'whatsappRevenue'], def: ['sessionRpm', 'ecpm', 'dropOffRate', 'impressions', 'ctr'] },
   reports: {
     mixed: true,
@@ -121,7 +121,7 @@ const PICKERS_RAW: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed?: 
   },
   google: { all: [...R, 'googleSpend', 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc', 'ecpm', 'sessions', 'rps', 'sessionRpm', 'r0', 'r1', 'r2', 'r3'], def: ['spend', 'revenue', 'profit', 'roi', 'sessionRpm', 'r1', 'r2', 'r3'] },
   // 0.18.71: Receitas com Imp. ADX, Cliques ADX, CPC ADX, CTR, eCPM, Drop-off, RPS (sessões da Publeno) e Viewability
-  meta: { keepRps: true, all: [...R, 'metaSpend', ...META_RES, 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc', 'impressions', 'adClicks', 'cpcAdx', 'ctr', 'ecpm', 'dropOffRate', 'rps', 'viewability', 'r0', 'r1', 'r2', 'r3'], def: ['spend', 'revenue', 'profit', 'roi', 'metaLinkClicks', 'cpcLink', 'sessionRpm'] },
+  meta: { all: [...R, 'metaSpend', ...META_RES, 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc', 'impressions', 'adClicks', 'cpcAdx', 'ctr', 'ecpm', 'dropOffRate', 'rps', 'viewability', 'r0', 'r1', 'r2', 'r3'], def: ['spend', 'revenue', 'profit', 'roi', 'metaLinkClicks', 'cpcLink', 'sessionRpm'] },
   domain: { all: [...R, 'googleSpend', 'metaSpend', ...META_RES, 'trafficImpressions', 'trafficClicks', 'trafficCtr', 'cpc', 'ecpm', 'sessions', 'rps', 'sessionRpm', 'retentionRevenue', 'pushRevenue', 'whatsappRevenue', 'r0', 'r1', 'r2', 'r3'], def: ['spend', 'revenue', 'profit', 'roi', 'sessionRpm', 'ecpm'] },
   urls: {
     mixed: true,
@@ -139,10 +139,11 @@ const ordered = (keys: MetricKey[], mixed?: boolean) => (mixed ? byBlockOrder(ke
  * 0.15: o dash não usa sessões (o site não manda tracking de sessão). RPM de Sessão e RPS saem das telas e
  * Sessões vira Impressões (Ad Manager); onde o padrão tinha RPM entra o eCPM. Escolhas salvas passam pela mesma troca.
  */
-export const noSessions = (keys: MetricKey[], keepRps = false): MetricKey[] =>
-  [...new Set(keys.map((k): MetricKey => (k === 'sessions' ? 'impressions' : k === 'sessionRpm' ? 'ecpm' : k)).filter((k) => keepRps || k !== 'rps'))];
-export const PICKERS: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed: boolean; keepRps: boolean }> = Object.fromEntries(
-  Object.entries(PICKERS_RAW).map(([k, v]) => [k, { all: ordered(noSessions(v.all, v.keepRps), v.mixed), def: ordered(noSessions(v.def, v.keepRps), v.mixed), mixed: !!v.mixed, keepRps: !!v.keepRps }]));
+// 0.18.72: o RPS volta a todos os seletores (sessões medidas pela tag da Publeno); vazio onde o domínio não tem sessões
+export const noSessions = (keys: MetricKey[]): MetricKey[] =>
+  [...new Set(keys.map((k): MetricKey => (k === 'sessions' ? 'impressions' : k === 'sessionRpm' ? 'ecpm' : k)))];
+export const PICKERS: Record<string, { all: MetricKey[]; def: MetricKey[]; mixed: boolean }> = Object.fromEntries(
+  Object.entries(PICKERS_RAW).map(([k, v]) => [k, { all: ordered(noSessions(v.all), v.mixed), def: ordered(noSessions(v.def), v.mixed), mixed: !!v.mixed }]));
 /** Ordena a escolha do usuário para a tela (blocos; ROI na ponta nas telas não mistas). */
 export const orderFor = (screen: string, keys: MetricKey[]) => ordered(keys, PICKERS[screen]?.mixed);
 

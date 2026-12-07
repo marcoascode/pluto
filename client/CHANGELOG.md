@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.72
+- **"Selecionar métricas" · RPS em todos os seletores** (Dashboard, Relatórios, Google Ads, Meta Ads, Domínio, URLs, Ad Manager e Placements): Receita ÷ Sessões, com as sessões medidas pela tag da Publeno; fica vazio onde o domínio não tem sessões.
+- **Ordem única da seção "Receitas"** em todos os seletores: Imp. ADX, Cliques ADX, CPC ADX, CTR, eCPM, Drop-off, RPS, Respostas servidas, Viewability, Fill Rate, Ad Requests, Retenção, Retenção Push, Retenção WhatsApp e Receita (cada tela mostra as que oferece). O nome "Drop-off" fica como está. A coluna Receita continua no bloco Resultados dos relatórios.
+
 ## 0.18.71
 - **Meta Ads · novas métricas na seção "Receitas" do "Selecionar métricas"**: Cliques ADX, CPC ADX, CTR, Drop-off, RPS e Viewability, além de Imp. ADX, eCPM e Receita. Ordem na seção: Imp. ADX, Cliques ADX, CPC ADX, CTR, eCPM, Drop-off, RPS, Viewability, Receita. Valem para campanha, conjunto e anúncio, com a receita do Ad Manager/Publeno atribuída a cada um.
 - **RPS** (Receita ÷ Sessões, com as sessões medidas pela tag da Publeno) volta a ser selecionável, por enquanto só em Meta Ads; fica vazio onde o domínio não tem sessões.
