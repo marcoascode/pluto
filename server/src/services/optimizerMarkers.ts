@@ -6,6 +6,7 @@
  *    abaixo do valor do país, dentro dos dias de proteção e com o drop-off da URL dentro do limite;
  *  - "Escala": orçamento da campanha (CBO) ou do conjunto aumentado pelo Otimizador e ainda no patamar novo (sem volta
  *    nem pausa depois); campanha criada como cópia de escala; ou anúncio da campanha original copiado para a escala.
+ *    0.18.76: na cópia do criativo vencedor, o anúncio da cópia; na original, só o criativo vencedor que foi copiado.
  * Só ações executadas na Meta contam (o modo "suggest" não marca nada).
  */
 import { config } from '../config.js';
@@ -43,10 +44,10 @@ export async function optimizerMarkers(campaignDbIds: string[]): Promise<{ byAd:
         FROM arb_optimizer_actions
        WHERE status = 'ok' AND action IN ('scale_up', 'scale_revert', 'scale_pause') AND budget_object_id IS NOT NULL AND meta_campaign_id = ANY($1::text[])
        ORDER BY meta_campaign_id, budget_object_id, created_at DESC`, [camps]),
-    q<{ orig: string; copy: string; after: string; at: Date }>(`
-      SELECT meta_campaign_id AS orig, budget_object_id AS copy, budget_after_minor::text AS after, created_at AS at
+    q<{ kind: 'scale_duplicate' | 'scale_winner'; orig: string; ad: string | null; copy: string; after: string; at: Date }>(`
+      SELECT action AS kind, meta_campaign_id AS orig, meta_ad_id AS ad, budget_object_id AS copy, budget_after_minor::text AS after, created_at AS at
         FROM arb_optimizer_actions
-       WHERE action = 'scale_duplicate' AND status = 'ok' AND budget_object_id IS NOT NULL
+       WHERE action IN ('scale_duplicate', 'scale_winner') AND status = 'ok' AND budget_object_id IS NOT NULL
          AND (meta_campaign_id = ANY($1::text[]) OR budget_object_id = ANY($1::text[]))`, [camps]),
   ]);
 
@@ -70,9 +71,16 @@ export async function optimizerMarkers(campaignDbIds: string[]): Promise<{ byAd:
     const copy = dups.find((d) => d.copy === a.camp_ext);
     if (copy) {
       add(a.id, a.camp_id, { kind: 'scale', label: 'Cópia de escala',
-        detail: `Campanha criada pelo Otimizador em ${day(copy.at)} duplicando a campanha ${copy.orig} (ROI acima do ROI de escala), com ${brl(Number(copy.after) / 100)}/dia.` });
+        detail: copy.kind === 'scale_winner'
+          ? `Campanha criada pelo Otimizador em ${day(copy.at)} duplicando a campanha ${copy.orig} só com o criativo vencedor (anúncio ${copy.ad}: impressões, CPC e ROI dentro da regra), com ${brl(Number(copy.after) / 100)}/dia.`
+          : `Campanha criada pelo Otimizador em ${day(copy.at)} duplicando a campanha ${copy.orig} (ROI acima do ROI de escala), com ${brl(Number(copy.after) / 100)}/dia.` });
     }
-    const orig = dups.filter((d) => d.orig === a.camp_ext);
+    const won = dups.filter((d) => d.kind === 'scale_winner' && d.orig === a.camp_ext && d.ad === a.ext);
+    if (won.length) {
+      add(a.id, a.camp_id, { kind: 'scale', label: 'Criativo vencedor',
+        detail: `O Otimizador escalou este criativo numa campanha só com ele (${won.map((d) => `cópia ${d.copy} em ${day(d.at)}, ${brl(Number(d.after) / 100)}/dia`).join('; ')}); aqui ele segue no orçamento de antes.` });
+    }
+    const orig = dups.filter((d) => d.kind === 'scale_duplicate' && d.orig === a.camp_ext);
     if (orig.length) {
       add(a.id, a.camp_id, { kind: 'scale', label: 'Duplicado p/ escala',
         detail: `A campanha foi duplicada pelo Otimizador para escalar (${orig.map((d) => `cópia ${d.copy} em ${day(d.at)}`).join('; ')}); esta original segue no orçamento de antes.` });

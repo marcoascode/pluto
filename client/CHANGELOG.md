@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.76
+- **Agência · Otimizador: escala do criativo vencedor em campanha duplicada só com ele**. O criativo com pelo menos **100 impressões totais acumuladas**, **CPC abaixo de R$ 3,00** e **ROI acima do ROI mínimo do site** (números da vida inteira do anúncio) é escalado automaticamente: o Otimizador copia a campanha na Meta só com o conjunto dele e só ele ativo. A original segue como está.
+  - **Vários vencedores:** se outro criativo da mesma campanha atender à regra, ele ganha a sua própria cópia, também só com ele ativo. Uma cópia por criativo; cópias não geram cópias.
+  - **Orçamento da cópia:** o mesmo orçamento diário da original (campanha no CBO, conjunto do anúncio no ABO), ou o valor do novo parâmetro `winnerBudgetBrl`.
+  - **Amostra:** só depois de `minHoursBeforeAction` horas de campanha (a receita do GAM chega com atraso). Não espera o intervalo entre ações e não mexe na janela de ROI da original. Site travado pelo Guardião de risco não escala.
+  - **Parâmetros por país:** `countryRules.US.winnerScale` = `{ "minImpressions": 100, "maxCpcBrl": 3 }` (`null` desliga). País sem regra: sem cópia do criativo vencedor. A base padrão da Skill Otimizador ganha a seção "3 · Escala do criativo vencedor" (bases e parâmetros padrão não editados são atualizados sozinhos).
+  - **Registro:** cada cópia aparece na Atividade dos agentes ("Criativo vencedor duplicado", com o motivo) e nas notificações. Na tela Meta Ads, o criativo copiado ganha o marcador **Criativo vencedor** e o anúncio da cópia, **Cópia de escala**.
+  - A cópia entra no ROI do teste da LP, como as cópias de escala.
+
 ## 0.18.75
 - **Agência · Gestor de mídia: tarefas de teste presas em "Em andamento" voltam sozinhas**. Vale quando o servidor reinicia (deploy) no meio da geração dos anúncios ou da publicação na Meta. Depois de 20 min parada:
   - **Geração interrompida:** a tarefa volta para a fila e os anúncios são gerados de novo.

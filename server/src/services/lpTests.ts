@@ -68,7 +68,7 @@ async function testCampaignIds(testId: string): Promise<string[]> {
        WHERE v.test_id = $1 AND t.result ? 'metaCampaignId'),
     copies AS (
       SELECT x.budget_object_id AS ext FROM arb_optimizer_actions x
-       WHERE x.action = 'scale_duplicate' AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig))
+       WHERE x.action IN ('scale_duplicate', 'scale_winner') AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig))
     SELECT c.id::text FROM campaigns c WHERE c.platform = 'meta' AND c.external_id IN (SELECT ext FROM orig UNION SELECT ext FROM copies)`, [testId]);
   return rows.map((r) => r.id);
 }

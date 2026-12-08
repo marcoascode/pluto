@@ -29,7 +29,7 @@ const LEVEL: Record<ArbAgentEvent['level'], { label: string; color: 'default' | 
   info: { label: 'info', color: 'default' }, action: { label: 'ação', color: 'success' }, warn: { label: 'aviso', color: 'warning' }, error: { label: 'erro', color: 'error' },
 };
 const ACTION_LABEL: Record<ArbOptimizerAction['action'], string> = {
-  pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada', scale_duplicate: 'Campanha duplicada',
+  pause_ad: 'Anúncio pausado', end_campaign: 'Campanha encerrada', scale_up: 'Orçamento aumentado', scale_revert: 'Orçamento de volta ao anterior', scale_pause: 'Escala pausada', scale_duplicate: 'Campanha duplicada', scale_winner: 'Criativo vencedor duplicado',
 };
 const JOB_LABEL: Record<ArbAgentJob['id'], string> = { 'agency.orchestrator': 'Orquestrador', 'agency.optimizer': 'Otimizador', 'agency.media-buyer': 'Gestor de mídia', 'agency.risk-guardian': 'Guardião de risco', 'agency.content': 'Cadeia de conteúdo' };
 /** 0.18.58 · o que cada tipo de tarefa entrega; tarefa encerrada sem isso pode rodar de novo (mesma regra do servidor). */
