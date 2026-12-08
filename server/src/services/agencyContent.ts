@@ -706,7 +706,7 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
          WITH orig AS (SELECT tk.result->>'metaCampaignId' AS ext FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.result ? 'metaCampaignId')
          SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.status = 'ENABLED'
             AND c.external_id IN (SELECT ext FROM orig UNION SELECT x.budget_object_id FROM arb_optimizer_actions x
-                                   WHERE x.action = 'scale_duplicate' AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig)))
+                                   WHERE x.action IN ('scale_duplicate', 'scale_winner') AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig)))
        -- campanha publicada e ainda não sincronizada também conta como ativa
        AND NOT EXISTS (SELECT 1 FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.result ? 'metaCampaignId'
                           AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.external_id = tk.result->>'metaCampaignId'))

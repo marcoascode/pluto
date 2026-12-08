@@ -42,6 +42,13 @@
  * (100% − conclusão do rewarded da página no Journey 360, desde o primeiro dia da campanha) não passar de maxDropOffPct.
  * Drop-off desconhecido (Journey sem dados da página) não protege. Os cortes por custo continuam valendo.
  *
+ * 0.18.76 · CRIATIVO VENCEDOR (winnerScale; EUA: ≥ 100 impressões acumuladas, CPC < R$ 3,00 e ROI acima do mínimo do
+ * site): o anúncio que atinge a regra (números da vida inteira) é escalado numa CÓPIA da campanha só com ele ativo (o
+ * conjunto dele e só ele), com o orçamento da original (campanha no CBO, conjunto do anúncio no ABO) ou winnerBudgetBrl.
+ * Cada criativo da campanha que atingir a regra ganha a sua própria cópia (no máximo uma por criativo); cópias não geram
+ * cópias. Vale depois de minHoursBeforeAction horas de campanha (a receita do GAM chega com atraso), não espera o intervalo
+ * entre ações e não mexe na janela de ROI da original. Site travado pelo Guardião de risco não escala.
+ *
  * Não age com dados velhos: a conta de anúncio precisa ter sincronizado nas últimas 3 horas.
  * Não chama a IA. Cada decisão fica em arb_optimizer_actions e na Atividade dos agentes.
  */
@@ -69,10 +76,14 @@ export interface OptimizerParams {
   costCuts?: CostCut[];
   /** 0.18.65 · regras de custo por país (código ISO de 2 letras) */
   countryRules: Record<string, CountryRule>;
+  /** 0.18.76 · orçamento diário da cópia do criativo vencedor (ausente = o mesmo orçamento da original) */
+  winnerBudgetBrl?: number;
 }
 /** 0.18.65 · Proteção do CPC barato: ativo por minDays dias desde o 1º CPC < maxCpcBrl, se o drop-off ≤ maxDropOffPct. */
 export interface CpcProtect { maxCpcBrl: number; minDays: number; maxDropOffPct: number }
-export interface CountryRule { costCuts?: CostCut[]; cpcProtect?: CpcProtect | null }
+/** 0.18.76 · Criativo vencedor: ≥ minImpressions impressões acumuladas, CPC < maxCpcBrl e ROI acima do mínimo do site. */
+export interface WinnerScale { minImpressions: number; maxCpcBrl: number }
+export interface CountryRule { costCuts?: CostCut[]; cpcProtect?: CpcProtect | null; winnerScale?: WinnerScale | null }
 /** Regra de corte: a partir de minImpressions (e, com maxClicks, só com até tantos cliques), CPC ou gasto acima de maxBrl. */
 export interface CostCut { minImpressions: number; maxBrl: number; metric?: 'cpc' | 'spend'; maxClicks?: number }
 export const COST_CUTS_DEFAULT: CostCut[] = [
@@ -81,12 +92,13 @@ export const COST_CUTS_DEFAULT: CostCut[] = [
   { minImpressions: 100, metric: 'cpc', maxBrl: 4 },
 ];
 export const CPC_PROTECT_DEFAULT: CpcProtect = { maxCpcBrl: 1.8, minDays: 2, maxDropOffPct: 50 };
+export const WINNER_SCALE_DEFAULT: WinnerScale = { minImpressions: 100, maxCpcBrl: 3 };
 /** Regras dos EUA: as de todas as campanhas até a 0.18.64. */
-export const COUNTRY_RULES_DEFAULT: Record<string, CountryRule> = { US: { costCuts: COST_CUTS_DEFAULT, cpcProtect: CPC_PROTECT_DEFAULT } };
+export const COUNTRY_RULES_DEFAULT: Record<string, CountryRule> = { US: { costCuts: COST_CUTS_DEFAULT, cpcProtect: CPC_PROTECT_DEFAULT, winnerScale: WINNER_SCALE_DEFAULT } };
 const DEFAULTS = { minCreativesLeft: 1, mode: 'auto' as const, minHoursBeforeAction: 24, hoursBetweenActions: 12, onScaleDecline: 'revert' as const, scaleCooldownHours: 72, scaleMethod: 'budget' as const, maxDuplicatesPerCampaign: 1, countryRules: COUNTRY_RULES_DEFAULT };
 
 /** Regras efetivas de uma campanha. country = país das regras (null quando não há regra única para a campanha). */
-export interface Rules { country: string | null; countries: string[]; costCuts: CostCut[]; cpcProtect: CpcProtect | null; problem: string | null }
+export interface Rules { country: string | null; countries: string[]; costCuts: CostCut[]; cpcProtect: CpcProtect | null; winnerScale: WinnerScale | null; problem: string | null }
 /**
  * Regras dos países da campanha. Nos EUA, o que faltar em countryRules.US usa o padrão; nos outros países, o que faltar
  * fica desligado. Campanha com vários países só tem regras se todos tiverem as mesmas.
@@ -95,13 +107,14 @@ export function rulesFor(p: Pick<OptimizerParams, 'countryRules' | 'costCuts'>, 
   const countries = [...new Set(rawCountries.map((x) => String(x).trim().toUpperCase()).filter(Boolean))];
   const table: Record<string, CountryRule> = { ...p.countryRules };
   if (p.costCuts) table.US = { ...table.US, costCuts: p.costCuts };   // formato antigo = regras dos EUA
-  const off = (problem: string | null): Rules => ({ country: null, countries, costCuts: [], cpcProtect: null, problem });
+  const off = (problem: string | null): Rules => ({ country: null, countries, costCuts: [], cpcProtect: null, winnerScale: null, problem });
   if (!countries.length) return off('campanha sem país identificado');
   const missing = countries.filter((cc) => !table[cc]);
   if (missing.length) return off(`sem regras de custo para ${missing.join(', ')} em countryRules`);
   const eff = countries.map((cc) => {
     const r = table[cc];
-    return { costCuts: r.costCuts ?? (cc === 'US' ? COST_CUTS_DEFAULT : []), cpcProtect: r.cpcProtect === undefined ? (cc === 'US' ? CPC_PROTECT_DEFAULT : null) : r.cpcProtect };
+    return { costCuts: r.costCuts ?? (cc === 'US' ? COST_CUTS_DEFAULT : []), cpcProtect: r.cpcProtect === undefined ? (cc === 'US' ? CPC_PROTECT_DEFAULT : null) : r.cpcProtect,
+      winnerScale: r.winnerScale === undefined ? (cc === 'US' ? WINNER_SCALE_DEFAULT : null) : r.winnerScale };
   });
   if (new Set(eff.map((e) => JSON.stringify(e))).size > 1) return off(`os países ${countries.join(', ')} têm regras de custo diferentes em countryRules`);
   return { country: countries.length === 1 ? countries[0] : null, countries, ...eff[0], problem: null };
@@ -110,7 +123,7 @@ const STALE_HOURS = 3;
 const TZ = config.appTz.replace(/[^A-Za-z0-9_/+-]/g, '');
 const HOUR = 3_600_000;
 
-type Action = 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause' | 'scale_duplicate';
+type Action = 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause' | 'scale_duplicate' | 'scale_winner';
 type Outcome = 'waiting' | 'ok' | 'acted' | 'suggested' | 'failed';
 interface Account { id: string; name: string; currency: string }
 
@@ -182,9 +195,12 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
   const cut = await costGuard(site, p, token, c, ctx.rules, live, life);
   if (cut) return cut;
   await markCheapCpc(site, c, ctx.rules, live, life);
+  const winner = await winnerGuard(site, p, account, token, c, ctx, live, life);
+  if (winner) return winner;
+  // 0.18.76: a cópia do criativo vencedor não conta como ação na original (não muda a janela de ROI dela)
   const last = await one<LastAction>(`
     SELECT action, status, created_at, budget_level, budget_object_id, budget_before_minor::text, budget_after_minor::text
-      FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND status IN ('ok', 'suggested') ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
+      FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND status IN ('ok', 'suggested') AND action <> 'scale_winner' ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
   const now = Date.now();
   // início da janela: última ação, ou o começo do primeiro dia com gasto (fuso do Pluto)
   const windowStart = last ? new Date(last.created_at)
@@ -282,7 +298,7 @@ async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Ac
   const next = Math.min(b.minor + Math.round(p.scaleStepBrl! * 100), maxMinor);
   const what = b.level === 'campaign' ? `da campanha "${c.name}" (CBO)` : `do conjunto "${b.name}"`;
   if (p.scaleMethod === 'duplicate') {
-    if (origin) return 'ok';   // cópias não geram cópias
+    if (origin || ctx.copyOf) return 'ok';   // cópias (inclusive as do criativo vencedor) não geram cópias
     const n = await one<{ n: number }>(`SELECT count(*)::int AS n FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND action = 'scale_duplicate'
         AND (status IN ('ok', 'suggested') OR (status = 'failed' AND error LIKE 'cópia % criada%'))`, [c.external_id]);   // cópia que ficou pausada por falha conta: não recria a cada hora
     if ((n?.n ?? 0) >= p.maxDuplicatesPerCampaign) {
@@ -352,6 +368,59 @@ async function costGuard(site: AgentSite, p: OptimizerParams, token: string, c: 
   return out.includes('failed') ? 'failed' : out.includes('acted') ? 'acted' : 'suggested';
 }
 
+/**
+ * 0.18.76 · Criativo vencedor: cada anúncio ativo com pelo menos winnerScale.minImpressions impressões acumuladas, CPC
+ * abaixo de winnerScale.maxCpcBrl e ROI (vida inteira) acima do ROI mínimo do site ganha uma cópia da campanha só com ele
+ * ativo. No máximo uma cópia por criativo; cópias não geram cópias. Devolve null quando nenhum criativo foi duplicado.
+ */
+async function winnerGuard(site: AgentSite, p: OptimizerParams, account: Account, token: string, c: Camp, ctx: CampCtx, ads: Ad[], life: Map<string, AdCost>): Promise<Outcome | null> {
+  const w = ctx.rules.winnerScale;
+  if (!w || ctx.copyOf || !ads.length || holdText(site.risk_holds)) return null;
+  // a receita do GAM chega com atraso: só julga o ROI depois de minHoursBeforeAction horas de campanha
+  const start = (await one<{ t: Date }>(`SELECT ($1::date::timestamp AT TIME ZONE '${TZ}') AS t`, [c.first_date]))!.t;
+  if ((Date.now() - new Date(start).getTime()) / HOUR < p.minHoursBeforeAction) return null;
+  const pre = ads.filter((a) => {
+    const x = life.get(a.id)!, cpc = cpcOf(x);
+    return x.impressions >= w.minImpressions && cpc != null && cpc < w.maxCpcBrl;
+  });
+  if (!pre.length) return null;
+  const to = today();
+  const perAd = await aggregate({ from: c.first_date!, to, domainIds: [site.domain_id], filter: null, groupBy: 'm.ad_id',
+    where: 'm.campaign_id = $5::bigint AND m.ad_id = ANY($6::bigint[])', params: [c.id, pre.map((a) => a.id)] });
+  const winners = pre.filter((a) => { const roi = perAd.get(a.id)?.roi; return roi != null && roi > site.min_roi_pct; });
+  if (!winners.length) return null;
+  // cópia que ficou pausada por falha também conta: não recria a cada hora
+  const done = new Set((await q<{ meta_ad_id: string }>(`
+    SELECT meta_ad_id FROM arb_optimizer_actions WHERE action = 'scale_winner' AND meta_ad_id = ANY($1::text[])
+       AND (status IN ('ok', 'suggested') OR (status = 'failed' AND error LIKE 'cópia % criada%'))`, [winners.map((a) => a.external_id)])).map((r) => r.meta_ad_id));
+  const todo = winners.filter((a) => !done.has(a.external_id));
+  if (!todo.length) return null;
+  if (p.winnerBudgetBrl != null && account.currency !== 'BRL') {
+    await agentEvent(site.id, 'optimizer', 'warn', `Criativo vencedor sem cópia: a conta ${account.name} está em ${account.currency} e winnerBudgetBrl da Skill é em R$.`, { dedupeKey: 'winner-currency', everyHours: 24 });
+    return null;
+  }
+
+  const out: Outcome[] = [];
+  for (const a of todo) {
+    const x = life.get(a.id)!, cpc = cpcOf(x)!, roi = perAd.get(a.id)!.roi!;
+    let b: Awaited<ReturnType<typeof adBudget>>;
+    try { b = await adBudget(token, c.external_id, a.external_id); } catch (e) { b = { error: toHttpError(e).message }; }
+    if ('error' in b) {
+      await agentEvent(site.id, 'optimizer', 'warn', `Criativo vencedor "${a.name}" (campanha "${c.name}") sem cópia de escala: ${b.error}`, { dedupeKey: `winner-budget:${a.external_id}`, everyHours: 24 });
+      continue;
+    }
+    const after = p.winnerBudgetBrl != null ? Math.round(p.winnerBudgetBrl * 100) : b.minor;
+    const level = b.level, adsetId = b.adsetId;
+    out.push(await act(site, p, token, { campaign: c, ad: a, action: 'scale_winner', objectId: a.external_id, body: {},
+      budget: { level, objectId: '', beforeMinor: b.minor, afterMinor: after },
+      exec: () => duplicateAdCampaign(token, c.external_id, adsetId, a.external_id, level, after === b.minor ? null : after),
+      reason: `Criativo vencedor: "${a.name}" com ${x.impressions} impressões acumuladas, CPC ${brl(cpc)} (abaixo de ${brl(w.maxCpcBrl)}${ctx.rules.country ? `, ${ctx.rules.country}` : ''}) e ROI ${pct(roi)} (acima do mínimo ${pct(site.min_roi_pct)}) desde ${c.first_date!.split('-').reverse().join('/')}: duplicar a campanha "${c.name}" só com este criativo ativo, com ${brl(after / 100)}/dia ${level === 'campaign' ? 'na campanha (CBO)' : 'no conjunto'}. A original segue como está.`,
+      metrics: { from: c.first_date, to, adImpressions: x.impressions, adLinkClicks: x.clicks, adSpendBrl: x.spend, adCpcBrl: cpc, adRoiPct: roi, minRoiPct: site.min_roi_pct, rule: w, countries: ctx.rules.countries } }));
+  }
+  if (!out.length) return null;
+  return out.includes('failed') ? 'failed' : out.includes('acted') ? 'acted' : 'suggested';
+}
+
 async function activeAds(c: Camp): Promise<Ad[]> {
   return q<Ad>(`
     SELECT a.id::text, a.external_id, a.name FROM ads a JOIN ad_groups g ON g.id = a.ad_group_id
@@ -369,10 +438,10 @@ async function adLifetime(site: AgentSite, c: Camp, ads: Ad[]): Promise<Map<stri
 }
 
 /** 0.18.65 · Países e URL da campanha (tarefa do Gestor de mídia; a cópia de escala usa a da original) e as regras dela. */
-interface CampCtx { rules: Rules; lpPath: string | null }
+interface CampCtx { rules: Rules; lpPath: string | null; /** ID Meta da original, quando a campanha é cópia de escala (0.18.76) */ copyOf: string | null }
 async function campaignContext(site: AgentSite, p: OptimizerParams, c: Camp): Promise<CampCtx> {
   const origin = await one<{ ext: string }>(`
-    SELECT meta_campaign_id AS ext FROM arb_optimizer_actions WHERE action = 'scale_duplicate' AND status = 'ok' AND budget_object_id = $1 ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
+    SELECT meta_campaign_id AS ext FROM arb_optimizer_actions WHERE action IN ('scale_duplicate', 'scale_winner') AND status = 'ok' AND budget_object_id = $1 ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
   const t = await one<{ rc: unknown; pc: unknown; lp_path: string | null; lp_url: string | null }>(`
     SELECT result->'countries' AS rc, payload->'countries' AS pc, payload->>'lpPath' AS lp_path, payload->>'lpUrl' AS lp_url
       FROM arb_tasks WHERE site_id = $1 AND result->>'metaCampaignId' = ANY($2::text[])
@@ -386,7 +455,7 @@ async function campaignContext(site: AgentSite, p: OptimizerParams, c: Camp): Pr
     await agentEvent(site.id, 'optimizer', 'warn', `Campanha "${c.name}": ${rules.problem}. Sem corte por custo e sem proteção do CPC barato nela (só a análise de ROI). Cadastre os valores do país no parâmetro countryRules da Skill Otimizador.`,
       { dedupeKey: `country-rules:${countries.join(',')}`, everyHours: 24 });
   }
-  return { rules, lpPath };
+  return { rules, lpPath, copyOf: origin?.ext ?? null };
 }
 
 /** 0.18.65 · Registra o primeiro momento em que o CPC (vida inteira) do anúncio ficou abaixo do valor do país. */
@@ -519,6 +588,46 @@ export async function duplicateCampaign(token: string, campaignId: string, level
   return copyId;
 }
 
+/** 0.18.76 · Onde está o orçamento diário que paga o anúncio: na campanha (CBO) ou no conjunto dele (ABO). */
+export async function adBudget(token: string, campaignId: string, adId: string): Promise<{ level: 'campaign' | 'adset'; adsetId: string; minor: number } | { error: string }> {
+  const ad = await graphGet<{ adset_id?: string }>(token, adId, { fields: 'adset_id' });
+  if (!ad.adset_id) return { error: 'a Meta não devolveu o conjunto do anúncio.' };
+  const camp = await graphGet<{ daily_budget?: string; lifetime_budget?: string }>(token, campaignId, { fields: 'daily_budget,lifetime_budget' });
+  if (Number(camp.daily_budget ?? 0) > 0) return { level: 'campaign', adsetId: ad.adset_id, minor: Number(camp.daily_budget) };
+  if (Number(camp.lifetime_budget ?? 0) > 0) return { error: 'a campanha usa orçamento total (vitalício), e a escala só trata orçamento diário.' };
+  const set = await graphGet<{ daily_budget?: string }>(token, ad.adset_id, { fields: 'daily_budget' });
+  if (Number(set.daily_budget ?? 0) > 0) return { level: 'adset', adsetId: ad.adset_id, minor: Number(set.daily_budget) };
+  return { error: 'não achei orçamento diário na campanha nem no conjunto do anúncio.' };
+}
+
+/**
+ * 0.18.76 · Cópia da campanha só com o criativo vencedor (exportada para o teste contra a Meta); devolve o ID da cópia.
+ * Monta nível a nível, como duplicateCampaign: campanha (pausada) → só o conjunto do anúncio → só o anúncio, os dois
+ * ativos. Com budgetMinor, o orçamento novo vai para a campanha (CBO) ou para o conjunto copiado (ABO); sem ele, a cópia
+ * fica com o orçamento da original. A cópia só é ativada no fim, se a original estiver ativa. Falha no caminho: a cópia
+ * fica pausada e o erro sobe com o ID dela.
+ */
+export async function duplicateAdCampaign(token: string, campaignId: string, adsetId: string, adId: string, level: 'campaign' | 'adset', budgetMinor: number | null): Promise<string> {
+  const orig = await graphGet<{ status?: string }>(token, campaignId, { fields: 'status' });
+  const r = await graphPost<{ copied_campaign_id?: string }>(token, `${campaignId}/copies`, {
+    deep_copy: false, status_option: 'PAUSED', rename_options: { rename_strategy: 'ONLY_TOP_LEVEL_RENAME', rename_suffix: ' · Escala criativo' },
+  });
+  const copyId = r.copied_campaign_id;
+  if (!copyId) throw new Error('a Meta não devolveu o ID da campanha copiada');
+  const active = { status_option: 'ACTIVE', rename_options: { rename_strategy: 'NO_RENAME' } };
+  try {
+    const s = await graphPost<{ copied_adset_id?: string }>(token, `${adsetId}/copies`, { campaign_id: copyId, deep_copy: false, ...active });
+    if (!s.copied_adset_id) throw new Error(`a Meta não devolveu o ID da cópia do conjunto ${adsetId}`);
+    await graphPost(token, `${adId}/copies`, { adset_id: s.copied_adset_id, ...active });
+    if (budgetMinor != null) await graphPost(token, level === 'campaign' ? copyId : s.copied_adset_id, { daily_budget: budgetMinor });
+    if (orig.status === 'ACTIVE') await graphPost(token, copyId, { status: 'ACTIVE' });
+  } catch (e) {
+    await graphPost(token, copyId, { status: 'PAUSED' }).catch(() => {});
+    throw new Error(`cópia ${copyId} criada, mas não foi concluída (${errText(e)}); a cópia foi pausada e conta como a cópia deste criativo`);
+  }
+  return copyId;
+}
+
 interface ActInput {
   campaign: Camp; ad: Ad | null; action: Action; objectId: string; body: Record<string, unknown>; reason: string; metrics: Record<string, unknown>;
   budget?: { level: 'campaign' | 'adset'; objectId: string; beforeMinor: number; afterMinor: number };
@@ -533,6 +642,7 @@ const ACTION_TEXT: Record<Action, [done: string, verb: string]> = {
   scale_revert: ['Orçamento de volta ao patamar anterior', 'voltar o orçamento'],
   scale_pause: ['Escala pausada', 'pausar o que foi escalado'],
   scale_duplicate: ['Campanha duplicada para escala', 'duplicar a campanha'],
+  scale_winner: ['Criativo vencedor duplicado para escala', 'duplicar a campanha com o criativo vencedor'],
 };
 
 async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInput): Promise<'acted' | 'suggested' | 'failed'> {
@@ -567,7 +677,7 @@ async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInp
   }
   await record('ok', null);
   if (x.action !== 'pause_ad') await notify(site.id, 'optimizer', 'info', `${done}: ${site.hostname}`, x.reason).catch(() => {});
-  const extra = x.action === 'scale_duplicate' && x.budget?.objectId ? ` Cópia criada: campanha ${x.budget.objectId}.` : '';
+  const extra = (x.action === 'scale_duplicate' || x.action === 'scale_winner') && x.budget?.objectId ? ` Cópia criada: campanha ${x.budget.objectId}.` : '';
   await agentEvent(site.id, 'optimizer', 'action', `${done}: ${x.reason}${extra}`, { data: x.metrics });
   return 'acted';
 }

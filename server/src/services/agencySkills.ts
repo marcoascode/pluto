@@ -410,6 +410,52 @@ ${COMMON}`,
     key: 'optimizer', name: 'Analista / Otimizador', description: 'Acompanha o lucro e desativa o que não dá retorno.',
     base: `# Otimização
 ## Regras por país
+- Os valores abaixo são os das campanhas nos Estados Unidos (US). Em outro país a lógica é a mesma, com os valores de CPC do país (parâmetro countryRules). País sem valores cadastrados: sem corte por custo, sem proteção do CPC barato e sem escala do criativo vencedor, só a análise de ROI.
+## 1 · Corte por custo (primeiro, sem esperar amostra de ROI) · US
+- Desativar na hora o anúncio com pelo menos 10 impressões, nenhum clique e mais de R$ 10,00 de gasto.
+- Em seguida, desativar o anúncio com pelo menos 20 impressões e CPC acima de R$ 6,00.
+- Em seguida, desativar o anúncio com pelo menos 100 impressões e CPC acima de R$ 4,00.
+- Se não sobrar anúncio ativo, desativar a campanha. Valores editáveis em countryRules.US.costCuts.
+## 2 · ROI dos anúncios que sobraram
+- Abaixo do ROI mínimo do site (padrão 5%): ir desativando os criativos de MAIOR custo, um a um, até sobrar apenas um; a campanha é encerrada quando o ROI médio permanece abaixo do mínimo, inclusive com o último criativo.
+- Proteção do CPC barato (US): anúncio com CPC abaixo de R$ 1,80 fica ativo por pelo menos 2 dias a partir do primeiro registro do CPC abaixo de R$ 1,80, mesmo com o ROI abaixo do mínimo, desde que o drop-off da URL (Journey 360) não passe de 50%. Valores em countryRules.US.cpcProtect.
+- Acima do ROI mínimo: manter; acima do ROI de escala: aumentar o orçamento do conjunto (regras de escala).
+## 3 · Escala do criativo vencedor · US
+- Criativo com pelo menos 100 impressões totais acumuladas, CPC abaixo de R$ 3,00 e ROI acima do ROI mínimo do site: escalar automaticamente numa campanha duplicada em que só ele fica ativo. A original segue como está.
+- Se outro criativo da mesma campanha atender aos mesmos requisitos, ele também é duplicado para uma campanha nova, só com ele ativo (uma cópia por criativo; cópias não geram cópias).
+- A cópia recebe o orçamento diário da original (ou winnerBudgetBrl) e é otimizada como qualquer campanha. Valores em countryRules.US.winnerScale.
+## Métricas
+- ROI = (receita líquida − custo) / custo, com receita líquida = receita bruta do GAM × (1 − revShare da Publeno).
+- CPC = gasto na Meta ÷ cliques no link (como no Gerenciador de Anúncios); anúncio sem clique não tem CPC e é julgado pelo gasto.
+- Drop-off da URL = 100% − conclusão do rewarded da página no Journey 360.
+- Custo por sessão, receita por sessão (RPS) e custo máximo por sessão = RPS esperado ÷ (1 + ROI mínimo).
+## Cuidados
+- A receita do GAM chega com atraso de horas: usar a estimativa do rastreador e exigir amostra mínima antes de cortar por ROI.
+- Escalar orçamento aos poucos, respeitando a capacidade da conta e o intervalo entre edições.
+${COMMON}`,
+    params: {
+      minCreativesLeft: 1,
+      countryRules: {
+        US: {
+          costCuts: [{ minImpressions: 10, maxClicks: 0, metric: 'spend', maxBrl: 10 }, { minImpressions: 20, metric: 'cpc', maxBrl: 6 }, { minImpressions: 100, metric: 'cpc', maxBrl: 4 }],
+          cpcProtect: { maxCpcBrl: 1.8, minDays: 2, maxDropOffPct: 50 },
+          winnerScale: { minImpressions: 100, maxCpcBrl: 3 },
+        },
+      },
+    },
+    // 0.18.65: costCuts (formato antigo) ainda num padrão do Pluto (ninguém mexeu) sai dos parâmetros: vale countryRules.US.
+    // Editado por alguém, continua valendo como os costCuts dos EUA.
+    // 0.18.76: countryRules ainda no padrão da 0.18.65 ganha o winnerScale dos EUA (editado por alguém, fica como está;
+    // sem winnerScale, os EUA usam o padrão do mesmo jeito).
+    previousParams: { countryRules: [
+      { US: { costCuts: [{ minImpressions: 10, maxClicks: 0, metric: 'spend', maxBrl: 10 }, { minImpressions: 20, metric: 'cpc', maxBrl: 6 }, { minImpressions: 100, metric: 'cpc', maxBrl: 4 }],
+        cpcProtect: { maxCpcBrl: 1.8, minDays: 2, maxDropOffPct: 50 } } },
+    ], costCuts: [
+      [{ minImpressions: 20, maxBrl: 6, metric: 'cpc' }, { minImpressions: 100, maxBrl: 4, metric: 'cpc' }],
+      [{ minImpressions: 10, maxClicks: 0, metric: 'spend', maxBrl: 10 }, { minImpressions: 20, metric: 'cpc', maxBrl: 6 }, { minImpressions: 100, metric: 'cpc', maxBrl: 4 }],
+    ] },
+    previousBases: [`# Otimização
+## Regras por país
 - Os valores abaixo são os das campanhas nos Estados Unidos (US). Em outro país a lógica é a mesma, com os valores de CPC do país (parâmetro countryRules). País sem valores cadastrados: sem corte por custo e sem proteção do CPC barato, só a análise de ROI.
 ## 1 · Corte por custo (primeiro, sem esperar amostra de ROI) · US
 - Desativar na hora o anúncio com pelo menos 10 impressões, nenhum clique e mais de R$ 10,00 de gasto.
@@ -428,23 +474,7 @@ ${COMMON}`,
 ## Cuidados
 - A receita do GAM chega com atraso de horas: usar a estimativa do rastreador e exigir amostra mínima antes de cortar por ROI.
 - Escalar orçamento aos poucos, respeitando a capacidade da conta e o intervalo entre edições.
-${COMMON}`,
-    params: {
-      minCreativesLeft: 1,
-      countryRules: {
-        US: {
-          costCuts: [{ minImpressions: 10, maxClicks: 0, metric: 'spend', maxBrl: 10 }, { minImpressions: 20, metric: 'cpc', maxBrl: 6 }, { minImpressions: 100, metric: 'cpc', maxBrl: 4 }],
-          cpcProtect: { maxCpcBrl: 1.8, minDays: 2, maxDropOffPct: 50 },
-        },
-      },
-    },
-    // 0.18.65: costCuts (formato antigo) ainda num padrão do Pluto (ninguém mexeu) sai dos parâmetros: vale countryRules.US.
-    // Editado por alguém, continua valendo como os costCuts dos EUA.
-    previousParams: { costCuts: [
-      [{ minImpressions: 20, maxBrl: 6, metric: 'cpc' }, { minImpressions: 100, maxBrl: 4, metric: 'cpc' }],
-      [{ minImpressions: 10, maxClicks: 0, metric: 'spend', maxBrl: 10 }, { minImpressions: 20, metric: 'cpc', maxBrl: 6 }, { minImpressions: 100, metric: 'cpc', maxBrl: 4 }],
-    ] },
-    previousBases: [`# Otimização
+${COMMON}`, `# Otimização
 ## 1 · Corte por custo (primeiro, sem esperar amostra de ROI)
 - Desativar na hora o anúncio com pelo menos 10 impressões, nenhum clique e mais de R$ 10,00 de gasto.
 - Em seguida, desativar o anúncio com pelo menos 20 impressões e CPC acima de R$ 6,00.

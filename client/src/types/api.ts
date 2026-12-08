@@ -1057,7 +1057,7 @@ export interface ArbTask {
 }
 export interface ArbAgentEvent { id: string; agent: 'orchestrator' | 'optimizer' | 'media-buyer' | 'risk-guardian' | 'content'; level: 'info' | 'action' | 'warn' | 'error'; message: string; createdAt: string }
 export interface ArbOptimizerAction {
-  id: string; action: 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause' | 'scale_duplicate'; mode: 'auto' | 'suggest'; status: 'ok' | 'failed' | 'suggested'; reason: string;
+  id: string; action: 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause' | 'scale_duplicate' | 'scale_winner'; mode: 'auto' | 'suggest'; status: 'ok' | 'failed' | 'suggested'; reason: string;
   metrics: Record<string, unknown>; error: string | null; metaCampaignId: string; metaAdId: string | null; createdAt: string;
 }
 export interface ArbAgentJob { id: 'agency.orchestrator' | 'agency.optimizer' | 'agency.media-buyer' | 'agency.risk-guardian' | 'agency.content'; label: string; enabled: boolean; everyMinutes: number; lastRunAt: string | null; lastStatus: string | null; nextRunAt: string | null; lastMessage: string | null }
