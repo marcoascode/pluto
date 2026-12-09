@@ -32,6 +32,7 @@ import { agentEvent, notify } from './agencyAgents.js';
 import { pushBlock, publenoSyncMode } from './publenoRewarded.js';
 import { checkBlock, lpOf, parseConfig, toPublenoValues, TRIGGER_LABEL, type BlockConfig, type Trigger } from './rewardedBlock.js';
 import { generateBlock, generateVariants } from './rewardedBlockAi.js';
+import { LEGACY_VARIANT_SQL } from './lpTests.js';
 import { AB_TRIGGERS, evaluateTest, recordDecision, testDefaults, type ArmResult, type TestRow } from './rewardedTests.js';
 import { publenoDomainId, publenoTool, publenoWriteTool } from './sync/publenoMcp.js';
 
@@ -324,14 +325,33 @@ async function aggregate(testId: string, triggers: Trigger[]) {
  * estrutura, posição, ícone) divididas entre os formatos, até armsPerLp. O bloco do outro formato, se estiver ligado na
  * Publeno, é desligado (dois blocos na mesma página misturariam as versões).
  */
-async function prepareLp(site: { id: string; hostname: string }, triggers: Trigger[], ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number): Promise<RunArm[]> {
+async function prepareLp(site: { id: string; hostname: string }, triggers: Trigger[], ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number,
+  lpTestId: string | null = null): Promise<RunArm[]> {
   const lp = lpOf(ctrl.lp_url, site.hostname);
   const ctrlCfg = parseConfig(ctrl.config);
   const arms: RunArm[] = [{ name: `Atual · ${fmtName(ctrl.trigger)}`, trigger: ctrl.trigger, dims: [], hypothesis: 'Controle: o bloco ligado hoje.', config: ctrlCfg }];
   const others = triggers.filter((t) => AB_TRIGGERS.includes(t) && t !== ctrl.trigger);
   const bases: { trigger: Trigger; config: BlockConfig }[] = [{ trigger: ctrl.trigger, config: ctrlCfg }];
+  // 0.18.82 · teste de LP do modelo antigo (5 páginas): os blocos das páginas antigas (quiz de 2 e 3 perguntas, card)
+  // entram como versões, sem gastar IA; o card antigo também serve de base do outro formato
+  if (lpTestId) {
+    const old = await q<{ seq: number; trigger: Trigger; quiz_questions: number | null; config: unknown }>(`
+      SELECT v.seq, v.trigger, v.quiz_questions, b.config FROM arb_lp_variants v JOIN arb_rewarded_blocks b ON b.id = v.block_id
+       WHERE v.test_id = $1 AND ${LEGACY_VARIANT_SQL} AND v.trigger = ANY($2::text[]) ORDER BY v.seq`, [lpTestId, [...AB_TRIGGERS]]);
+    for (const o of old) {
+      if (arms.length >= armsPerLp) break;
+      const cfg = parseConfig(o.config);
+      if (cfg.trigger !== o.trigger || checkBlock(cfg).errors.length) continue;
+      const same = o.trigger === ctrl.trigger;
+      const label = o.trigger === 'quiz' ? (o.quiz_questions ? `Quiz de ${o.quiz_questions}p` : 'Quiz') : fmtName(o.trigger);
+      arms.push({ name: `${label} · página ${o.seq} antiga`, trigger: o.trigger, dims: same ? ['estrutura', 'copy'] : ['formato'],
+        hypothesis: `Bloco da página ${o.seq} do teste no modelo antigo, agora testado na LP original.`, config: cfg });
+      if (!same && !bases.some((b) => b.trigger === o.trigger)) bases.push({ trigger: o.trigger, config: cfg });
+    }
+  }
   for (const t of others) {
     if (arms.length >= armsPerLp) break;
+    if (bases.some((b) => b.trigger === t)) continue;
     const b = await one<{ id: string; config: unknown; publeno_state: string | null }>(
       `SELECT id::text, config, publeno_state FROM arb_rewarded_blocks WHERE site_id = $1 AND lp_path = $2 AND trigger = $3 AND status <> 'archived'`, [site.id, ctrl.lp_path, t]);
     let cfg = b ? parseConfig(b.config) : null;
@@ -447,7 +467,7 @@ async function lpTestsSetup(site: Site, budget: { left: number }) {
   for (const c of cands) {
     if (budget.left <= 0) return;
     try {
-      const runArms = await prepareLp(site, [...AB_TRIGGERS], c, c.cycle === 1 ? lpArms : armsPerLp);
+      const runArms = await prepareLp(site, [...AB_TRIGGERS], c, c.cycle === 1 ? lpArms : armsPerLp, c.cycle === 1 ? c.lp_test_id : null);
       await q(`INSERT INTO arb_rewarded_test_runs (lp_test_id, cycle, site_id, lp_path, lp_url, control_block_id, arms) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
         [c.lp_test_id, c.cycle, site.id, c.lp_path, c.lp_url, c.id, JSON.stringify(runArms)]);
       budget.left--;

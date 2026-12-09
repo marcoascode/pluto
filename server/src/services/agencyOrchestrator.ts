@@ -30,7 +30,7 @@ import { one, q } from '../db.js';
 import { addDays, today } from '../lib/dates.js';
 import { checklist } from './agencyChecks.js';
 import { activeSites, agentEvent, aiSpendThisMonth, brl, ddmm, skillParams, syncedMetaAccount, type AgentSite, holdText } from './agencyAgents.js';
-import { decideLpTests, variantLabel, weekday } from './lpTests.js';
+import { decideLpTests, LEGACY_VARIANT_SQL, variantLabel, weekday } from './lpTests.js';
 import type { JobResult } from './sync/index.js';
 
 export interface OrchestratorParams {
@@ -178,7 +178,7 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
             ON tk.kind = 'new_test' AND tk.payload->>'variantId' = v.id::text WHERE v.test_id = $1 AND tk.result ? 'metaCampaignId')
       SELECT v.id::text, v.seq, v.trigger, v.quiz_questions, v.lp_url, v.lp_path, v.campaigns, (v.status = 'launched') AS relaunch
         FROM arb_lp_variants v JOIN arb_rewarded_blocks b ON b.id = v.block_id
-       WHERE v.test_id = $1 AND b.status = 'active' AND v.retired_at IS NULL AND (
+       WHERE v.test_id = $1 AND b.status = 'active' AND v.retired_at IS NULL AND NOT ${LEGACY_VARIANT_SQL} AND (
          (v.status = 'created' AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = $1 AND r.status = 'preparing' AND v.seq = 1))
          OR (v.status = 'launched'
              AND EXISTS (SELECT 1 FROM arb_tasks tk JOIN arb_optimizer_actions x ON x.meta_campaign_id = tk.result->>'metaCampaignId'
@@ -190,7 +190,7 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
              AND NOT EXISTS (SELECT 1 FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.status IN ('pending', 'in_progress', 'review'))))
        ORDER BY (v.status = 'launched'), v.seq LIMIT 1`, [t.id]);
     if (!v) {
-      const pendingFirst = await one(`SELECT 1 FROM arb_lp_variants WHERE test_id = $1 AND status IN ('pending', 'created', 'failed') AND retired_at IS NULL LIMIT 1`, [t.id]);
+      const pendingFirst = await one(`SELECT 1 FROM arb_lp_variants v WHERE v.test_id = $1 AND v.status IN ('pending', 'created', 'failed') AND v.retired_at IS NULL AND NOT ${LEGACY_VARIANT_SQL} LIMIT 1`, [t.id]);
       if (pendingFirst) waiting.push(t.title);
       continue;
     }

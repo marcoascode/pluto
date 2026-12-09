@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.82
+- **Agência · testes de LP em andamento passam para o modelo novo**. As LPs que já estavam em teste no modelo de 5 páginas passam a usar o A/B da Publeno.
+  - **Páginas que continuam:** só a LP original e a página do Elemento próprio. As duas seguem com campanha, e o relançamento segue a regra de uma campanha por página.
+  - **Páginas antigas** (quiz de 2 e 3 perguntas e card, nas posições 3 a 5):
+    - não recebem campanha nova;
+    - as que ainda não tinham campanha saem do teste;
+    - as que têm campanha ativa ficam no ar até o Otimizador encerrá-la e então voltam a rascunho. O bloco é arquivado no Pluto e desligado na Publeno.
+  - **Blocos antigos no A/B:** os blocos dessas páginas viram versões do A/B da LP original no ciclo 1. Com a sequência padrão, as 4 versões são o quiz de 1 pergunta (controle), o card, o quiz de 2 e o de 3, sem custo de IA. Se faltar versão, a IA completa.
+  - Vale também para as LPs novas: o ciclo 1 aproveita blocos que já existam no teste antes de gerar versões com a IA.
+
 ## 0.18.81
 - **Agência · teste de LP com uma página só e o A/B da Publeno**. As 5 páginas iguais (uma por gatilho) saem: a LP nova é testada numa página única, e o bloco rewarded dela entra num experimento do A/B da Publeno.
   - **Ciclo 1 (LP nova, 7 dias):** o experimento tem 4 versões: o bloco no gatilho padrão (controle), o outro formato (quiz × card) e versões da IA que mudam copy, cores ou estrutura. A Publeno sorteia a versão de cada visitante na mesma página e na mesma campanha. O experimento encerra junto com a semana do teste e só aplica uma versão com a confiança mínima.
