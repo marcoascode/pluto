@@ -144,6 +144,8 @@ export const publenoApi = {
   saveConnection: (b: { token?: string; currency: 'USD' | 'BRL' }) => api.put<{ ok: true }>('/admin/publeno/connection', b),
   disconnect: () => api.del<void>('/admin/publeno/connection'),
   test: () => api.post<T.PublenoTestResponse>('/admin/publeno/test'),
+  pushes: () => api.get<{ pushes: T.PublenoPush[] }>('/admin/publeno/pushes'),
+  sendPush: (b: T.PublenoPushInput) => api.post<{ push: T.PublenoPush }>('/admin/publeno/pushes', b),
   setDomain: (id: string, b: { revenueSource: T.RevenueSource; revenueFrom?: string | null }) => api.put<{ ok: true; reprocessing: boolean }>(`/admin/publeno/domains/${encodeURIComponent(id)}`, b),
 };
 

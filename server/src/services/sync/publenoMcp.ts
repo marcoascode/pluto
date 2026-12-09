@@ -4,7 +4,8 @@
  * O MCP aceita o mesmo token da API (Integrações → Publeno) no header Authorization: Bearer. Leitura: Journey 360 (funil
  * do rewarded/quiz por página) e blocos de anúncio do domínio (list_ad_blocks). 0.18.77: a única ferramenta que grava
  * liberada para o servidor é upsert_ad_block (blocos rewarded das LPs, services/publenoRewarded.ts), sempre por
- * publenoWriteTool; as demais que gravam (push, regras de preço, Publeno Ads, apagar bloco) não são chamadas.
+ * publenoWriteTool; as demais que gravam (regras de preço, Publeno Ads, apagar bloco) não são chamadas. 0.18.84: create_push
+ * (web push para os inscritos dos sites) também é liberada, só por services/publenoPush.ts.
  *
  * Fluxo JSON-RPC: initialize → notifications/initialized → tools/call. A resposta pode vir como JSON ou como SSE
  * ("data: {...}"); as duas formas são aceitas.
@@ -18,8 +19,9 @@ const url = () => `${config.api.publeno}/api/mcp`;
 const READ_ONLY = new Set(['journey_domains', 'journey_overview', 'journey_articles', 'journey_article', 'list_domains', 'list_ad_blocks', 'get_ab_test', 'list_ab_tests']);
 /** 0.18.77 · ferramentas que gravam liberadas para o servidor (chamadas só por publenoWriteTool, com dry_run=false). */
 const WRITE = new Set(['upsert_ad_block', 'set_ab_test_status', 'apply_ab_test_winner']);
-/** 0.18.79 · grava só um rascunho de teste A/B (nada muda no site até o start): não tem dry_run. */
-const WRITE_NO_DRY_RUN = new Set(['create_ab_test']);
+/** 0.18.79 · grava só um rascunho de teste A/B (nada muda no site até o start): não tem dry_run.
+ *  0.18.84 · create_push também não tem dry_run: ENVIA de verdade (quem chama já confirmou com o SuperAdmin). */
+const WRITE_NO_DRY_RUN = new Set(['create_ab_test', 'create_push']);
 
 function parseBody(text: string): any {
   const t = text.trim();

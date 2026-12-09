@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.84
+- **Integrações → Publeno · Web push pela API**. Novo card **Web push** na tela da Publeno para enviar ou agendar notificações aos inscritos de push dos sites (ferramenta `create_push` do MCP da Publeno).
+  - **Quem envia:** só o SuperAdmin. Admin vê o histórico. Antes de enviar, uma confirmação mostra o push e os domínios: o envio é real e não pode ser desfeito.
+  - **Campos:** domínios (só os ligados à Publeno), título, texto (até 125 caracteres), link (https, de um dos domínios escolhidos), ícone, agendamento opcional (horário de Brasília) e validade com o aparelho off-line.
+  - **UTMs:** o link recebe `utm_source=publeno_push`, `utm_medium=push` e `utm_campaign=push-<id>` (sem trocar as que já existem), para a receita das visitas do push aparecer separada da mídia paga. Dá para desligar por envio.
+  - **Proteções:** o mesmo push para os mesmos domínios em menos de 10 minutos é recusado. Cada envio fica registrado com quem enviou, a situação (enviado, agendado ou falhou) e o erro da Publeno.
+  - **Migration 062:** tabela `publeno_pushes` (histórico e auditoria dos envios).
+
 ## 0.18.83
 - **Agência · A/B das LPs: ciclo 1 de 10 dias e ciclo 2 para as LPs já aprovadas**.
   - **Ciclo 1:** dura 10 dias a contar do início do experimento, e não mais só a semana do teste da LP. Ele segue mesmo depois que a LP é aprovada no 7º dia. Se a LP for descartada, expirar ou for cancelada, o ciclo 1 encerra antes. O novo parâmetro `test.lpAbDays` (de 3 a 28, padrão 10) define essa duração.
