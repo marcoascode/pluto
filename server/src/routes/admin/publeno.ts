@@ -8,6 +8,8 @@
  *  PUT    /admin/publeno/domains/:id           { revenueSource: 'gam' | 'publeno', revenueFrom?: 'YYYY-MM-DD' }
  *         Com revenueFrom no passado (até 90 dias), reprocessa a Publeno desde essa data só para o domínio.
  *  POST   /admin/integrations/publeno/sync     (rota genérica de integrations.ts) "Sincronizar agora"
+ *  GET    /admin/publeno/pushes                0.18.84 · histórico dos web pushes enviados pelo Pluto
+ *  POST   /admin/publeno/pushes                0.18.84 · envia/agenda um web push (só SuperAdmin; ENVIA de verdade)
  */
 import { Router } from 'express';
 import { z } from 'zod';
@@ -18,6 +20,7 @@ import { addDays, today } from '../../lib/dates.js';
 import { requireSuperAdmin } from '../../auth/session.js';
 import { adminScope } from '../../auth/scope.js';
 import { SyncError } from '../../services/sync/http.js';
+import { listPushes, sendPush } from '../../services/publenoPush.js';
 import { fetchPublenoDomains, fetchPublenoReport, linkPublenoDomains, publenoSettings, publenoToken, runPubleno } from '../../services/sync/publeno.js';
 
 export const publenoAdminRouter = Router();
@@ -103,4 +106,24 @@ publenoAdminRouter.put('/publeno/domains/:id', requireSuperAdmin, async (req, re
     run().catch((e) => console.error('[publeno] reprocesso do domínio', id, (e as Error).message));
   }
   res.json({ ok: true, reprocessing: !!(from && from < t) });
+});
+
+/* 0.18.84 · Web push da Publeno (create_push). Ver services/publenoPush.ts. */
+publenoAdminRouter.get('/publeno/pushes', async (_req, res) => {
+  res.json({ pushes: await listPushes(50) });
+});
+
+publenoAdminRouter.post('/publeno/pushes', requireSuperAdmin, async (req, res) => {
+  const b = parse(z.object({
+    domainIds: z.array(z.string().regex(/^\d+$/)).min(1).max(50),
+    title: z.string().trim().min(1).max(255),
+    body: z.string().trim().min(1).max(125),
+    link: z.string().trim().url(),
+    icon: z.string().trim().url().regex(/^https:\/\//, 'o ícone precisa ser https'),
+    scheduleAt: z.string().trim().regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/, 'use AAAA-MM-DD HH:MM').nullable().optional(),
+    ttlSeconds: z.number().int().min(0).max(2_419_200).nullable().optional(),
+    utm: z.boolean().default(true),
+  }), req.body);
+  const push = await sendPush(req.user!.id, b).catch((e) => { if (e instanceof SyncError) fail(e); throw e; });
+  res.status(201).json({ push });
 });

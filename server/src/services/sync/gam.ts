@@ -22,7 +22,7 @@ import { config } from '../../config.js';
 import { one, q } from '../../db.js';
 import { domainResolver, emptyFact, parseUrl, replaceFacts, revenueOwner, setAccountStatus, statusFromError, urlCache, type Fact } from './common.js';
 import { requestJson, sleep, SyncError } from './http.js';
-import { retentionChannel } from '../metrics.js';
+import { PUBLENO_PUSH_CAMPAIGN, PUBLENO_PUSH_SOURCE, retentionChannel } from '../metrics.js';
 import { trackerCarve } from '../tracker.js';
 import { normDevice, trackerShare, unitPathKeys, type ShareCell } from '../trackerShare.js';
 import { googleAccessToken } from './tokens.js';
@@ -725,6 +725,11 @@ async function runNetwork(net: { id: string; external_id: string; name: string }
       } else if (iCamp < 0) reason = 'gam_kv_not_configured';
       else if (domain.pending) reason = 'unknown_domain';
       else if (EMPTY.test(campVal)) reason = 'missing_campaign_id';
+      else if (PUBLENO_PUSH_CAMPAIGN.test(campVal)) {
+        // 0.18.85 · push da Publeno enviado pelo Pluto: retenção (Push), não campanha de anúncio
+        pre.push({ x, v: x.v, platform, campaignId, adGroupId, adId, reason: 'missing_campaign_id', utmSource: normSource(source) ?? PUBLENO_PUSH_SOURCE });
+        continue;
+      }
       else if (/[{}]/.test(campVal) || /[{}]/.test(content)) reason = 'invalid_utm';
       else {
         const a = attribute(idx, campVal, content, source);

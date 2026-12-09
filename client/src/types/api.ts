@@ -570,6 +570,27 @@ export interface PublenoTestResponse {
   keyValues: { rows: number; fields: string[]; sample: Record<string, unknown>[] };
 }
 
+/* ---------- 0.18.84 · Web push da Publeno ---------- */
+export type PublenoPushStatus = 'sending' | 'sent' | 'scheduled' | 'failed';
+export interface PublenoPush {
+  id: string;
+  createdBy: string | null;
+  domains: string[]; // hostnames
+  title: string;
+  body: string;
+  link: string; // com as UTMs acrescentadas pelo Pluto
+  icon: string;
+  ttlSeconds: number | null;
+  scheduleAt: string | null; // "YYYY-MM-DD HH:MM" (Brasília); vazio = imediato
+  status: PublenoPushStatus;
+  error: string | null;
+  createdAt: string;
+}
+export interface PublenoPushInput {
+  domainIds: string[]; title: string; body: string; link: string; icon: string;
+  scheduleAt?: string | null; ttlSeconds?: number | null; utm?: boolean;
+}
+
 export interface OAuthStartResponse {
   authorizeUrl: string; // o front redireciona o navegador para cá
 }

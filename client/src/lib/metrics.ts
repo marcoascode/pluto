@@ -72,7 +72,7 @@ export const METRIC_DEFS: Record<MetricKey, { label: string; kind: Kind; hint?: 
   adRequests: { label: 'Ad Requests', kind: 'int' },
   // Retenção (utm_source de push / WhatsApp colocado à mão nos links de retenção)
   retentionRevenue: { label: 'Retenção', kind: 'money', hint: 'Receita com utm_source de retenção (Push, WhatsApp e outros)' },
-  pushRevenue: { label: 'Retenção Push', kind: 'money', hint: 'utm_source=pushalert ou terminando em push' },
+  pushRevenue: { label: 'Retenção Push', kind: 'money', hint: 'utm_source=pushalert ou terminando em push (inclui os pushes da Publeno enviados pelo Pluto)' },
   whatsappRevenue: { label: 'Retenção WhatsApp', kind: 'money', hint: 'utm_source terminando em wpp ou whatsapp' },
   // ROI por dia (sempre na ponta direita)
   r0: { label: 'ROI Hoje', kind: 'chip' }, r1: { label: 'ROI D-1', kind: 'chip' }, r2: { label: 'ROI D-2', kind: 'chip' }, r3: { label: 'ROI D-3', kind: 'chip' },

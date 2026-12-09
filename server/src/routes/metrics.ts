@@ -10,7 +10,7 @@ import { addDays, isIsoDate, lastMonths, monthBounds, today } from '../lib/dates
 import { requireCap } from '../auth/session.js';
 import { isAdminRole } from '../auth/permissions.js';
 import { allowedDomains, canSeeCampaign, scope, type RowFilter, type Scope } from '../auth/scope.js';
-import { AD_SOURCES, aggregate, retentionChannel, roiDays, total, toMetrics, type Metrics } from '../services/metrics.js';
+import { AD_SOURCES, aggregate, PUBLENO_PUSH_SOURCE, retentionChannel, roiDays, total, toMetrics, type Metrics } from '../services/metrics.js';
 import * as fx from '../services/fx.js';
 import { utmTemplates } from '../services/utm.js';
 import { gadsColumns } from '../services/googleAdsEdit.js';
@@ -214,7 +214,9 @@ export const ORIGIN_SQL = `CASE WHEN m.utm_source IS NOT NULL AND m.utm_source !
 const ORIGIN = z.string().regex(/^(google|meta|none|utm:[a-z0-9_.-]{1,40})$/);
 const RANK = { google: 0, meta: 1, retention: 2, none: 3 } as const;
 const CHANNEL = { push: 'Push', whatsapp: 'WhatsApp', other: 'Retenção' } as const;
-const originLabel = (k: string) => (k === 'google' ? 'Google Ads' : k === 'meta' ? 'Meta Ads' : k === 'none' ? 'Sem origem' : `${CHANNEL[retentionChannel(k.slice(4)) ?? 'other']} · ${k.slice(4)}`);
+const originLabel = (k: string) => (k === 'google' ? 'Google Ads' : k === 'meta' ? 'Meta Ads' : k === 'none' ? 'Sem origem'
+  : k === `utm:${PUBLENO_PUSH_SOURCE}` ? 'Push · Publeno'   // 0.18.85: pushes enviados pelo Pluto (Integrações → Publeno)
+  : `${CHANNEL[retentionChannel(k.slice(4)) ?? 'other']} · ${k.slice(4)}`);
 
 metricsRouter.get('/urls', requireCap('urls.view'), async (req, res) => {
   const p = period(req);

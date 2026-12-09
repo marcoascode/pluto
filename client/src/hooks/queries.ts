@@ -85,6 +85,7 @@ export function useUsers() { return useQuery({ queryKey: qk.users, queryFn: admi
 export function usePermissions() { return useQuery({ queryKey: qk.permissions, queryFn: adminApi.permissions }); }
 export function useIntegrationAccounts(p: Provider) { return useQuery({ queryKey: qk.accounts(p), queryFn: () => integrationsApi.accounts(p) }); }
 export function usePublenoStatus() { return useQuery({ queryKey: qk.publeno, queryFn: publenoApi.status }); }
+export function usePublenoPushes() { return useQuery({ queryKey: qk.publenoPushes, queryFn: publenoApi.pushes }); }
 export function useSyncSettings() { return useQuery({ queryKey: qk.syncSettings, queryFn: integrationsApi.syncSettings }); }
 export function useAdminMutation<A, R>(fn: (a: A) => Promise<R>, invalidate: readonly (readonly unknown[])[]) {
   const qc = useQueryClient();

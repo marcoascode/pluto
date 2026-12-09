@@ -25,7 +25,8 @@ import { one, q } from '../../db.js';
 import { decrypt } from '../../lib/crypto.js';
 import { addDays } from '../../lib/dates.js';
 import { domainResolver, emptyFact, normHost, replaceFacts, revenueOwner, urlCache, type DomainRow, type Fact } from './common.js';
-import { attribute, attributeContent, attributionIndex, EMPTY, urlPath } from './gam.js';
+import { attribute, attributeContent, attributionIndex, EMPTY, normSource, urlPath } from './gam.js';
+import { PUBLENO_PUSH_CAMPAIGN, PUBLENO_PUSH_SOURCE, retentionChannel } from '../metrics.js';
 import { requestJson, SyncError } from './http.js';
 import type { JobResult } from './index.js';
 
@@ -234,7 +235,7 @@ async function syncWindow(token: string, currency: 'USD' | 'BRL', w: { from: str
 
   const dims = ['date', 'idDomain', 'domain', 'country'];
   const tot = new Map<string, { day: string; d: DomainRow; cc: string; v: V }>();
-  const kv = new Map<string, { bucket: string; c: string; ct: string; v: V }>();
+  const kv = new Map<string, { bucket: string; c: string; ct: string; s: string; v: V }>();
   const pages = new Map<string, Map<string, V>>();
   const warns: string[] = [];
   let kvRows = 0, kvHasSessions = false;
@@ -250,8 +251,9 @@ async function syncWindow(token: string, currency: 'USD' | 'BRL', w: { from: str
       kvRows++;
       if (pick(x.f, 'session', 'sessions') !== undefined) kvHasSessions = true;
       const c = String(pick(x.f, 'utmcampaign', 'campaign') ?? '').trim(), ct = String(pick(x.f, 'utmcontent', 'content') ?? '').trim();
-      const k = `${x.bucket}\u0001${c}\u0001${ct}`;
-      const e = kv.get(k) ?? { bucket: x.bucket, c, ct, v: { ...ZERO } };
+      const s = String(pick(x.f, 'utmsource') ?? '').trim();   // 0.18.85: se a Publeno passar a mandar utm_source
+      const k = `${x.bucket}\u0001${c}\u0001${ct}\u0001${s}`;
+      const e = kv.get(k) ?? { bucket: x.bucket, c, ct, s, v: { ...ZERO } };
       add(e.v, x.v); kv.set(k, e);
       // balde só no relatório de key-values (o total veio vazio): o total passa a ser a soma dos key-values
       if (!tot.has(x.bucket)) tot.set(x.bucket, { day: x.day, d: x.d, cc: x.cc, v: { ...ZERO } });
@@ -272,14 +274,14 @@ async function syncWindow(token: string, currency: 'USD' | 'BRL', w: { from: str
     }
   }
   // buckets que só existiam no relatório de key-values: total = soma dos key-values
-  const kvBy = new Map<string, { c: string; ct: string; v: V }[]>();
+  const kvBy = new Map<string, { c: string; ct: string; s: string; v: V }[]>();
   for (const e of kv.values()) kvBy.set(e.bucket, [...(kvBy.get(e.bucket) ?? []), e]);
   for (const [b, t] of tot) if (KEYS.every((k) => !t.v[k])) for (const e of kvBy.get(b) ?? []) add(t.v, e.v);
 
-  type Pre = { b: string; day: string; d: DomainRow; cc: string; v: V; platform: Fact['platform']; campaignId: string | null; adGroupId: string | null; adId: string | null; reason: string | null };
+  type Pre = { b: string; day: string; d: DomainRow; cc: string; v: V; platform: Fact['platform']; campaignId: string | null; adGroupId: string | null; adId: string | null; reason: string | null; utmSource?: string | null };
   const pre: Pre[] = [];
   const stats = new Map<string, { host: string; rev: number; attr: number }>();
-  let sessions = 0;
+  let sessions = 0, pushRev = 0;
   for (const [b, t] of tot) {
     const own = revenueOwner(t.d, t.day);
     const list = kvBy.get(b) ?? [];
@@ -292,6 +294,14 @@ async function syncWindow(token: string, currency: 'USD' | 'BRL', w: { from: str
       for (const k of KEYS) { v[k] = Math.min(e.v[k] * scale[k], left[k]); left[k] = Math.max(0, left[k] - v[k]); }
       let platform: Fact['platform'] = 'none', campaignId: string | null = null, adGroupId: string | null = null, adId: string | null = null, reason: string | null = null;
       const noC = !e.c || EMPTY.test(e.c), noCt = !e.ct || EMPTY.test(e.ct);
+      // 0.18.85 · retenção: push enviado pelo Pluto (utm_campaign=push-<id>) ou utm_source de retenção sem campanha
+      const src = normSource(e.s);
+      const ret = PUBLENO_PUSH_CAMPAIGN.test(e.c) ? (src && retentionChannel(src) ? src : PUBLENO_PUSH_SOURCE) : noC && src && retentionChannel(src) ? src : null;
+      if (ret) {
+        pre.push({ b, day: t.day, d: t.d, cc: t.cc, v, platform: 'none', campaignId: null, adGroupId: null, adId: null, reason: 'missing_campaign_id', utmSource: ret });
+        if (retentionChannel(ret) === 'push') pushRev += v.revenueUsd;
+        continue;
+      }
       if (noC && noCt) reason = 'missing_campaign_id';
       else if (/[{}]/.test(e.c) || /[{}]/.test(e.ct)) reason = 'invalid_utm';
       else {
@@ -315,7 +325,7 @@ async function syncWindow(token: string, currency: 'USD' | 'BRL', w: { from: str
     const v = own === 'publeno' ? p.v : { ...ZERO, sessions: p.v.sessions };
     if (tiny(v)) continue;
     if (own === 'publeno' && p.campaignId) stats.get(p.d.id)!.attr += v.revenueUsd;
-    const base = { date: p.day, domainId: p.d.id, platform: p.platform, campaignId: p.campaignId, adGroupId: p.adGroupId, adId: p.adId, country: p.cc, reason: p.reason };
+    const base = { date: p.day, domainId: p.d.id, platform: p.platform, campaignId: p.campaignId, adGroupId: p.adGroupId, adId: p.adId, country: p.cc, reason: p.reason, utmSource: p.utmSource ?? null };
     const pg = own === 'publeno' ? pages.get(p.b) : undefined;
     const t = tot.get(p.b)!.v;
     if (!pg?.size) { facts.push(emptyFact({ ...base, ...v })); continue; }
@@ -347,6 +357,7 @@ async function syncWindow(token: string, currency: 'USD' | 'BRL', w: { from: str
     `${targets.size} domínio(s) · ${n} linhas`,
     owned.length ? `receita pela Publeno ${usd(totRev)}, ${totRev > 0 ? Math.round((totAttr / totRev) * 100) : 0}% com campanha (${owned.slice(0, 4).map((s) => `${s.host} ${s.rev > 0 ? Math.round((s.attr / s.rev) * 100) : 0}%`).join(', ')})` : 'receita: todos os domínios ainda pelo Ad Manager (só sessões)',
     `${Math.round(sessions).toLocaleString('pt-BR')} sessões${kvRows && !kvHasSessions ? ' (sem divisão por campanha)' : ''}`,
+    ...(pushRev > 0.005 ? [`push ${usd(pushRev)}`] : []),
     ...warns,
   ].join(' · ');
   return { skipped: false, warn: warns.length > 0, message };

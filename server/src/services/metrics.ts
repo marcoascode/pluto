@@ -47,6 +47,11 @@ export const AD_SOURCES = 'google|gads|adwords|cpc|ppc|fb|facebook|ig|instagram|
 export const RET_SQL = `(m.utm_source IS NOT NULL AND m.utm_source !~ '^(${AD_SOURCES})$')`;
 export const PUSH_SQL = `(m.utm_source ~ '^pushalert|push$')`;
 export const WPP_SQL = `(m.utm_source ~ '(wpp|whatsapp)$')`;
+/** 0.18.85 · Web push da Publeno enviado pelo Pluto: o link leva utm_source=publeno_push (canal Push, termina em "push")
+ *  e utm_campaign=push-<id do envio>. A Publeno só repassa utm_campaign/utm_content nos key-values, então a campanha
+ *  push-<id> também identifica o push (vira retenção, e não "campanha não encontrada"). */
+export const PUBLENO_PUSH_SOURCE = 'publeno_push';
+export const PUBLENO_PUSH_CAMPAIGN = /^push-\d+$/i;
 /** Canal de retenção de um utm_source (mesma regra do SQL). */
 export const retentionChannel = (s: string | null | undefined): 'push' | 'whatsapp' | 'other' | null => {
   if (!s || new RegExp(`^(${AD_SOURCES})$`).test(s)) return null;

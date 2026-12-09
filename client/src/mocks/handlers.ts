@@ -38,6 +38,7 @@ let GESTOR_CAPS: T.Capability[] = CAPS.filter((c) => !c.adminOnly).map((c) => c.
 let GERENTE_CAPS: T.Capability[] = CAPS.filter((c) => !c.adminOnly).map((c) => c.key);
 const isAdm = (u: T.User) => u.role === 'admin' || u.role === 'superadmin';
 const capsOf = (u: T.User): T.Capability[] => (u.role === 'superadmin' ? CAPS.map((c) => c.key) : u.role === 'admin' ? CAPS.filter((c) => !c.superAdminOnly).map((c) => c.key) : u.role === 'gerente' ? GERENTE_CAPS : GESTOR_CAPS);
+const PUSHES: T.PublenoPush[] = [];
 const onlySuper = (u: T.User) => { if (u.role !== 'superadmin') throw new ApiError(403, 'superadmin_only', 'Só o SuperAdmin pode conectar integrações e mudar a frequência de sincronização.'); };
 const need = (u: T.User, cap: T.Capability) => { if (!capsOf(u).includes(cap)) throw new ApiError(403, 'forbidden_module', 'Este módulo não está liberado para o seu usuário.'); };
 const pub = (u: (typeof USERS)[number]): T.User => { const { password: _p, ...rest } = u; return { ...rest, permissions: capsOf(u) }; };
@@ -350,6 +351,12 @@ export async function mockRequest<R>(method: string, path: string, query: Record
   if (path === '/admin/publeno') return out<T.PublenoStatus>({ connected: true, tokenHint: '…a1b2', status: 'ok', lastSyncAt: new Date(now - 20 * 60_000).toISOString(), connectedAt: null, currency: 'USD',
     domains: DOMAINS.filter((d) => d.active).slice(0, 3).map((d, i) => ({ id: String(i + 1), hostname: d.hostname, publenoId: String(100 + i), revenueSource: 'gam' as const, revenueFrom: null, lastData: DATES[0] })) });
   if (path === '/admin/publeno/connection' || path.startsWith('/admin/publeno/domains/')) { onlySuper(u); return out({ ok: true, reprocessing: false }); }
+  // 0.18.84 · web push da Publeno (mock: guarda em memória)
+  if (path === '/admin/publeno/pushes' && method === 'GET') return out({ pushes: PUSHES });
+  if (path === '/admin/publeno/pushes' && method === 'POST') { onlySuper(u);
+    const p: T.PublenoPush = { id: String(PUSHES.length + 1), createdBy: u.name, domains: DOMAINS.filter((d) => d.active).slice(0, 3).filter((_, i) => b.domainIds.includes(String(i + 1))).map((d) => d.hostname),
+      title: b.title, body: b.body, link: b.link, icon: b.icon, ttlSeconds: b.ttlSeconds ?? null, scheduleAt: b.scheduleAt ?? null, status: b.scheduleAt ? 'scheduled' : 'sent', error: null, createdAt: new Date().toISOString() };
+    PUSHES.unshift(p); return out({ push: p }); }
   if (path === '/admin/publeno/test') return out<T.PublenoTestResponse>({ day: DATES[1], domains: 3, linked: 3, unmatched: [], base: { rows: 0, fields: [], sample: [] }, keyValues: { rows: 0, fields: [], sample: [] } });
   if (path === '/admin/sync-settings') return out({ settings: SYNC });
   m = path.match(/^\/admin\/sync-settings\/(.+)$/);
