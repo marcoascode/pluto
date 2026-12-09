@@ -312,7 +312,8 @@ export const agencyApi = {
   rerunTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/rerun`, {}),
   runAgent: (job: T.ArbAgentJob['id']) => api.post<{ status: 'started' | 'queued' }>('/agency/agents/run', { job }),
   /* 0.18.86 · Fluxo de boas-vindas e Opt-in personalizado do web push (publicação manual na Publeno) */
-  pushAssets: (siteId: string) => api.get<{ assets: T.ArbPushAsset[] }>(`/agency/sites/${siteId}/push`),
+  pushAssets: (siteId: string) => api.get<{ assets: T.ArbPushAsset[]; linkExclusions: string[] }>(`/agency/sites/${siteId}/push`),
+  savePushSettings: (a: { siteId: string; linkExclusions: string[] }) => api.put<{ linkExclusions: string[] }>(`/agency/sites/${a.siteId}/push/settings`, { linkExclusions: a.linkExclusions }),
   createPushAsset: (a: { siteId: string; kind: T.ArbPushKind }) => api.post<T.ArbPushAsset>(`/agency/sites/${a.siteId}/push`, { kind: a.kind }),
   generatePushAsset: (a: { siteId: string; kind: T.ArbPushKind; url?: string; notes?: string; messages?: number }) => { const { siteId, ...b } = a; return api.post<T.ArbPushAsset>(`/agency/sites/${siteId}/push/generate`, b, { timeoutMs: 180_000 }); },
   savePushAsset: (a: { id: string; name: string; config: T.ArbWelcomeConfig | T.ArbOptinConfig }) => api.put<T.ArbPushAsset>(`/agency/push/${a.id}`, { name: a.name, config: a.config }),

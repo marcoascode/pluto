@@ -49,12 +49,36 @@ export function AgencyPushTab({ siteId, hostname }: { siteId: string; hostname: 
         A API da Publeno só envia pushes avulsos (Integrações → Publeno → Web push). O <b>Fluxo de boas-vindas</b> e o <b>Opt-in personalizado</b> são configurados
         à mão no painel da Publeno → <b>Web push</b>: gere o rascunho aqui, copie campo a campo pela aba <b>Copiar para a Publeno</b> e marque <b>Publicado</b>.
       </Alert>
+      <ExclusionsCard key={data.linkExclusions.join(',')} siteId={siteId} value={data.linkExclusions} canEdit={isSuperAdmin} onMsg={setMsg} />
       {(['welcome', 'optin'] as const).map((k) => (
         <KindCard key={k} kind={k} siteId={siteId} assets={data.assets.filter((a) => a.kind === k)} canEdit={isSuperAdmin} onOpen={setOpen} onMsg={setMsg} />
       ))}
       {current && <AssetDialog key={current.id + current.updatedAt} asset={current} siteId={siteId} hostname={hostname} canEdit={isSuperAdmin} onClose={() => setOpen(null)} onMsg={setMsg} />}
       <Snackbar open={!!msg} autoHideDuration={4000} onClose={() => setMsg('')} message={msg} anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }} />
     </Stack>
+  );
+}
+
+/** 0.18.87 · categorias (slug do WordPress, com as subcategorias) e trechos de caminho que os links do push não usam. */
+function ExclusionsCard({ siteId, value, canEdit, onMsg }: { siteId: string; value: string[]; canEdit: boolean; onMsg: (m: string) => void }) {
+  const [v, setV] = useState(value.join(', '));
+  const save = useAdminMutation((list: string[]) => agencyApi.savePushSettings({ siteId, linkExclusions: list }), [qk.agencyPush(siteId)]);
+  const list = v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+  const dirty = list.join(',') !== value.join(',');
+  return (
+    <Card>
+      <CardHeader title="Links que o push não usa" subheader="Slugs de categorias do WordPress (valem também para as subcategorias) ou trechos do caminho. Ex.: united-states para não mandar push para vagas que expiram. Vale para a IA e para os avisos." />
+      <CardContent sx={{ pt: 0 }}>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+          <TextField fullWidth size="small" label="Categorias / caminhos (separe por vírgula)" placeholder="united-states" value={v} disabled={!canEdit} onChange={(e) => setV(e.target.value)} />
+          {canEdit && <Button variant="contained" disabled={!dirty || save.isPending}
+            onClick={() => save.mutate(list, { onSuccess: () => onMsg('Lista salva.'), onError: (e) => onMsg(errMsg(e, 'Não foi possível salvar.')) })}>Salvar</Button>}
+        </Stack>
+        <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.75 }}>
+          Com o WordPress do site cadastrado (Configuração do site), a IA só recebe páginas e posts publicados fora dessas categorias. Sem ele, só links com o trecho no caminho são bloqueados.
+        </Typography>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -117,7 +141,7 @@ function GenerateDialog({ kind, siteId, onClose, onDone, onMsg }: { kind: ArbPus
           <TextField size="small" label="Página de referência (opcional)" placeholder="https://… (vazio = página inicial)" value={url} onChange={(e) => setUrl(e.target.value)}
             helperText={kind === 'welcome' ? 'A IA lê a página e escolhe os links das mensagens entre ela e os links internos dela.' : 'A IA lê a página para falar do conteúdo do site.'} />
           {kind === 'welcome' && <TextField size="small" type="number" label="Mensagens" value={n} onChange={(e) => setN(Math.min(10, Math.max(2, Number(e.target.value) || 2)))} slotProps={{ htmlInput: { min: 2, max: 10 } }} />}
-          <TextField size="small" multiline minRows={2} label="Observações para a IA (opcional)" value={notes} onChange={(e) => setNotes(e.target.value)} slotProps={{ htmlInput: { maxLength: 1000 } }} />
+          <TextField size="small" multiline minRows={2} label="Instruções para a IA (opcional)" helperText="A IA segue estas instruções. Para bloquear categorias de vez, use “Links que o push não usa”." value={notes} onChange={(e) => setNotes(e.target.value)} slotProps={{ htmlInput: { maxLength: 1000 } }} />
           <Typography variant="caption" color="text.secondary">Usa a chave do Claude do site; o custo entra em Despesas de API (agente “Redator de push”).</Typography>
         </Stack>
       </DialogContent>

@@ -2,7 +2,8 @@
  * 0.18.86 · Agência Autônoma — Fluxo de boas-vindas e Opt-in personalizado do web push (publicação manual na Publeno).
  * Montado dentro de /agency. Ler: quem tem a flag da Agência. Criar, gerar, editar, mudar situação e apagar: SuperAdmin.
  *
- *  GET    /agency/sites/:id/push            rascunhos e publicados do site (com o roteiro e os avisos)
+ *  GET    /agency/sites/:id/push            rascunhos e publicados do site (com o roteiro e os avisos) e a lista de exclusão
+ *  PUT    /agency/sites/:id/push/settings   0.18.87 · { linkExclusions } categorias/caminhos que os links do push não usam
  *  POST   /agency/sites/:id/push            rascunho em branco { kind }
  *  POST   /agency/sites/:id/push/generate   rascunho pela IA { kind, url?, notes?, messages? }
  *  PUT    /agency/push/:pid                 salva { name, config } (publicado volta para rascunho: precisa publicar de novo)
@@ -13,7 +14,7 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod';
 import { one, q } from '../db.js';
 import { HttpError, notFound, parse } from '../lib/http.js';
-import { blankConfig, check, generateAsset, KIND_LABEL, parseConfig, PUSH_KINDS, sheet, type PushKind } from '../services/pushAssets.js';
+import { blankConfig, check, generateAsset, KIND_LABEL, parseConfig, PUSH_KINDS, setSiteExclusions, sheet, siteExclusions, type PushKind } from '../services/pushAssets.js';
 
 export const pushAssetsRouter = Router();
 
@@ -33,16 +34,17 @@ const ROW_SQL = `
     FROM arb_push_assets a JOIN arb_sites s ON s.id = a.site_id JOIN domains d ON d.id = s.domain_id
     LEFT JOIN users u ON u.id = a.published_by`;
 
-function view(r: Row) {
+function view(r: Row, excl: string[] = []) {
   const c = parseConfig(r.kind, r.config);
   return {
     id: r.id, siteId: r.site_id, kind: r.kind, name: r.name, config: c, status: r.status, source: r.source,
     aiModel: r.ai_model, aiRationale: r.ai_rationale, publishedAt: r.published_at, publishedBy: r.published_by_name,
     createdAt: r.created_at, updatedAt: r.updated_at,
-    sheet: sheet(r.kind, r.name, r.hostname, c), warnings: check(r.kind, r.hostname, c),
+    sheet: sheet(r.kind, r.name, r.hostname, c), warnings: check(r.kind, r.hostname, c, excl),
   };
 }
 const load = async (pid: string) => { const r = await one<Row>(`${ROW_SQL} WHERE a.id = $1`, [pid]); if (!r) throw notFound('Item de web push não encontrado.'); return r; };
+const viewOf = async (pid: string) => { const r = await load(pid); return view(r, await siteExclusions(r.site_id)); };
 const siteHost = async (sid: string) => {
   const s = await one<{ hostname: string }>(`SELECT d.hostname FROM arb_sites s JOIN domains d ON d.id = s.domain_id WHERE s.id = $1`, [sid]);
   if (!s) throw notFound('Site da Agência não encontrado.');
@@ -51,14 +53,22 @@ const siteHost = async (sid: string) => {
 async function insert(sid: string, k: PushKind, name: string, cfg: unknown, src: 'manual' | 'ai', model: string | null = null, rationale: string | null = null) {
   const r = await one<{ id: string }>(`INSERT INTO arb_push_assets (site_id, kind, name, config, source, ai_model, ai_rationale)
     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7) RETURNING id::text`, [sid, k, name, JSON.stringify(cfg), src, model, rationale]);
-  return view(await load(r!.id));
+  return viewOf(r!.id);
 }
 
 pushAssetsRouter.get('/sites/:id/push', async (req, res) => {
   const sid = parse(id, req.params.id);
   await siteHost(sid);
   const rows = await q<Row>(`${ROW_SQL} WHERE a.site_id = $1 ORDER BY a.kind, (a.status = 'archived'), a.updated_at DESC`, [sid]);
-  res.json({ assets: rows.map(view) });
+  const excl = await siteExclusions(sid);
+  res.json({ assets: rows.map((r) => view(r, excl)), linkExclusions: excl });
+});
+
+pushAssetsRouter.put('/sites/:id/push/settings', superAdminOnly, async (req, res) => {
+  const sid = parse(id, req.params.id);
+  await siteHost(sid);
+  const b = parse(z.object({ linkExclusions: z.array(z.string().trim().max(120)).max(30) }), req.body);
+  res.json({ linkExclusions: await setSiteExclusions(sid, b.linkExclusions) });
 });
 
 pushAssetsRouter.post('/sites/:id/push', superAdminOnly, async (req, res) => {
@@ -86,7 +96,7 @@ pushAssetsRouter.put('/push/:pid', superAdminOnly, async (req, res) => {
   // editar o que está publicado: volta para rascunho (o painel da Publeno precisa receber a mudança)
   await q(`UPDATE arb_push_assets SET name = $2, config = $3::jsonb, updated_at = now(),
              status = CASE WHEN status = 'published' THEN 'draft' ELSE status END WHERE id = $1`, [pid, b.name, JSON.stringify(cfg)]);
-  res.json(view(await load(pid)));
+  res.json(await viewOf(pid));
 });
 
 pushAssetsRouter.put('/push/:pid/status', superAdminOnly, async (req, res) => {
@@ -96,7 +106,7 @@ pushAssetsRouter.put('/push/:pid/status', superAdminOnly, async (req, res) => {
   await q(`UPDATE arb_push_assets SET status = $2, updated_at = now(),
              published_at = CASE WHEN $2 = 'published' THEN now() ELSE published_at END,
              published_by = CASE WHEN $2 = 'published' THEN $3::bigint ELSE published_by END WHERE id = $1`, [pid, b.status, req.user!.id]);
-  res.json(view(await load(pid)));
+  res.json(await viewOf(pid));
 });
 
 pushAssetsRouter.delete('/push/:pid', superAdminOnly, async (req, res) => {
