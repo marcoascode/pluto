@@ -19,6 +19,8 @@ export interface LpContent {
   faqTitle: string;
   faq: { question: string; answer: string }[];
   closing: string;
+  /** 0.18.78 · imagem no corpo da LP, só quando enriquece o conteúdo (prompt vazio = sem imagem). A LP é página: sem imagem destacada. */
+  image?: { prompt: string; alt: string };
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -26,6 +28,20 @@ const plain = (s: unknown) => esc(String(s ?? '').replace(/<[^>]+>/g, '').trim()
 /** Um emoji ou símbolo curto; qualquer outra coisa vira o padrão. */
 const icon = (s: unknown) => { const t = String(s ?? '').replace(/[<>&"]/g, '').trim(); return t && [...t].length <= 4 ? t : '✔'; };
 const mix = (hex: string, a: number) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)); return `rgba(${r},${g},${b},${a})`; };
+
+/**
+ * 0.18.78 · Imagem do conteúdo (já na Mídia do WordPress) logo depois da introdução; sem introdução, no começo da LP
+ * (depois do <style>). Largura total, cantos arredondados, com as dimensões para não deslocar o layout.
+ */
+export function insertLpImage(html: string, img: { src: string; alt: string; width?: number; height?: number }): string {
+  const dims = img.width && img.height ? ` width="${img.width}" height="${img.height}"` : '';
+  const fig = `<figure class="pluto-lp-figure" style="margin:0 0 24px"><img src="${esc(img.src)}" alt="${esc(img.alt)}"${dims} style="display:block;width:100%;height:auto;border-radius:12px" /></figure>`;
+  const intro = /<div class="pluto-lp-intro"[\s\S]*?<\/div>/i.exec(html);
+  if (intro) { const at = intro.index + intro[0].length; return `${html.slice(0, at)}\n${fig}${html.slice(at)}`; }
+  const style = /^\s*<style>[\s\S]*?<\/style>\s*/i.exec(html);
+  const at = style ? style[0].length : 0;
+  return `${html.slice(0, at)}${fig}\n${html.slice(at)}`;
+}
 
 /** CSS de refinamento (opcional: o layout funciona só com o estilo inline). */
 export function lpCss(): string {

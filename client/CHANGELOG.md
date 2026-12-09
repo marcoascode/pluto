@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.78
+- **Agência · LP sem imagem destacada**. A LP é publicada como página do WordPress, e não como post. Por isso, deixa de ganhar imagem destacada.
+  - **Imagem só quando enriquece:** o **Redator** decide se uma imagem no corpo da LP acrescenta algo concreto ao tema, como o ambiente de trabalho, o equipamento ou a rotina do cargo. Se for só decorativa ou genérica, a LP sai sem imagem. Na dúvida, sem imagem. O Editor/QA pode ajustar ou tirar a imagem pedida.
+  - **Onde entra:** logo depois da introdução, em largura total e com texto alternativo no idioma do site. A imagem é gerada em memória pelo provedor de imagem do site e enviada à Mídia do WordPress. As páginas das variantes do teste levam a mesma imagem.
+  - **Sem provedor de imagem no site, ou se a geração falhar:** a LP é publicada sem a imagem, e o motivo da falha aparece na Atividade dos agentes.
+  - O **Estrategista de oferta** deixa de pedir a imagem. As LPs que já estavam aguardando publicação saem sem imagem.
+  - As bases padrão das Skills **Redator** e **Publicador WordPress** foram atualizadas: a do Publicador também passa a dizer que os blocos rewarded são ligados na Publeno pela API. Bases que não foram editadas são atualizadas sozinhas.
+
 ## 0.18.77
 - **Agência · blocos rewarded enviados à Publeno pela API**. A Publeno passou a aceitar a criação e a edição dos blocos de anúncio pela API. Com isso, os blocos das LPs deixam de ser copiados à mão no painel.
   - **Variantes das LPs em teste:** assim que a página e o bloco de cada variante ficam prontos, o Pluto cria o bloco na Publeno ligado, com "Apenas Páginas" no caminho da variante. O bloco passa a **Ativo na Publeno** sozinho, e a variante já pode receber campanha. O site recebe o bloco em cerca de 1 minuto.
