@@ -48,10 +48,10 @@ export const RET_SQL = `(m.utm_source IS NOT NULL AND m.utm_source !~ '^(${AD_SO
 export const PUSH_SQL = `(m.utm_source ~ '^pushalert|push$')`;
 export const WPP_SQL = `(m.utm_source ~ '(wpp|whatsapp)$')`;
 /** 0.18.85 · Web push da Publeno enviado pelo Pluto: o link leva utm_source=publeno_push (canal Push, termina em "push")
- *  e utm_campaign=push-<id do envio>. A Publeno só repassa utm_campaign/utm_content nos key-values, então a campanha
+ *  e utm_campaign=push-<id do envio> (0.18.86: ou push-welcome-<n> nas mensagens do Fluxo de boas-vindas). A Publeno só repassa utm_campaign/utm_content nos key-values, então a campanha
  *  push-<id> também identifica o push (vira retenção, e não "campanha não encontrada"). */
 export const PUBLENO_PUSH_SOURCE = 'publeno_push';
-export const PUBLENO_PUSH_CAMPAIGN = /^push-\d+$/i;
+export const PUBLENO_PUSH_CAMPAIGN = /^push-[a-z0-9_-]+$/i;   // 0.18.86: também push-welcome-<etapa> (Fluxo de boas-vindas)
 /** Canal de retenção de um utm_source (mesma regra do SQL). */
 export const retentionChannel = (s: string | null | undefined): 'push' | 'whatsapp' | 'other' | null => {
   if (!s || new RegExp(`^(${AD_SOURCES})$`).test(s)) return null;

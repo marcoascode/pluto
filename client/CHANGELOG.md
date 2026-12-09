@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.86
+- **Agência · aba Web push no site: Fluxos de Boas-vindas e Opt-in personalizado para publicar à mão na Publeno**. A API da Publeno só envia pushes avulsos. Esses dois recursos do painel (Publeno → Web push) seguem o fluxo manual que o bloco rewarded tinha antes da API: rascunho, roteiro para copiar e confirmação de publicado.
+  - **Rascunho:** em branco ou gerado pela IA (agente **Redator de push**, com a chave do Claude do site, o teto mensal e o custo em Despesas de API). A IA lê uma página do site (por padrão a inicial) e escreve no idioma do site.
+  - **Fluxo de boas-vindas:** mensagens (título, descrição, link, botão) e esperas (min, h ou d) na ordem do fluxo, com segmentação, país, gatilho e ativo. Na geração, escolha de 2 a 10 mensagens. A IA só usa links que estão na página lida.
+  - **Opt-in personalizado:** posição, alcance e URLs, título, mensagem, textos dos botões, as 4 cores, atraso, voltar a perguntar, peso no teste, amostragem e as opções de seta e iPhone.
+  - **Copiar para a Publeno:** roteiro em cards na ordem das telas do painel, com botão de copiar em cada campo e o valor a escolher nos seletores. Os links do fluxo saem com `utm_source=publeno_push`, `utm_medium=push` e `utm_campaign=push-welcome-<n>`, e a receita entra como **Retenção · Push**.
+  - **Situação:** rascunho → **Publicado na Publeno** (o SuperAdmin confirma) → arquivado. Editar um item publicado o devolve a rascunho. Avisos apontam campos vazios, títulos longos e links fora do domínio.
+  - **Preview:** as notificações com o tempo desde a inscrição e o convite com as cores escolhidas.
+  - **Atribuição:** `utm_campaign` no formato `push-<qualquer coisa>` passa a contar como push (antes, só `push-<número>`).
+  - **Migration 063:** tabela `arb_push_assets`.
+
 ## 0.18.85
 - **Web push da Publeno como origem própria nas telas**. A receita das visitas que chegam pelos pushes enviados pelo Pluto passa a contar como **Retenção · Push**, e não mais como "sem campanha".
   - **Tela URLs:** nova origem **Push · Publeno** no filtro e nas linhas.
