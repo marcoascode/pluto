@@ -315,7 +315,7 @@ export const agencyApi = {
   generateBlock: (a: { siteId: string; lpUrl?: string; trigger?: T.ArbTrigger; notes?: string; quizId?: string }) => { const { siteId, ...b } = a; return api.post<T.ArbRewardedBlock>(`/agency/sites/${siteId}/rewarded/generate`, b, { timeoutMs: 180_000 }); },
   rewardedMetrics: (siteId: string) => api.post<{ updated: number; found: number; articles: number; truncated: boolean }>(`/agency/sites/${siteId}/rewarded/metrics`, {}, { timeoutMs: 120_000 }),
   saveBlock: (a: { id: string; config: T.ArbBlockConfig }) => api.put<T.ArbRewardedBlock>(`/agency/rewarded/${a.id}`, { config: a.config }),
-  setBlockStatus: (a: { id: string; status: T.ArbQuizStatus }) => api.put<T.ArbRewardedBlock>(`/agency/rewarded/${a.id}/status`, { status: a.status }),
+  setBlockStatus: (a: { id: string; status: T.ArbQuizStatus; manual?: boolean }) => api.put<T.ArbRewardedBlock>(`/agency/rewarded/${a.id}/status`, { status: a.status, manual: a.manual }),
   deleteBlock: (id: string) => api.del<void>(`/agency/rewarded/${id}`),
   rewardedTests: () => api.get<T.ArbRewardedTests>('/agency/rewarded-tests'),
   createTest: (b: { niche: T.ArbNiche; siteId?: string | null; name?: string; arms?: T.ArbTrigger[]; splitMethod?: T.ArbSplitMethod; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number; notes?: string }) =>

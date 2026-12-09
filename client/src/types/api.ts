@@ -1012,9 +1012,15 @@ export interface ArbRewardedBlock {
   sheet: { section: string; field: string; key: string; value: string }[]; ownElementHtml: string | null;
   skillVersion: number | null; aiModel: string | null; aiRationale: string | null;
   metrics: ArbQuizMetrics | null; metricsAt: string | null; activatedAt: string | null; activatedBy: string | null; createdAt: string; updatedAt: string;
+  /** 0.18.77 · bloco na Publeno (envio pela API) */
+  publeno: { configId: string | null; state: 'on' | 'off' | null; syncedAt: string | null; error: string | null; attempts: number };
+  /** resposta da mudança de situação: ressalva do envio à Publeno */
+  warning?: string | null;
 }
 export interface ArbRewardedList {
   hostname: string; niche: ArbNiche;
+  /** 0.18.77 · parâmetro publenoSync da Skill do Configurador do rewarded */
+  publenoSync: 'auto' | 'manual';
   limits: { maxQuestions: number; maxAlternatives: number; maxQuestionLength: number; maxAlternativeLength: number };
   defaultTrigger: { trigger: ArbTrigger; source: 'site' | 'niche' | 'skill'; testId: string | null };
   runningTest: { id: string; name: string; arms: ArbTrigger[]; site_id: string | null } | null;

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.77
+- **Agência · blocos rewarded enviados à Publeno pela API**. A Publeno passou a aceitar a criação e a edição dos blocos de anúncio pela API. Com isso, os blocos das LPs deixam de ser copiados à mão no painel.
+  - **Variantes das LPs em teste:** assim que a página e o bloco de cada variante ficam prontos, o Pluto cria o bloco na Publeno ligado, com "Apenas Páginas" no caminho da variante. O bloco passa a **Ativo na Publeno** sozinho, e a variante já pode receber campanha. O site recebe o bloco em cerca de 1 minuto.
+  - **Fim do teste da LP:** os blocos das variantes arquivados são **desligados** na Publeno (status Inativo). Eles não são apagados, para guardar o histórico. Vale também para os blocos que tinham sido configurados à mão antes desta versão, achados pelo nome.
+  - **Na tela "LPs e rewarded":** "Confirmar ativo na Publeno" virou **Ativar na Publeno**, que envia o bloco e o liga. "Arquivar" desliga o bloco lá. O bloco mostra o id dele na Publeno e quando foi enviado.
+  - **Se a Publeno não aceitar:** o motivo aparece no bloco e na Atividade dos agentes, e o Pluto tenta de novo a cada rodada, até 5 vezes. Depois disso, quem cadastrou o site recebe o aviso. Dá para tentar de novo com "Ativar na Publeno", ou configurar pelo roteiro "Copiar para a Publeno" e usar **Configurei à mão**.
+  - **Sem bloco duplicado:** antes de criar, o Pluto procura na Publeno um bloco com o mesmo nome e reaproveita esse bloco. Depois de gravar, lê o bloco de volta e confere nome, gatilho, status e páginas.
+  - **Textos sempre enviados:** os padrões da Publeno estão em português ("Prezado leitor", "Estamos procurando"). Por isso, todos os textos do bloco vão no envio, mesmo vazios, e uma LP em inglês ou espanhol não herda texto em português. Cores em branco ficam no padrão da Publeno.
+  - **Cores fora da API:** a cor da barra de progresso e a do texto da pergunta do quiz não existem na API da Publeno e não são enviadas. O bloco que as usa ganha um aviso.
+  - **Parâmetro novo** na Skill do Configurador do rewarded: `publenoSync`. Com `"auto"` (padrão), o envio é pela API. Com `"manual"`, volta o fluxo de copiar e confirmar. Só o SuperAdmin altera.
+
 ## 0.18.76
 - **Agência · Otimizador: escala do criativo vencedor em campanha duplicada só com ele**. O criativo com pelo menos **100 impressões totais acumuladas**, **CPC abaixo de R$ 3,00** e **ROI acima do ROI mínimo do site** (números da vida inteira do anúncio) é escalado automaticamente: o Otimizador copia a campanha na Meta só com o conjunto dele e só ele ativo. A original segue como está.
   - **Vários vencedores:** se outro criativo da mesma campanha atender à regra, ele ganha a sua própria cópia, também só com ele ativo. Uma cópia por criativo; cópias não geram cópias.

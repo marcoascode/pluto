@@ -138,6 +138,8 @@ const rewardedQuiz = z.object({
     buttonShape: z.enum(['rounded', 'square']),
   }).partial().strict(),
   ownElement: z.object({ placement: z.enum(['more_link', 'after_intro', 'end']) }).partial().strict(),
+  /** 0.18.77 · blocos enviados à Publeno pela API ("auto") ou copiados à mão no painel ("manual") */
+  publenoSync: z.enum(['auto', 'manual'], { error: 'use "auto" ou "manual"' }),
   /** 0.18.63 · gatilhos das variantes do teste de LP de uma semana, na ordem das campanhas */
   variantSequence: z.array(z.enum(['quiz:1', 'quiz:2', 'quiz:3', 'element_custom', 'element_custom_user'], { error: 'use "quiz:1", "quiz:2", "quiz:3", "element_custom" ou "element_custom_user"' }))
     .min(1, 'informe pelo menos uma variante').max(10, 'máximo 10 variantes'),
@@ -222,6 +224,7 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'colors', type: '{ "button", "buttonText", "quizBackground", "quizOverlay", "quizProgress", "quizText", "title", "description", "adMessage", "cardBackground": "#RRGGBB" }', description: 'Cores padrão (em branco = padrão da Publeno).' },
     { key: 'card', type: '{ "selector", "offsetPct": 0-100, "lockScroll", "buttonSize": "normal"|"large"|"full", "buttonShape": "rounded"|"square" }', description: 'Card do Elemento Customizado: seletor CSS do elemento coberto ("body" = página inteira), recuo do topo e trava de rolagem.' },
     { key: 'ownElement', type: '{ "placement": "more_link" | "after_intro" | "end" }', description: 'Elemento próprio: onde o botão swp-run-rewarded vai na LP.' },
+    { key: 'publenoSync', type: '"auto" | "manual"', description: 'Envio dos blocos à Publeno. "auto" (padrão): o Pluto liga na Publeno, pela API, os blocos das variantes das LPs em teste assim que ficam prontos, envia o bloco que um SuperAdmin ativa na tela e desliga (status Inativo, sem apagar) os blocos arquivados. "manual": nada é enviado; os blocos são copiados no painel pelo roteiro "Copiar para a Publeno" e confirmados à mão.' },
     { key: 'variantSequence', type: '["quiz:1" | "quiz:2" | "quiz:3" | "element_custom" | "element_custom_user", …]', description: 'Teste de LP de uma semana: uma variante da LP (página com caminho próprio e bloco próprio) por item, na ordem das campanhas diárias. "quiz:N" = quiz de N perguntas (1 a 3). Padrão ["quiz:1", "element_custom_user", "quiz:2", "element_custom", "quiz:3"]: o formato muda a cada campanha e os 5 itens cobrem os 5 dias úteis da semana. Vale para as LPs publicadas depois da mudança.' },
     { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct" }', description: 'Padrões dos testes de gatilho por nicho: versões e travas para decidir o vencedor.' },
   ],

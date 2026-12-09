@@ -195,7 +195,7 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
   }
   if (waiting.length) {
     await agentEvent(site.id, 'orchestrator', 'warn',
-      `${waiting.length} LP(s) em teste sem variante pronta para a campanha de hoje (bloco rewarded ainda não confirmado como ativo na Publeno): ${waiting.slice(0, 5).map((x) => `"${x}"`).join(', ')}${waiting.length > 5 ? '…' : ''}. Configure os blocos na aba "LPs e rewarded" do site.`,
+      `${waiting.length} LP(s) em teste sem variante pronta para a campanha de hoje (bloco rewarded ainda não ativo na Publeno): ${waiting.slice(0, 5).map((x) => `"${x}"`).join(', ')}${waiting.length > 5 ? '…' : ''}. Veja os blocos na aba "LPs e rewarded" do site (no envio automático, o motivo aparece no bloco que a Publeno não aceitou).`,
       { dedupeKey: 'no-variant', everyHours: 12 });
   }
   return `${n} campanha(s) de teste aberta(s)${waiting.length ? `, ${waiting.length} LP(s) esperando bloco` : ''}`;
