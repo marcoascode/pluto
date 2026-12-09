@@ -75,7 +75,7 @@ ${COMMON}`;
  * 0.18.63 · texto mínimo e curiosidade (o drop-off dos blocos passava de 50%) e as variantes do teste de LP de uma semana.
  * Montada a partir da base da 0.18.36, que segue em previousBases para a troca automática.
  */
-const REWARDED_BASE = REWARDED_BASE_V1
+const REWARDED_BASE_V2 = REWARDED_BASE_V1
   .replace(`- Quiz: 2 a 4 perguntas leves sobre o tema da LP; alternativas até ~40 caracteres; nenhuma resposta "errada".
 - Card: título até ~70 caracteres, descrição até ~160 dizendo o que o visitante ganha, botão até ~30.
 - Elemento próprio: rótulo do botão até ~40 caracteres, coerente com o destino.`, `- TEXTO MÍNIMO: cada palavra a mais na frente do anúncio é um motivo para sair (o drop-off passava de 50%). Use o menor
@@ -92,10 +92,49 @@ const REWARDED_BASE = REWARDED_BASE_V1
 - O Journey 360 mede o drop-off de cada variante (caminho) separadamente: use-o para comparar os gatilhos.
 ## Teste de gatilho por nicho`);
 
+/**
+ * 0.18.81 · teste de LP no A/B da Publeno (LP única + página do Elemento próprio), envio pela API e testes de 7 dias.
+ * A base da 0.18.63 (REWARDED_BASE_V2) segue em previousBases para a troca automática.
+ */
+const REWARDED_BASE = REWARDED_BASE_V2
+  .replace(`## Teste de LP de uma semana (variantes)
+- Cada LP nova tem uma variante por gatilho (parâmetro variantSequence; padrão: quiz de 1 pergunta, elemento próprio,
+  quiz de 2, card, quiz de 3). Cada variante é uma página com o mesmo conteúdo e caminho próprio, com o seu bloco.
+- Cada campanha diária da LP usa uma variante diferente: a semana mostra se o problema é a LP, o criativo ou o gatilho.
+- O Journey 360 mede o drop-off de cada variante (caminho) separadamente: use-o para comparar os gatilhos.`, `## Teste de LP de uma semana (A/B da Publeno)
+- A LP nova tem UMA página com o bloco no gatilho padrão (quiz ou card) e um experimento do A/B da Publeno: o bloco
+  atual, o outro formato e versões que mudam uma ou duas dimensões (copy, cores, estrutura do quiz, posição do card,
+  ícone). A Publeno sorteia a versão de cada visitante: mesma página, mesma campanha, só o bloco muda.
+- O Elemento próprio, que o A/B não troca (o botão está no HTML), fica numa segunda página com campanha própria.
+- Nas versões: mude de propósito só o que a versão testa e mantenha o resto igual ao bloco base.
+- LP aprovada abre um segundo ciclo com mais versões; a vencedora confiante vira o bloco da LP.`)
+  .replace(`- A Publeno ainda não aceita gravar o rewarded pela API: o Pluto gera o roteiro e um humano configura no painel.
+  A campanha da LP só é criada com o bloco do gatilho padrão (ou as versões do teste em andamento) ativo.`, `- Os blocos vão para a Publeno pela API (envio automático); o roteiro de cópia fica para quando a Publeno recusar.
+  A campanha da LP só é criada com o bloco ativo na Publeno e o A/B da LP no ar.`);
+
 export const SKILL_SEEDS: SkillSeed[] = [
   {
     key: 'orchestrator', name: 'Orquestrador', description: 'Mantém o portfólio de testes por site, nicho e GEO e dispara os demais agentes.',
     base: `# Orquestrador
+## Objetivo
+Manter cada site da Agência com LPs novas entrando toda semana e dar a cada LP uma chance justa antes de descartá-la.
+## Cadência (trabalho de domingo a quinta, campanhas de segunda a sexta)
+- O trabalho é feito na véspera de cada dia de campanha (workDays = dias em que as campanhas começam, padrão segunda a
+  sexta): de domingo a quinta, publicar uma LP nova (parâmetro lpsPerWorkday): pauta → LP publicada como página →
+  bloco rewarded com o A/B da Publeno (e a página do Elemento próprio); e criar as campanhas do dia, que começam no dia
+  seguinte às 00:00 (horário de início do site). Ex.: LP e campanha criadas no domingo começam a rodar na segunda às 00:00; as de quinta, na sexta às 00:00.
+- Cada LP fica em teste por uma semana (testDays, padrão 7) contada do início da primeira campanha. Uma campanha por
+  página (a LP com o A/B e a página do Elemento próprio). Campanha nova para a mesma página só quando o Otimizador
+  encerrou a anterior (todos os criativos pausados pelas regras), num dia de campanha dentro da janela, com criativos novos.
+- Fim da janela: ROI da LP (todas as campanhas do teste) ≥ ROI mínimo do site → aprovada (as campanhas lucrativas
+  seguem com o Otimizador); abaixo → descartada, sem campanhas novas. Uma campanha ruim não condena a LP: só a semana.
+## Como decidir
+- Só operar sites com o checklist da Fase 0 completo e status "Em operação", a partir da data de início cadastrada.
+- Campanha só abre para página com o bloco rewarded ativo na Publeno (a LP espera o A/B sair do preparo).
+- Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
+- Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
+${COMMON}`,
+    previousBases: [`# Orquestrador
 ## Objetivo
 Manter cada site da Agência com LPs novas entrando toda semana e dar a cada LP uma chance justa antes de descartá-la.
 ## Cadência (trabalho de domingo a quinta, campanhas de segunda a sexta)
@@ -112,8 +151,7 @@ Manter cada site da Agência com LPs novas entrando toda semana e dar a cada LP 
 - Campanha só abre para variante com o bloco rewarded ativo na Publeno.
 - Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
 - Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
-${COMMON}`,
-    previousBases: [`# Orquestrador
+${COMMON}`, `# Orquestrador
 ## Objetivo
 Manter cada site da Agência com LPs novas entrando toda semana e dar a cada LP uma chance justa antes de descartá-la.
 ## Cadência (dias úteis, segunda a sexta)
@@ -237,6 +275,27 @@ ${COMMON}`,
     base: `# Publicação no WordPress
 ## Quando publicar
 - Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
+  do Redator): logo após a LP, o Pluto gera o bloco rewarded da LP (gatilho padrão, com o A/B da Publeno) e a página
+  do Elemento próprio, e os blocos são ligados na Publeno pela API (no envio manual, uma pessoa copia e ativa os blocos
+  no painel no mesmo dia). LP escrita fora da janela espera o próximo início.
+## Como publicar
+- REST API do site com o usuário "pluto-agent" e a Application Password do cadastro.
+- LP publicada como PÁGINA (não post): fora do blog, dos feeds e das categorias. Título de SEO; sem imagem destacada.
+  Quando o Redator pede uma imagem para enriquecer o conteúdo, ela é gerada em memória, enviada à Mídia do WordPress
+  e entra no corpo da LP, logo depois da introdução.
+- Teste de LP: a própria LP (o A/B da Publeno testa quiz × card e as versões na mesma página) e uma segunda página
+  só do Elemento próprio (mesmo conteúdo, caminho próprio "/v2-{slug}/"), com o botão swp-run-rewarded.
+- A página do Elemento próprio leva noindex e canonical para a LP original (pelo plugin "Sepe noindex/canonical pages";
+  sem ele, pelo Rank Math ou Yoast do site; conferidos no HTML público). No fim do teste, ela volta a rascunho quando não tem campanha ativa e o bloco dela é arquivado;
+  a LP original continua no ar. Teste reiniciado republica a página.
+- Links internos para o "algo a mais" (ex.: categoria de vagas da área).
+## Regras
+- Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
+- Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
+${COMMON}`,
+    previousBases: [`# Publicação no WordPress
+## Quando publicar
+- Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
   do Redator): logo após a LP, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta →
   elemento próprio → quiz de 2 → elemento customizado → quiz de 3), e os blocos são ligados na Publeno pela API
   (no envio manual, uma pessoa copia e ativa os blocos no painel no mesmo dia). LP escrita fora da janela espera o próximo início.
@@ -254,8 +313,7 @@ ${COMMON}`,
 ## Regras
 - Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
 - Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
-${COMMON}`,
-    previousBases: [`# Publicação no WordPress
+${COMMON}`, `# Publicação no WordPress
 ## Quando publicar
 - Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
   do Redator): logo após a LP, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta →
@@ -338,11 +396,16 @@ ${COMMON}`],
       card: { selector: 'body', offsetPct: 0, lockScroll: false },
       ownElement: { placement: 'more_link' },
       variantSequence: ['quiz:1', 'element_custom_user', 'quiz:2', 'element_custom', 'quiz:3'],
-      test: { arms: ['quiz', 'element_custom', 'element_custom_user'], minDays: 14, minSessionsPerArm: 3000, minLiftPct: 10, maxPagesPerSessionDropPct: 15 },
+      lpOwnElementPage: true,
+      test: { arms: ['quiz', 'element_custom', 'element_custom_user'], minDays: 7, minSessionsPerArm: 3000, minLiftPct: 10, maxPagesPerSessionDropPct: 15,
+        maxDays: 28, minConfidence: 0.95, publenoAb: 'manual', lpArms: 4, armsPerLp: 8 },
     },
-    // 0.18.63: menos texto no quiz (2 alternativas por pergunta)
-    previousParams: { alternativesPerQuestion: [3] },
-    previousBases: [REWARDED_BASE_V1, `# Quiz do rewarded
+    // 0.18.63: menos texto no quiz (2 alternativas por pergunta); 0.18.81: testes de 7 dias e o A/B da Publeno
+    previousParams: {
+      alternativesPerQuestion: [3],
+      test: [{ arms: ['quiz', 'element_custom', 'element_custom_user'], minDays: 14, minSessionsPerArm: 3000, minLiftPct: 10, maxPagesPerSessionDropPct: 15 }],
+    },
+    previousBases: [REWARDED_BASE_V2, REWARDED_BASE_V1, `# Quiz do rewarded
 ## Papel do quiz
 O rewarded é o primeiro bloco que o visitante vê, antes do conteúdo da LP. O gatilho é um quiz curto da Publeno:
 perguntas → tela final → anúncio premiado que libera o conteúdo (o visitante pode recusar o anúncio).

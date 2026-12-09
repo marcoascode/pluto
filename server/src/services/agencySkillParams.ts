@@ -155,7 +155,11 @@ const rewardedQuiz = z.object({
     publenoAb: z.enum(['auto', 'manual'], { error: 'use "auto" ou "manual"' }),
     /** 0.18.80 · versões por LP no A/B da Publeno (o máximo da Publeno é 8) */
     armsPerLp: int(2, 8),
+    /** 0.18.81 · versões do A/B no teste de LP de uma semana (ciclo 1) */
+    lpArms: int(2, 8),
   }).partial().strict(),
+  /** 0.18.81 · página só do Elemento próprio no teste de LP */
+  lpOwnElementPage: z.boolean(),
 }).partial().strict();
 
 /** 0.18.44 · Guardião de risco */
@@ -231,8 +235,11 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'card', type: '{ "selector", "offsetPct": 0-100, "lockScroll", "buttonSize": "normal"|"large"|"full", "buttonShape": "rounded"|"square" }', description: 'Card do Elemento Customizado: seletor CSS do elemento coberto ("body" = página inteira), recuo do topo e trava de rolagem.' },
     { key: 'ownElement', type: '{ "placement": "more_link" | "after_intro" | "end" }', description: 'Elemento próprio: onde o botão swp-run-rewarded vai na LP.' },
     { key: 'publenoSync', type: '"auto" | "manual"', description: 'Envio dos blocos à Publeno. "auto" (padrão): o Pluto liga na Publeno, pela API, os blocos das variantes das LPs em teste assim que ficam prontos, envia o bloco que um SuperAdmin ativa na tela e desliga (status Inativo, sem apagar) os blocos arquivados. "manual": nada é enviado; os blocos são copiados no painel pelo roteiro "Copiar para a Publeno" e confirmados à mão.' },
-    { key: 'variantSequence', type: '["quiz:1" | "quiz:2" | "quiz:3" | "element_custom" | "element_custom_user", …]', description: 'Teste de LP de uma semana: uma variante da LP (página com caminho próprio e bloco próprio) por item, na ordem das campanhas diárias. "quiz:N" = quiz de N perguntas (1 a 3). Padrão ["quiz:1", "element_custom_user", "quiz:2", "element_custom", "quiz:3"]: o formato muda a cada campanha e os 5 itens cobrem os 5 dias úteis da semana. Vale para as LPs publicadas depois da mudança.' },
-    { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct", "maxDays": 1-90, "minConfidence": 0.8-0.99, "publenoAb": "auto" | "manual", "armsPerLp": 2-8 }', description: 'Padrões dos testes de gatilho por nicho: versões e travas para decidir o vencedor. publenoAb "manual" (padrão): resultados lançados à mão. "auto": o agente cria um teste por site sem gatilho decidido e roda cada LP como experimento do A/B da Publeno com armsPerLp versões (padrão 8, o máximo da Publeno): o bloco atual, o outro formato (quiz × card) e versões geradas pela IA que variam copy, cores, estrutura do quiz, posição do card e ícone. Lê os resultados, decide o formato pelas travas mais a confiança da Publeno (minConfidence, padrão 0.95) e aplica em cada LP a melhor versão do formato vencedor; sem vencedor em maxDays dias (padrão 28), cada LP só troca de versão se a Publeno tiver vencedor confiante nela. O elemento próprio fica fora do A/B.' },
+    { key: 'variantSequence', type: '[…]', description: 'Ignorado desde 0.18.81: o teste de LP usa o A/B da Publeno na própria LP (quiz × card e versões) em vez de uma página por gatilho.' },
+    { key: 'lpOwnElementPage', type: 'true | false', description: 'Teste de LP: true (padrão) = além da LP com o A/B da Publeno, uma segunda página só com o Elemento próprio (o A/B não troca esse gatilho), com campanha própria; false = só a LP.' },
+
+    { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct", "maxDays": 1-90, "minConfidence": 0.8-0.99, "publenoAb": "auto" | "manual", "lpArms": 2-8, "armsPerLp": 2-8 }', description: 'A/B do rewarded na Publeno. Teste de LP nova (sempre, com publenoSync "auto"): a LP ganha um experimento com lpArms versões (padrão 4: o bloco atual, o outro formato e uma versão da IA de cada formato); no fim da janela de 7 dias é aplicada a versão com chance de ser a melhor ≥ minConfidence (padrão 0.95), senão fica o bloco atual; LP aprovada abre o ciclo 2 com armsPerLp versões (padrão 8; variam copy, cores, estrutura do quiz, posição do card e ícone), encerrado quando uma versão chega à confiança depois de minDays dias (padrão 7) ou em maxDays (padrão 28). Testes de gatilho por nicho/site: publenoAb "manual" (padrão) = resultados lançados à mão; "auto" = o agente cria um teste por site sem gatilho decidido, roda as LPs no A/B com armsPerLp versões e decide o formato pelas travas (minDays, minSessionsPerArm, minLiftPct, maxPagesPerSessionDropPct) mais a confiança da Publeno.' },
+
 
   ],
   optimizer: [

@@ -10,6 +10,14 @@
  * segunda a sexta às 00:00) o Orquestrador abre uma campanha nova para a próxima variante pronta (bloco ativo). No fim
  * da janela a LP é julgada pelo ROI de todas as campanhas do teste (inclusive as cópias de escala do Otimizador):
  * ROI ≥ ROI mínimo do site → aprovada; abaixo → descartada (não recebe mais campanhas); sem gasto → expirada.
+ *
+ * 0.18.81 · Sem as 5 páginas iguais. A LP tem:
+ *  - variante 1 = a própria LP, com o bloco no gatilho padrão (quiz ou card) e o A/B da Publeno de 4 versões
+ *    (rewardedAbTests.ts: o bloco atual, o outro formato e uma versão da IA de cada formato);
+ *  - variante 2 = página só do Elemento próprio (o A/B não troca esse gatilho), enquanto lpOwnElementPage = true.
+ * Uma campanha por página; campanha nova para a mesma página só quando o Otimizador encerra a anterior (todos os
+ * criativos pausados pelas regras), num dia de campanha dentro da janela (agencyOrchestrator.ts). A sequência
+ * variantSequence da Skill deixou de ser usada.
  */
 import { one, q } from '../db.js';
 import { addDays, today } from '../lib/dates.js';
@@ -17,6 +25,7 @@ import { agentEvent, brl, ddmm, notify, pct, syncedMetaAccount, type AgentSite }
 import { aggregate } from './metrics.js';
 import { TRIGGER_LABEL, type Trigger } from './rewardedBlock.js';
 import { rewardedSkill } from './rewardedBlockAi.js';
+import { AB_TRIGGERS, defaultTrigger } from './rewardedTests.js';
 
 /** Gatilho de uma variante: quiz com 1 a 3 perguntas, card (Elemento Customizado) ou botão (Elemento próprio). */
 export const VARIANT_KEYS = ['quiz:1', 'quiz:2', 'quiz:3', 'element_custom', 'element_custom_user'] as const;
@@ -31,7 +40,7 @@ export const parseVariant = (k: VariantKey): { trigger: Trigger; questions: numb
   k.startsWith('quiz:') ? { trigger: 'quiz', questions: Number(k.slice(5)) } : { trigger: k as Trigger, questions: null };
 
 export const variantLabel = (trigger: Trigger, questions: number | null) =>
-  trigger === 'quiz' ? `Quiz de ${questions ?? '?'} pergunta${questions === 1 ? '' : 's'}` : TRIGGER_LABEL[trigger].replace(' (card)', '');
+  trigger === 'quiz' ? (questions == null ? 'Quiz' : `Quiz de ${questions} pergunta${questions === 1 ? '' : 's'}`) : TRIGGER_LABEL[trigger].replace(' (card)', '');
 
 /** Slug da variante no WordPress (a 1ª é a própria LP). */
 export const variantSlug = (slug: string, seq: number) => (seq === 1 ? slug : `v${seq}-${slug}`.slice(0, 90));
@@ -45,27 +54,41 @@ export async function variantSequence(): Promise<VariantKey[]> {
   return seq.length ? seq : DEFAULT_SEQUENCE;
 }
 
-/** Abre o teste da LP recém-publicada, com as variantes da sequência da Skill. A variante 1 é a própria página. */
+/**
+ * 0.18.81 · Variantes de uma LP nova: a própria LP no gatilho padrão do site/nicho (quiz ou card: o A/B da Publeno testa
+ * os dois na mesma página) e, com lpOwnElementPage (padrão true), uma página só do Elemento próprio.
+ */
+export async function lpVariantKeys(site: { id: string; niche: string }): Promise<VariantKey[]> {
+  const p = (await rewardedSkill()).params as { lpOwnElementPage?: boolean };
+  const d = (await defaultTrigger(site.id, site.niche)).trigger;
+  const main: VariantKey = AB_TRIGGERS.includes(d) ? (d === 'quiz' ? 'quiz:3' : 'element_custom') : 'quiz:3';
+  return p.lpOwnElementPage === false ? [main] : [main, 'element_custom_user'];
+}
+
+/** Abre o teste da LP recém-publicada. A variante 1 é a própria página. */
 export async function createLpTest(site: AgentSite, lp: { taskId: string; draftId: string; keyword: string; title: string; url: string; path: string; wpPageId: number }, testDays: number): Promise<{ testId: string; variants: number }> {
-  const seq = await variantSequence();
+  const seq = await lpVariantKeys(site);
   const t = (await one<{ id: string }>(`
     INSERT INTO arb_lp_tests (site_id, task_id, lp_draft_id, keyword, title, lp_url, lp_path, wp_page_id, test_days)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id::text`,
     [site.id, lp.taskId, lp.draftId, lp.keyword, lp.title, lp.url, lp.path, lp.wpPageId, testDays]))!;
   for (const [i, k] of seq.entries()) {
     const v = parseVariant(k);
+    // quiz da LP: o número de perguntas fica com o parâmetro "questions" da Skill (o A/B varia a estrutura)
+    if (k.startsWith('quiz:')) v.questions = null;
     await q(`INSERT INTO arb_lp_variants (test_id, site_id, seq, trigger, quiz_questions, lp_url, lp_path, wp_page_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [t.id, site.id, i + 1, v.trigger, v.questions, i === 0 ? lp.url : null, i === 0 ? lp.path : null, i === 0 ? lp.wpPageId : null]);
   }
   return { testId: t.id, variants: seq.length };
 }
 
-/** IDs (internos) das campanhas Meta do teste: as abertas pelas variantes e as cópias de escala delas. */
+/** IDs (internos) das campanhas Meta do teste: todas as abertas para as variantes (0.18.81: inclusive as que substituíram
+ *  uma campanha encerrada) e as cópias de escala delas. */
 async function testCampaignIds(testId: string): Promise<string[]> {
   const rows = await q<{ id: string }>(`
     WITH orig AS (
-      SELECT t.result->>'metaCampaignId' AS ext FROM arb_lp_variants v JOIN arb_tasks t ON t.id = v.task_id
-       WHERE v.test_id = $1 AND t.result ? 'metaCampaignId'),
+      SELECT t.result->>'metaCampaignId' AS ext FROM arb_tasks t
+       WHERE t.kind = 'new_test' AND t.payload->>'lpTestId' = $1::text AND t.result ? 'metaCampaignId'),
     copies AS (
       SELECT x.budget_object_id AS ext FROM arb_optimizer_actions x
        WHERE x.action IN ('scale_duplicate', 'scale_winner') AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig))
