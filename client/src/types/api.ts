@@ -1088,8 +1088,13 @@ export interface ArbLpVariant {
   error: string | null; blockId: string | null; blockStatus: ArbQuizStatus | null; taskId: string | null; taskStatus: ArbTaskStatus | null; metaCampaignId: string | null; launchedOn: string | null;
   /** 0.18.68 · noindex/canonical da variante (2+) e retirada do ar no fim do teste */
   seoStatus?: 'ok' | 'unsupported' | 'unverified' | null; seoNote?: string | null; retiredAt?: string | null;
+  /** 0.18.81 · campanhas já abertas para a página (relançamento só depois que o Otimizador encerrou a anterior) */
+  campaigns?: number;
 }
+/** 0.18.81 · experimento do A/B da Publeno no teste de LP (ciclo 1: LP nova, 7 dias; ciclo 2: LP aprovada) */
+export type ArbLpAbRun = Pick<ArbTestRun, 'id' | 'experimentId' | 'status' | 'winnerArm' | 'error' | 'startedAt' | 'syncedAt' | 'arms' | 'results'> & { cycle: 1 | 2 };
 export interface ArbLpTest {
   id: string; keyword: string; title: string; lpUrl: string; status: 'testing' | 'approved' | 'discarded' | 'expired' | 'cancelled'; testDays: number;
   startedOn: string | null; endsOn: string | null; result: ArbLpTestNumbers | null; numbers?: ArbLpTestNumbers | null; decidedAt: string | null; createdAt: string; variants: ArbLpVariant[];
+  ab?: ArbLpAbRun[];
 }

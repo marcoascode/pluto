@@ -45,6 +45,7 @@ import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } fr
 import { publishLp } from '../services/agencyContent.js';
 import { publishTask } from '../services/agencyMediaBuyer.js';
 import { lpTestNumbers } from '../services/lpTests.js';
+import { lpTestRuns } from '../services/rewardedAbTests.js';
 import { graphGet } from '../services/metaGraph.js';
 import { ensureSkills } from '../services/agencySkills.js';
 import { adminClient } from '../services/agencyCosts.js';
@@ -469,17 +470,18 @@ agencyRouter.get('/sites/:id/activity', async (req, res) => {
       FROM sync_settings s WHERE s.id = ANY($1) ORDER BY s.id DESC`, [AGENT_JOBS]);
   // 0.18.63 · testes de LP de uma semana: variantes (gatilho, página, bloco, campanha) e ROI até ontem
   const site = await loadSite(sid);
-  const lpTests = await q<{ id: string; status: string; startedOn: string | null; endsOn: string | null; result: unknown; numbers?: unknown }>(`
+  const lpTests = await q<{ id: string; status: string; startedOn: string | null; endsOn: string | null; result: unknown; numbers?: unknown; ab?: unknown }>(`
     SELECT t.id::text, t.keyword, t.title, t.lp_url AS "lpUrl", t.status, t.test_days AS "testDays", t.started_on::text AS "startedOn", t.ends_on::text AS "endsOn",
            t.result, t.decided_at AS "decidedAt", t.created_at AS "createdAt",
            COALESCE((SELECT json_agg(json_build_object('id', v.id::text, 'seq', v.seq, 'trigger', v.trigger, 'quizQuestions', v.quiz_questions, 'lpUrl', v.lp_url,
                     'status', v.status, 'error', v.error, 'blockId', v.block_id::text, 'blockStatus', b.status, 'taskId', v.task_id::text, 'taskStatus', k.status,
-                    'metaCampaignId', k.result->>'metaCampaignId', 'launchedOn', v.launched_on::text,
+                    'metaCampaignId', k.result->>'metaCampaignId', 'launchedOn', v.launched_on::text, 'campaigns', v.campaigns,
                     'seoStatus', v.seo_status, 'seoNote', v.seo_note, 'retiredAt', v.retired_at) ORDER BY v.seq)
                 FROM arb_lp_variants v LEFT JOIN arb_rewarded_blocks b ON b.id = v.block_id LEFT JOIN arb_tasks k ON k.id = v.task_id WHERE v.test_id = t.id), '[]') AS variants
       FROM arb_lp_tests t WHERE t.site_id = $1
      ORDER BY (t.status = 'testing') DESC, t.created_at DESC LIMIT 20`, [sid]);
   for (const t of lpTests) {
+    t.ab = await lpTestRuns(t.id); // 0.18.81 · A/B da Publeno na LP (ciclo 1: teste de 7 dias; ciclo 2: LP aprovada)
     if (t.status === 'testing' && t.startedOn) t.numbers = await lpTestNumbers(site.domain_id, t.id, t.startedOn, addDays(today(), -1)).catch(() => null);
   }
   res.json({ tasks, events, actions, jobs, lpTests });
@@ -497,7 +499,9 @@ agencyRouter.post('/lp-tests/:tid/:action', superAdminOnly, async (req, res) => 
     if (action === 'restart') {
       await q(`UPDATE arb_lp_tests SET status = 'testing', started_on = NULL, ends_on = NULL, result = NULL, decided_at = NULL, updated_at = now() WHERE id = $1`, [tid], c);
       await q(`UPDATE arb_lp_variants SET status = CASE WHEN block_id IS NOT NULL AND lp_url IS NOT NULL THEN 'created' ELSE 'pending' END,
-                 task_id = NULL, launched_on = NULL, attempts = 0, error = NULL, updated_at = now() WHERE test_id = $1`, [tid], c);
+                 task_id = NULL, launched_on = NULL, campaigns = 0, attempts = 0, error = NULL, updated_at = now() WHERE test_id = $1`, [tid], c);
+      // 0.18.81: o A/B da LP recomeça junto (experimento encerrado sem versão aplicada é refeito)
+      await q(`DELETE FROM arb_rewarded_test_runs WHERE lp_test_id = $1 AND status IN ('stopped', 'failed')`, [tid], c);
     } else {
       await q(`UPDATE arb_lp_tests SET status = 'cancelled', decided_at = now(), updated_at = now() WHERE id = $1`, [tid], c);
       await q(`UPDATE arb_lp_variants SET status = 'skipped', updated_at = now() WHERE test_id = $1 AND status IN ('pending', 'created', 'failed')`, [tid], c);

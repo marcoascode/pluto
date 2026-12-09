@@ -16,6 +16,12 @@
  *        a campanha com criativos novos, diferentes dos das campanhas anteriores da mesma LP. maxNewTestsPerDay limita o
  *        total de campanhas novas por dia no site.
  *
+ * 0.18.81 · Uma campanha por PÁGINA do teste (a LP, com o A/B da Publeno, e a página do Elemento próprio), e não uma por
+ * dia: a primeira campanha de cada página abre no primeiro dia de campanha em que o bloco dela está ativo (uma campanha
+ * nova por LP por dia; a LP espera o A/B da Publeno estar no ar); campanha NOVA para a mesma página só quando o
+ * Otimizador encerrou a anterior (todos os criativos pausados pelas regras: ação end_campaign) e nenhuma campanha da
+ * página (nem cópia de escala) segue ativa, num dia de campanha dentro da janela do teste.
+ *
  * O Orquestrador não chama a IA: as decisões são regras sobre os dados do Pluto. Tudo o que decide vai para
  * arb_agent_events (Atividade dos agentes).
  */
@@ -139,16 +145,17 @@ async function requestLps(site: AgentSite, p: OrchestratorParams, day: string): 
   return ins ? `${missing} pauta(s) pedida(s)` : '';
 }
 
-interface TestRow { id: string; title: string; lp_url: string; started_on: string | null; ends_on: string | null; today_opened: number; launched: number; variants: number }
-interface VariantRow { id: string; seq: number; trigger: 'quiz' | 'element_custom' | 'element_custom_user'; quiz_questions: number | null; lp_url: string; lp_path: string }
+interface TestRow { id: string; title: string; lp_url: string; started_on: string | null; ends_on: string | null; today_opened: number }
+interface VariantRow { id: string; seq: number; trigger: 'quiz' | 'element_custom' | 'element_custom_user'; quiz_questions: number | null; lp_url: string; lp_path: string; campaigns: number; relaunch: boolean }
 
-/** 3b · uma campanha por dia para cada LP em teste, na próxima variante com o bloco ativo, para começar amanhã. */
+/**
+ * 3b · campanhas das LPs em teste, para começar amanhã (0.18.81): a 1ª de cada página com o bloco ativo, e uma nova para
+ * a página cuja campanha o Otimizador encerrou (sem outra campanha ativa dela). No máximo uma campanha nova por LP por dia.
+ */
 async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string): Promise<string> {
   const tests = await q<TestRow>(`
     SELECT t.id::text, t.title, t.lp_url, t.started_on::text, t.ends_on::text,
-           (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id AND v.launched_on = $2::date)::int AS today_opened,
-           (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id AND v.status = 'launched')::int AS launched,
-           (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id)::int AS variants
+           (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id AND v.launched_on = $2::date)::int AS today_opened
       FROM arb_lp_tests t
      WHERE t.site_id = $1 AND t.status = 'testing' AND (t.ends_on IS NULL OR t.ends_on >= $3::date)
      ORDER BY t.started_on NULLS LAST, t.id`, [site.id, day, addDays(day, 1)]);
@@ -159,22 +166,40 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
   const waiting: string[] = [];
   for (const t of tests) {
     if (t.today_opened > 0) continue;
-    if (t.launched >= t.variants) continue;   // todas as variantes já tiveram campanha: a LP espera o fim da janela
     if (budget <= 0) {
       await agentEvent(site.id, 'orchestrator', 'info', `Limite de ${p.maxNewTestsPerDay} campanha(s) de teste nova(s) por dia atingido: as LPs restantes recebem a campanha do dia no próximo dia de trabalho.`, { dedupeKey: 'daily-limit', everyHours: 24 });
       break;
     }
-    // próxima variante pronta: página e bloco criados, bloco ativo na Publeno, sem campanha ainda (na ordem da sequência)
+    // página pronta sem campanha (bloco ativo; a LP espera o A/B da Publeno sair do preparo) ou página cuja campanha o
+    // Otimizador encerrou e que não tem outra campanha ativa (nem cópia de escala)
     const v = await one<VariantRow>(`
-      SELECT v.id::text, v.seq, v.trigger, v.quiz_questions, v.lp_url, v.lp_path FROM arb_lp_variants v JOIN arb_rewarded_blocks b ON b.id = v.block_id
-       WHERE v.test_id = $1 AND v.status = 'created' AND b.status = 'active' ORDER BY v.seq LIMIT 1`, [t.id]);
-    if (!v) { waiting.push(t.title); continue; }
+      WITH camp AS (
+        SELECT v.id AS vid, tk.id AS task_id, tk.result->>'metaCampaignId' AS ext FROM arb_lp_variants v JOIN arb_tasks tk
+            ON tk.kind = 'new_test' AND tk.payload->>'variantId' = v.id::text WHERE v.test_id = $1 AND tk.result ? 'metaCampaignId')
+      SELECT v.id::text, v.seq, v.trigger, v.quiz_questions, v.lp_url, v.lp_path, v.campaigns, (v.status = 'launched') AS relaunch
+        FROM arb_lp_variants v JOIN arb_rewarded_blocks b ON b.id = v.block_id
+       WHERE v.test_id = $1 AND b.status = 'active' AND v.retired_at IS NULL AND (
+         (v.status = 'created' AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = $1 AND r.status = 'preparing' AND v.seq = 1))
+         OR (v.status = 'launched'
+             AND EXISTS (SELECT 1 FROM arb_tasks tk JOIN arb_optimizer_actions x ON x.meta_campaign_id = tk.result->>'metaCampaignId'
+                          WHERE tk.id = v.task_id AND x.action = 'end_campaign' AND x.status = 'ok')
+             AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.status = 'ENABLED'
+                              AND c.external_id IN (SELECT ext FROM camp WHERE vid = v.id
+                                                    UNION SELECT x.budget_object_id FROM arb_optimizer_actions x
+                                                     WHERE x.action IN ('scale_duplicate', 'scale_winner') AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM camp WHERE vid = v.id)))
+             AND NOT EXISTS (SELECT 1 FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.status IN ('pending', 'in_progress', 'review'))))
+       ORDER BY (v.status = 'launched'), v.seq LIMIT 1`, [t.id]);
+    if (!v) {
+      const pendingFirst = await one(`SELECT 1 FROM arb_lp_variants WHERE test_id = $1 AND status IN ('pending', 'created', 'failed') AND retired_at IS NULL LIMIT 1`, [t.id]);
+      if (pendingFirst) waiting.push(t.title);
+      continue;
+    }
     // a campanha começa amanhã; a janela do teste conta do início da primeira campanha (0.18.66)
     const start = { date: addDays(day, 1), time: site.campaign_start_time };
     const startedOn = t.started_on ?? start.date;
     const endsOn = t.ends_on ?? addDays(startedOn, p.testDays - 1);
     const testDay = Math.round((Date.parse(`${start.date}T12:00:00Z`) - Date.parse(`${startedOn}T12:00:00Z`)) / 86_400_000) + 1;
-    const label = variantLabel(v.trigger, v.quiz_questions);
+    const label = `${v.seq === 1 ? 'LP (A/B do rewarded)' : variantLabel(v.trigger, v.quiz_questions)}${v.relaunch ? ` · campanha ${v.campaigns + 1}` : ''}`;
     const payload = {
       lpPath: v.lp_path, lpUrl: v.lp_url, adAccountId: site.meta_ad_account_id, pageId: site.meta_page_id, pixelId: site.meta_pixel_id,
       dailyBudgetBrl: site.test_budget_brl, start, endDate: null, countries: site.target_geos, languages: site.languages,
@@ -184,18 +209,18 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
     const ins = await one<{ id: string }>(`
       INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'media-buyer', 'new_test', $2, $3, $4)
       ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
-      [site.id, `Novo teste: ${site.hostname}${v.lp_path || '/'} · dia ${testDay} · ${label}`, JSON.stringify(payload), `lpv:${v.id}`]);
+      [site.id, `Novo teste: ${site.hostname}${v.lp_path || '/'} · dia ${testDay} · ${label}`, JSON.stringify(payload), `lpv:${v.id}${v.campaigns > 0 ? `:${v.campaigns + 1}` : ''}`]);
     if (!ins) continue;
-    await q(`UPDATE arb_lp_variants SET status = 'launched', task_id = $2, launched_on = $3::date, updated_at = now() WHERE id = $1`, [v.id, ins.id, day]);
+    await q(`UPDATE arb_lp_variants SET status = 'launched', task_id = $2, launched_on = $3::date, campaigns = campaigns + 1, updated_at = now() WHERE id = $1`, [v.id, ins.id, day]);
     if (!t.started_on) await q(`UPDATE arb_lp_tests SET started_on = $2::date, ends_on = $3::date, updated_at = now() WHERE id = $1`, [t.id, startedOn, endsOn]);
     budget--; n++;
     await agentEvent(site.id, 'orchestrator', 'action',
-      `Campanha do dia ${testDay}/${p.testDays} da LP "${t.title}": variante ${v.seq} (${label}, ${v.lp_path}), orçamento ${brl(site.test_budget_brl)}/dia, início em ${ddmm(start.date)} às ${start.time}${payload.specialAdCategories.length ? ', categoria especial Emprego' : ''}. Teste até ${ddmm(endsOn)}. Tarefa #${ins.id} para o Gestor de mídia.`,
+      `${v.relaunch ? `Campanha nova (a anterior foi encerrada pelo Otimizador)` : 'Campanha'} do dia ${testDay}/${p.testDays} da LP "${t.title}": página ${v.seq} (${label}, ${v.lp_path}), orçamento ${brl(site.test_budget_brl)}/dia, início em ${ddmm(start.date)} às ${start.time}${payload.specialAdCategories.length ? ', categoria especial Emprego' : ''}. Teste até ${ddmm(endsOn)}. Tarefa #${ins.id} para o Gestor de mídia.`,
       { data: { taskId: ins.id, ...payload } });
   }
   if (waiting.length) {
     await agentEvent(site.id, 'orchestrator', 'warn',
-      `${waiting.length} LP(s) em teste sem variante pronta para a campanha de hoje (bloco rewarded ainda não ativo na Publeno): ${waiting.slice(0, 5).map((x) => `"${x}"`).join(', ')}${waiting.length > 5 ? '…' : ''}. Veja os blocos na aba "LPs e rewarded" do site (no envio automático, o motivo aparece no bloco que a Publeno não aceitou).`,
+      `${waiting.length} LP(s) em teste com página ainda sem campanha esperando o bloco rewarded ativo na Publeno (ou o A/B da Publeno sair do preparo): ${waiting.slice(0, 5).map((x) => `"${x}"`).join(', ')}${waiting.length > 5 ? '…' : ''}. Veja os blocos na aba "LPs e rewarded" do site (no envio automático, o motivo aparece no bloco que a Publeno não aceitou).`,
       { dedupeKey: 'no-variant', everyHours: 12 });
   }
   return `${n} campanha(s) de teste aberta(s)${waiting.length ? `, ${waiting.length} LP(s) esperando bloco` : ''}`;

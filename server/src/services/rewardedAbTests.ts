@@ -19,6 +19,13 @@
  * Enquanto a LP está em experimento, os blocos dela ficam travados (sem edição nem envio à Publeno): mudar o controle
  * no meio invalidaria a comparação, e um envio comum desfaria o vencedor aplicado.
  * O "Elemento próprio" fica fora: a Publeno não troca esse gatilho numa versão (o botão depende do HTML da LP).
+ *
+ * 0.18.81 · Teste de LP de uma semana (lpTests.ts) no A/B da Publeno, independente de publenoAb (só exige publenoSync
+ * "auto"): a LP nova ganha o experimento assim que o bloco dela liga na Publeno (ciclo 1: test.lpArms versões, padrão 4 —
+ * o bloco atual, o outro formato e uma versão da IA de cada formato). No fim da janela, a versão com chance de ser a
+ * melhor ≥ minConfidence é aplicada (senão fica o controle); LP aprovada abre o ciclo 2 com test.armsPerLp versões
+ * (padrão 8), que termina quando uma versão chega à confiança depois de minDays dias, ou em maxDays (fica o controle).
+ * Estes experimentos não mexem no gatilho padrão do site (isso é dos testes de gatilho).
  */
 import { one, q, tx } from '../db.js';
 import { agentEvent, notify } from './agencyAgents.js';
@@ -89,13 +96,13 @@ const getAb = (id: number) => publenoTool<AbTest>('get_ab_test', { id_experiment
 /* ---------------- execuções (uma por teste × LP) ---------------- */
 export interface RunArm { name: string; trigger: Trigger; dims: string[]; hypothesis: string; config: BlockConfig }
 interface RunRow {
-  id: string; test_id: string; site_id: string; lp_path: string; lp_url: string; control_block_id: string; arms: RunArm[];
+  id: string; test_id: string | null; lp_test_id: string | null; cycle: number; site_id: string; lp_path: string; lp_url: string; control_block_id: string; arms: RunArm[];
   publeno_experiment_id: string | null; arm_ids: Record<string, number>; status: 'preparing' | 'running' | 'applied' | 'stopped' | 'failed';
   results: Record<string, ArmResult>; attempts: number; synced_at: string | null; started_at: string | null;
   hostname: string; publeno_domain_id: string | null; created_by: string | null;
 }
 const RUN_SQL = `
-  SELECT r.id::text, r.test_id::text, r.site_id::text, r.lp_path, r.lp_url, r.control_block_id::text, r.arms, r.publeno_experiment_id::text,
+  SELECT r.id::text, r.test_id::text, r.lp_test_id::text, r.cycle, r.site_id::text, r.lp_path, r.lp_url, r.control_block_id::text, r.arms, r.publeno_experiment_id::text,
          r.arm_ids, r.status, r.results, r.attempts, r.synced_at, r.started_at, d.hostname, d.publeno_domain_id::text, s.created_by::text
     FROM arb_rewarded_test_runs r JOIN arb_sites s ON s.id = r.site_id JOIN domains d ON d.id = s.domain_id`;
 
@@ -135,7 +142,7 @@ async function startRun(run: RunRow, testName: string) {
     `SELECT id::text, config, publeno_config_id::text, publeno_state, status FROM arb_rewarded_blocks WHERE id = $1`, [run.control_block_id]);
   if (!control || control.status !== 'active' || control.publeno_state !== 'on' || !control.publeno_config_id) throw new Error('o bloco de controle não está mais ligado na Publeno');
   let expId = run.publeno_experiment_id ? Number(run.publeno_experiment_id) : null;
-  const name = `Pluto #${run.test_id} · ${run.lp_path}`.slice(0, 255);
+  const name = (run.test_id ? `Pluto #${run.test_id} · ${run.lp_path}` : `Pluto LP #${run.lp_test_id} · ciclo ${run.cycle} · ${run.lp_path}`).slice(0, 255);
 
   if (expId == null) {
     // o controle na Publeno precisa estar igual ao do Pluto (o experimento compara contra o que está lá)
@@ -147,7 +154,7 @@ async function startRun(run: RunRow, testName: string) {
     const hyp = run.arms.slice(1).map((a) => `${a.name}: ${a.hypothesis}`).join(' | ');
     const res = await publenoWriteTool<{ id_experiment?: number; experiment?: { id_experiment?: number } }>('create_ab_test', {
       type: AB_TYPE, id_domain: pid, subject_id: Number(control.publeno_config_id), name, primary_metric: AB_METRIC, decision_mode: 'manual',
-      arms, max_days: 90, hypothesis: `Teste do Pluto "${testName}". ${hyp}`.slice(0, 2000),
+      arms, max_days: 90, confidence: (await testDefaults()).minConfidence, hypothesis: `Teste do Pluto "${testName}". ${hyp}`.slice(0, 2000),
       ...(expId != null ? { id_experiment: expId } : {}),
     });
     expId = res?.id_experiment ?? res?.experiment?.id_experiment ?? expId ?? (await list()).find((t) => t.name === name)?.id_experiment ?? null;
@@ -226,14 +233,22 @@ function pickArm(run: RunRow, ab: AbTest | null, winner: Trigger | null, minConf
     if (!withData.length) return cands.some((x) => x.i === 0) ? 0 : null;
     return withData.sort((a, b) => b.pb! - a.pb!)[0].i;
   }
-  const rec = ab?.recommendation;
-  if (rec?.outcome !== 'winner' || rec.id_experiment_arm == null) return null;
-  const i = armIndexOf(run, rec.id_experiment_arm);
-  return i != null && (results[String(i)]?.probBest ?? 0) >= minConfidence ? i : null;
+  // sem formato vencedor: só a versão com chance de ser a melhor ≥ minConfidence
+  const best = Object.entries(results).filter(([, x]) => x.probBest != null).sort((a, b) => b[1].probBest! - a[1].probBest!)[0];
+  return best && best[1].probBest! >= minConfidence ? Number(best[0]) : null;
 }
 
-/** Encerra o experimento de um teste já decidido ou cancelado (aplica uma versão ou para, mantendo o controle). */
-async function closeRun(run: RunRow, test: TestDb) {
+/** Como escolher a versão no fim: formato vencedor, só vencedora confiante, ou nenhuma (fica o controle). */
+type ClosePick = { winner: Trigger | null; confidentOnly: boolean; minConfidence: number };
+function pickFor(test: TestDb): ClosePick {
+  const conf = Number(test.min_confidence ?? 0.95);
+  if (test.status === 'decided') return { winner: test.winner, confidentOnly: false, minConfidence: conf };
+  // cancelado pelo prazo (automático): a vencedora confiante da LP; cancelado na tela: nada muda
+  return { winner: null, confidentOnly: test.status === 'cancelled' && !!test.decision_note?.startsWith('[automático]'), minConfidence: conf };
+}
+
+/** Encerra o experimento (aplica uma versão ou para, mantendo o controle). */
+async function closeRun(run: RunRow, how: ClosePick) {
   if (!run.publeno_experiment_id) {
     await q(`UPDATE arb_rewarded_test_runs SET status = 'stopped', ended_at = now(), updated_at = now() WHERE id = $1`, [run.id]);
     return;
@@ -245,10 +260,7 @@ async function closeRun(run: RunRow, test: TestDb) {
     // já encerrado (no painel ou numa tentativa anterior cuja resposta se perdeu): vale o que a Publeno aplicou
     applied = armIndexOf(run, ab.id_experiment_arm_winner);
   } else if (ab.status !== 'draft') {
-    // decidido: a melhor versão do formato vencedor; cancelado pelo prazo (automático): a vencedora confiante da LP; cancelado na tela: nada
-    const byDeadline = test.status === 'cancelled' && !!test.decision_note?.startsWith('[automático]');
-    const pick = test.status === 'decided' ? pickArm(run, ab, test.winner, Number(test.min_confidence ?? 0.95))
-      : byDeadline ? pickArm(run, ab, null, Number(test.min_confidence ?? 0.95)) : null;
+    const pick = how.winner ? pickArm(run, ab, how.winner, how.minConfidence) : how.confidentOnly ? pickArm(run, ab, null, how.minConfidence) : null;
     if (pick != null && pick > 0) {
       await publenoWriteTool('apply_ab_test_winner', { id_experiment: expId, id_experiment_arm: run.arm_ids[String(pick)] });
       applied = pick;
@@ -312,11 +324,11 @@ async function aggregate(testId: string, triggers: Trigger[]) {
  * estrutura, posição, ícone) divididas entre os formatos, até armsPerLp. O bloco do outro formato, se estiver ligado na
  * Publeno, é desligado (dois blocos na mesma página misturariam as versões).
  */
-async function prepareLp(site: { id: string; hostname: string }, test: TestDb, ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number): Promise<RunArm[]> {
+async function prepareLp(site: { id: string; hostname: string }, triggers: Trigger[], ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number): Promise<RunArm[]> {
   const lp = lpOf(ctrl.lp_url, site.hostname);
   const ctrlCfg = parseConfig(ctrl.config);
   const arms: RunArm[] = [{ name: `Atual · ${fmtName(ctrl.trigger)}`, trigger: ctrl.trigger, dims: [], hypothesis: 'Controle: o bloco ligado hoje.', config: ctrlCfg }];
-  const others = test.arms.filter((t) => AB_TRIGGERS.includes(t) && t !== ctrl.trigger);
+  const others = triggers.filter((t) => AB_TRIGGERS.includes(t) && t !== ctrl.trigger);
   const bases: { trigger: Trigger; config: BlockConfig }[] = [{ trigger: ctrl.trigger, config: ctrlCfg }];
   for (const t of others) {
     if (arms.length >= armsPerLp) break;
@@ -357,29 +369,27 @@ async function prepareLp(site: { id: string; hostname: string }, test: TestDb, c
   return out;
 }
 
-/**
- * Job agency.content, por site. Só no modo automático (test.publenoAb = "auto" e publenoSync = "auto").
- */
-export async function syncSiteTriggerTests(site: { id: string; hostname: string; niche: string; created_by: string | null }): Promise<string> {
-  if ((await abTestsMode()) !== 'auto') return '';
-  const notes: string[] = [];
-  const d = await testDefaults();
-  const armsPerLp = Math.min(8, Math.max(2, d.armsPerLp));
-  const eligibleSql = `
+const ELIGIBLE_SQL = `
     SELECT DISTINCT ON (b.lp_path) b.id::text, b.lp_url, b.lp_path, b.trigger, b.config
       FROM arb_rewarded_blocks b
      WHERE b.site_id = $1 AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL AND b.trigger = ANY($2::text[])
        AND NOT EXISTS (SELECT 1 FROM arb_lp_variants v JOIN arb_lp_tests lt ON lt.id = v.test_id WHERE lt.status = 'testing' AND (v.block_id = b.id OR (lt.site_id = b.site_id AND lt.lp_path = b.lp_path)))
        AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.site_id = b.site_id AND r.lp_path = b.lp_path AND (r.test_id = $3::bigint OR r.status IN ('preparing', 'running')))
      ORDER BY b.lp_path, b.activated_at`;
+type Site = { id: string; hostname: string; niche: string; created_by: string | null };
+type Ctrl = { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown };
 
+/** Testes de gatilho automáticos (test.publenoAb = "auto"): criar, iniciar planejados e abrir os experimentos das LPs. */
+async function triggerTestsSetup(site: Site, budget: { left: number }, notes: string[]) {
+  const d = await testDefaults();
+  const armsPerLp = Math.min(8, Math.max(2, d.armsPerLp));
   // 1 · teste novo do site: LP elegível, nenhum gatilho decidido para o site ou o nicho e nenhum teste anterior
   const arms = d.arms.filter((t) => AB_TRIGGERS.includes(t));
   if (arms.length >= 2) {
     const exists = await one(`
       SELECT 1 FROM arb_rewarded_tests WHERE (site_id = $1 OR (site_id IS NULL AND niche = $2 AND status IN ('planned', 'running')))
       UNION ALL SELECT 1 FROM arb_rewarded_defaults WHERE niche = $2 AND (site_id = $1 OR site_id IS NULL) LIMIT 1`, [site.id, site.niche]);
-    if (!exists && (await q(eligibleSql, [site.id, arms, 0])).length) {
+    if (!exists && (await q(ELIGIBLE_SQL, [site.id, arms, 0])).length) {
       await q(`INSERT INTO arb_rewarded_tests (niche, site_id, name, arms, split_method, status, started_at, min_days, min_sessions_per_arm, min_lift_pct, max_pps_drop_pct, max_days, min_confidence, auto)
                VALUES ($1, $2, $3, $4, 'publeno_ab', 'running', now(), $5, $6, $7, $8, $9, $10, true) ON CONFLICT DO NOTHING`,
         [site.niche, site.id, `Gatilho do rewarded · ${site.hostname} · ${arms.map(fmtName).join(' × ')}`, arms,
@@ -388,53 +398,138 @@ export async function syncSiteTriggerTests(site: { id: string; hostname: string;
       notes.push('teste de gatilho criado');
     }
   }
-
   // 2 · planejados que usam o A/B da Publeno começam sozinhos (um em andamento por escopo)
   await q(`UPDATE arb_rewarded_tests t SET status = 'running', started_at = now(), updated_at = now()
             WHERE t.status = 'planned' AND t.split_method = 'publeno_ab' AND t.niche = $2 AND (t.site_id = $1 OR t.site_id IS NULL)
               AND NOT EXISTS (SELECT 1 FROM arb_rewarded_tests o WHERE o.status = 'running' AND o.niche = t.niche AND COALESCE(o.site_id, 0) = COALESCE(t.site_id, 0))`, [site.id, site.niche])
     .catch((e) => console.error('[agency.content] início de teste de gatilho', errText(e)));
-
   // 3 · experimentos novos nas LPs do site (testes em andamento que cobrem o site)
   const tests = await q<TestDb>(`${TEST_SQL} WHERE status = 'running' AND split_method = 'publeno_ab' AND niche = $2 AND (site_id = $1 OR site_id IS NULL)`, [site.id, site.niche]);
-  let created = 0;
   for (const t of tests) {
     const tArms = t.arms.filter((a) => AB_TRIGGERS.includes(a));
     if (tArms.length < 2) continue;
-    const lps = await q<{ id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }>(eligibleSql, [site.id, tArms, t.id]);
-    for (const lp of lps) {
-      if (created >= NEW_RUNS_PER_PASS) break;
+    for (const lp of await q<Ctrl>(ELIGIBLE_SQL, [site.id, tArms, t.id])) {
+      if (budget.left <= 0) return;
       try {
-        const runArms = await prepareLp(site, t, lp, armsPerLp);
+        const runArms = await prepareLp(site, t.arms, lp, armsPerLp);
         await q(`INSERT INTO arb_rewarded_test_runs (test_id, site_id, lp_path, lp_url, control_block_id, arms) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
           [t.id, site.id, lp.lp_path, lp.lp_url, lp.id, JSON.stringify(runArms)]);
-        created++;
+        budget.left--;
       } catch (e) {
         await agentEvent(site.id, 'content', 'warn', `Teste de gatilho "${t.name}": não consegui preparar as versões da LP ${lp.lp_url} (${errText(e)}). Nova tentativa na próxima execução.`,
           { dedupeKey: `rw-ab-prep:${t.id}:${lp.lp_path}` });
       }
     }
   }
+}
 
-  // 4 · iniciar os preparados, ler os em andamento e encerrar os de testes fechados
+/**
+ * 0.18.81 · Experimentos das LPs novas: ciclo 1 (lpArms versões) quando o bloco da LP liga na Publeno durante o teste de
+ * uma semana; ciclo 2 (armsPerLp versões) quando a LP é aprovada e o ciclo 1 terminou.
+ */
+async function lpTestsSetup(site: Site, budget: { left: number }) {
+  const d = await testDefaults();
+  const lpArms = Math.min(8, Math.max(2, d.lpArms));
+  const armsPerLp = Math.min(8, Math.max(2, d.armsPerLp));
+  const live = `NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.site_id = b.site_id AND r.lp_path = b.lp_path AND r.status IN ('preparing', 'running'))`;
+  const cands = await q<Ctrl & { lp_test_id: string; cycle: number; title: string }>(`
+    SELECT b.id::text, b.lp_url, b.lp_path, b.trigger, b.config, t.id::text AS lp_test_id, 1 AS cycle, t.title
+      FROM arb_lp_tests t JOIN arb_lp_variants v ON v.test_id = t.id AND v.seq = 1 JOIN arb_rewarded_blocks b ON b.id = v.block_id
+     WHERE t.site_id = $1 AND t.status = 'testing' AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL AND b.trigger = ANY($2::text[])
+       AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 1) AND ${live}
+    UNION ALL
+    SELECT b.id::text, b.lp_url, b.lp_path, b.trigger, b.config, t.id::text, 2, t.title
+      FROM arb_lp_tests t JOIN arb_rewarded_blocks b ON b.site_id = t.site_id AND b.lp_path = t.lp_path
+     WHERE t.site_id = $1 AND t.status = 'approved' AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL AND b.trigger = ANY($2::text[])
+       AND EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 1 AND r.status NOT IN ('preparing', 'running'))
+       AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 2) AND ${live}
+     ORDER BY 7, 6 LIMIT 5`, [site.id, [...AB_TRIGGERS]]);
+  for (const c of cands) {
+    if (budget.left <= 0) return;
+    try {
+      const runArms = await prepareLp(site, [...AB_TRIGGERS], c, c.cycle === 1 ? lpArms : armsPerLp);
+      await q(`INSERT INTO arb_rewarded_test_runs (lp_test_id, cycle, site_id, lp_path, lp_url, control_block_id, arms) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+        [c.lp_test_id, c.cycle, site.id, c.lp_path, c.lp_url, c.id, JSON.stringify(runArms)]);
+      budget.left--;
+    } catch (e) {
+      await agentEvent(site.id, 'content', 'warn', `A/B do rewarded da LP "${c.title}" (ciclo ${c.cycle}): não consegui preparar as versões (${errText(e)}). Nova tentativa na próxima execução${c.cycle === 1 ? '; a campanha da LP espera até o A/B sair do preparo ou a preparação desistir' : ''}.`,
+        { dedupeKey: `rw-ab-lp:${c.lp_test_id}:${c.cycle}` });
+    }
+  }
+}
+
+/** Fim do experimento de uma LP nova: ciclo 1 com o fim do teste de uma semana; ciclo 2 com vencedora confiante após minDays, ou em maxDays. */
+async function lpRunDue(run: RunRow, d: Awaited<ReturnType<typeof testDefaults>>): Promise<boolean> {
+  if (run.cycle === 1) {
+    const t = await one<{ status: string }>(`SELECT status FROM arb_lp_tests WHERE id = $1`, [run.lp_test_id]);
+    return !t || t.status !== 'testing';
+  }
+  if (!run.started_at) return false;
+  const days = Math.floor((Date.now() - Date.parse(run.started_at)) / 86_400_000);
+  if (days >= d.maxDays) return true;
+  const best = Math.max(0, ...Object.values(run.results ?? {}).map((x) => x.probBest ?? 0));
+  return days >= d.minDays && best >= d.minConfidence;
+}
+
+/**
+ * Job agency.content, por site (só com publenoSync = "auto"): experimentos das LPs novas (sempre) e testes de gatilho
+ * (só com test.publenoAb = "auto"); depois inicia, lê e encerra os experimentos do site.
+ */
+export async function syncSiteAbRuns(site: Site): Promise<string> {
+  if ((await publenoSyncMode()) !== 'auto') return '';
+  const notes: string[] = [];
+  const d = await testDefaults();
+  const budget = { left: NEW_RUNS_PER_PASS };
+  await lpTestsSetup(site, budget).catch((e) => console.error('[agency.content] A/B das LPs', errText(e)));
+  if (d.publenoAb === 'auto') await triggerTestsSetup(site, budget, notes).catch((e) => console.error('[agency.content] testes de gatilho', errText(e)));
+
+  // iniciar os preparados, ler os em andamento e encerrar os que terminaram
   const runs = await q<RunRow>(`${RUN_SQL} WHERE r.site_id = $1 AND r.status IN ('preparing', 'running') ORDER BY r.id`, [site.id]);
   const started: string[] = [];
+  const closedLp: string[] = [];
   for (const run of runs) {
-    const test = (await one<TestDb>(`${TEST_SQL} WHERE id = $1`, [run.test_id]))!;
+    const test = run.test_id ? (await one<TestDb>(`${TEST_SQL} WHERE id = $1`, [run.test_id]))! : null;
+    let what = run.status === 'preparing' ? 'iniciar' : 'ler os resultados de';
     try {
-      if (test.status !== 'running') { await closeRun(run, test); continue; }
-      if (run.status === 'preparing') { const id = await startRun(run, test.name); started.push(`${run.lp_path} (#${id}, ${run.arms.length} versões)`); continue; }
+      if (test && test.status !== 'running') { what = 'encerrar'; await closeRun(run, pickFor(test)); continue; }
+      if (!test && run.status === 'running') {
+        if (!run.synced_at || Date.now() - Date.parse(run.synced_at) > SYNC_EVERY_MIN * 60_000) {
+          await syncRun(run);
+          run.results = (await one<{ results: Record<string, ArmResult> }>(`SELECT results FROM arb_rewarded_test_runs WHERE id = $1`, [run.id]))?.results ?? run.results;
+        }
+        if (await lpRunDue(run, d)) {
+          what = 'encerrar';
+          const fresh = (await one<RunRow>(`${RUN_SQL} WHERE r.id = $1 AND r.status = 'running'`, [run.id]));
+          if (fresh) { await closeRun(fresh, { winner: null, confidentOnly: true, minConfidence: d.minConfidence }); closedLp.push(`${run.lp_path} (ciclo ${run.cycle})`); }
+        }
+        continue;
+      }
+      if (!test && run.status === 'preparing' && await lpRunDue(run, d) && run.cycle === 1) {   // a semana acabou antes de o A/B sair
+        await q(`UPDATE arb_rewarded_test_runs SET status = 'stopped', ended_at = now(), updated_at = now() WHERE id = $1`, [run.id]);
+        continue;
+      }
+      if (run.status === 'preparing') {
+        const id = await startRun(run, test?.name ?? `LP ${run.lp_path} · ciclo ${run.cycle}`);
+        started.push(`${run.lp_path} (#${id}, ${run.arms.length} versões${test ? '' : `, ciclo ${run.cycle} da LP`})`);
+        continue;
+      }
       if (!run.synced_at || Date.now() - Date.parse(run.synced_at) > SYNC_EVERY_MIN * 60_000) await syncRun(run);
     } catch (e) {
-      await runFail(run, e, test.status !== 'running' ? 'encerrar' : run.status === 'preparing' ? 'iniciar' : 'ler os resultados de');
+      await runFail(run, e, what);
     }
   }
   if (started.length) {
     await agentEvent(site.id, 'content', 'action', `Experimentos do rewarded iniciados no A/B da Publeno: ${started.join('; ')}.`);
-    notes.push(`${started.length} experimento(s) de gatilho iniciado(s)`);
+    notes.push(`${started.length} experimento(s) do rewarded iniciado(s)`);
+  }
+  if (closedLp.length) {
+    await agentEvent(site.id, 'content', 'action', `A/B do rewarded encerrado nas LPs ${closedLp.join(', ')}: aplicada a versão com chance de ser a melhor de pelo menos ${Math.round(d.minConfidence * 100)}%, quando houve (senão fica o bloco atual). LP aprovada abre o ciclo 2, com até ${d.armsPerLp} versões.`);
+    notes.push(`${closedLp.length} A/B de LP encerrado(s)`);
   }
 
-  // 5 · decidir o formato: travas do Pluto + confiança da Publeno; sem vencedor em max_days, inconclusivo
+  // decidir o formato dos testes de gatilho: travas do Pluto + confiança da Publeno; sem vencedor em max_days, inconclusivo
+  const tests = d.publenoAb === 'auto'
+    ? await q<TestDb>(`${TEST_SQL} WHERE status = 'running' AND split_method = 'publeno_ab' AND niche = $2 AND (site_id = $1 OR site_id IS NULL)`, [site.id, site.niche]) : [];
   for (const t of tests) {
     if (!t.arms.every((a) => AB_TRIGGERS.includes(a))) continue;   // versão fora do A/B (elemento próprio): decisão na tela
     const results = await aggregate(t.id, t.arms);
@@ -458,7 +553,7 @@ export async function syncSiteTriggerTests(site: { id: string; hostname: string;
     // encerra já os experimentos do site; os de outros sites do nicho, na rodada de cada um
     const closed = (await one<TestDb>(`${TEST_SQL} WHERE id = $1`, [t.id]))!;
     for (const run of await q<RunRow>(`${RUN_SQL} WHERE r.test_id = $1 AND r.site_id = $2 AND r.status IN ('preparing', 'running')`, [t.id, site.id])) {
-      await closeRun(run, closed).catch((e) => runFail(run, e, 'encerrar'));
+      await closeRun(run, pickFor(closed)).catch((e) => runFail(run, e, 'encerrar'));
     }
   }
   return notes.join('; ');
@@ -466,12 +561,21 @@ export async function syncSiteTriggerTests(site: { id: string; hostname: string;
 
 /** Encerra já (best-effort) os experimentos de um teste decidido ou cancelado na tela; o que falhar fica para o job. */
 export async function closeTestRuns(testId: string) {
-  if ((await abTestsMode()) !== 'auto') return;
+  if ((await publenoSyncMode()) !== 'auto') return;
   const test = await one<TestDb>(`${TEST_SQL} WHERE id = $1`, [testId]);
   if (!test || test.status === 'running' || test.status === 'planned') return;
   for (const run of await q<RunRow>(`${RUN_SQL} WHERE r.test_id = $1 AND r.status IN ('preparing', 'running')`, [testId])) {
-    await closeRun(run, test).catch((e) => runFail(run, e, 'encerrar'));
+    await closeRun(run, pickFor(test)).catch((e) => runFail(run, e, 'encerrar'));
   }
+}
+
+/** 0.18.81 · Experimentos de um teste de LP (para a tela). */
+export async function lpTestRuns(lpTestId: string) {
+  const rows = await q<{ id: string; cycle: number; experimentId: string | null; status: string; winnerArm: number | null; error: string | null; startedAt: string | null; syncedAt: string | null;
+    results: Record<string, ArmResult>; arms: RunArm[] }>(`
+    SELECT r.id::text, r.cycle, r.publeno_experiment_id::text AS "experimentId", r.status, r.winner_arm AS "winnerArm", r.error, r.started_at AS "startedAt",
+           r.synced_at AS "syncedAt", r.results, r.arms FROM arb_rewarded_test_runs r WHERE r.lp_test_id = $1 ORDER BY r.cycle, r.id`, [lpTestId]);
+  return rows.map(({ arms, ...r }) => ({ ...r, arms: (arms ?? []).map((a) => ({ name: a.name, trigger: a.trigger, dims: a.dims, hypothesis: a.hypothesis })) }));
 }
 
 /** Experimentos de um teste (para a tela): versões sem a configuração completa. */

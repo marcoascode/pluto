@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.18.81
+- **Agência · teste de LP com uma página só e o A/B da Publeno**. As 5 páginas iguais (uma por gatilho) saem: a LP nova é testada numa página única, e o bloco rewarded dela entra num experimento do A/B da Publeno.
+  - **Ciclo 1 (LP nova, 7 dias):** o experimento tem 4 versões: o bloco no gatilho padrão (controle), o outro formato (quiz × card) e versões da IA que mudam copy, cores ou estrutura. A Publeno sorteia a versão de cada visitante na mesma página e na mesma campanha. O experimento encerra junto com a semana do teste e só aplica uma versão com a confiança mínima.
+  - **Ciclo 2 (LP aprovada):** abre um segundo experimento com 8 versões a partir do bloco da LP. Encerra no prazo máximo do teste, ou antes se uma versão atinge a confiança mínima depois dos dias mínimos.
+  - **Elemento próprio:** como o A/B da Publeno não troca o botão do HTML, ele continua numa segunda página só dele, com campanha própria. O novo parâmetro `lpOwnElementPage` (padrão ligado) desliga essa página.
+  - **Uma campanha por página:** a LP e a página do Elemento próprio recebem uma campanha cada uma. Uma nova campanha para a mesma página só é criada quando o Otimizador encerrou a anterior (todos os criativos pausados pelas regras), e apenas num dia de campanha (domingo a quinta) dentro da janela de 7 dias. A campanha da LP espera o experimento sair do preparo.
+  - **Prazos e parâmetros:**
+    - `test.minDays` passa a 7.
+    - Novo `test.lpArms` (padrão 4) define as versões do ciclo 1, e `test.armsPerLp` (padrão 8) as do ciclo 2.
+    - `variantSequence` deixa de ser usado.
+  - **Tela LPs em teste:** cada LP mostra os experimentos do A/B por ciclo. Cada versão aparece com as sessões, a receita por mil sessões e a chance de ser a melhor, além da vencedora. Cada página mostra quantas campanhas já recebeu.
+  - **Bases das skills** (Rewarded, Orquestrador e Publicador WP) atualizadas para o modelo novo. Skills com a base antiga trocam sozinhas.
+  - **Migration 061:** os experimentos passam a pertencer também a um teste de LP, com o ciclo 1 ou 2, e as páginas do teste ganham a contagem de campanhas.
+
 ## 0.18.80
 - **Agência · A/B do rewarded com até 8 versões por LP**. O experimento de cada LP no A/B da Publeno passa a usar o máximo de versões que ela aceita, e não só a troca de formato.
   - **As versões:** o bloco atual (controle), o outro formato (quiz × card) e versões geradas pela IA. Cada versão da IA muda de propósito uma ou duas dimensões, e juntas cobrem o máximo delas:

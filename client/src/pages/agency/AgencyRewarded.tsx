@@ -14,7 +14,7 @@ import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, Tag } from '@/components/ui/States';
-import type { ArbLpTest, ArbLpVariant, ArbBlockConfig, ArbCardConfig, ArbOwnConfig, ArbQuizConfig, ArbQuizQuestion, ArbQuizStatus, ArbRewardedBlock, ArbRewardedList, ArbTrigger } from '@/types/api';
+import type { ArbLpAbRun, ArbLpTest, ArbLpVariant, ArbBlockConfig, ArbCardConfig, ArbOwnConfig, ArbQuizConfig, ArbQuizQuestion, ArbQuizStatus, ArbRewardedBlock, ArbRewardedList, ArbTrigger } from '@/types/api';
 import { errMsg, TRIGGER_HELP, TRIGGER_LABEL, TRIGGER_SHORT, TRIGGERS } from './shared';
 
 /**
@@ -576,12 +576,42 @@ function SheetCards({ rows, copy }: { rows: ArbRewardedBlock['sheet']; copy: (v:
   );
 }
 
-/* ───────── 0.18.63 · LPs em teste (uma semana, uma campanha por dia útil, cada uma num gatilho rewarded) ───────── */
+/* ───────── 0.18.63 · LPs em teste · 0.18.81: LP única com o A/B da Publeno + página do Elemento próprio, uma campanha por página ───────── */
 const LP_TEST_STATUS: Record<ArbLpTest['status'], { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
   testing: { label: 'Em teste', color: 'info' }, approved: { label: 'Aprovada', color: 'success' }, discarded: { label: 'Descartada', color: 'error' },
   expired: { label: 'Expirada (sem gasto)', color: 'warning' }, cancelled: { label: 'Cancelada', color: 'default' },
 };
-const variantName = (v: ArbLpVariant) => (v.trigger === 'quiz' ? `Quiz ${v.quizQuestions ?? '?'}p` : v.trigger === 'element_custom' ? 'Card' : 'Elemento próprio');
+const variantName = (v: ArbLpVariant) => (v.seq === 1 && v.trigger !== 'element_custom_user' ? 'LP (A/B do rewarded)'
+  : v.trigger === 'quiz' ? (v.quizQuestions ? `Quiz ${v.quizQuestions}p` : 'Quiz') : v.trigger === 'element_custom' ? 'Card' : 'Elemento próprio');
+const AB_RUN_STATUS: Record<ArbLpAbRun['status'], { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
+  preparing: { label: 'preparando', color: 'warning' }, running: { label: 'no ar', color: 'info' }, applied: { label: 'vencedora aplicada', color: 'success' },
+  stopped: { label: 'encerrado', color: 'default' }, failed: { label: 'falhou', color: 'error' },
+};
+const AB_DIM: Record<string, string> = { formato: 'formato', copy: 'copy', cores: 'cores', estrutura: 'estrutura', posicao: 'posição', icone: 'ícone' };
+/** 0.18.81 · um experimento do A/B da LP: versões com sessões, RPM por mil sessões e chance de ser a melhor. */
+function LpAbRun({ r }: { r: ArbLpAbRun }) {
+  const st = AB_RUN_STATUS[r.status];
+  return (
+    <Box sx={{ mt: 0.75, minWidth: 0 }}>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+        <Typography variant="caption" sx={{ fontWeight: 600 }}>A/B {r.cycle === 1 ? 'ciclo 1 (LP nova)' : 'ciclo 2 (LP aprovada)'}</Typography>
+        <Chip size="small" variant="outlined" color={st.color} label={`${st.label}${r.winnerArm != null && r.arms[r.winnerArm] ? `: ${r.arms[r.winnerArm].name}` : ''}`} />
+        {r.experimentId && <Typography variant="caption" color="text.secondary">experimento #{r.experimentId}</Typography>}
+        {r.syncedAt && <Typography variant="caption" color="text.secondary">atualizado {relTime(r.syncedAt)}</Typography>}
+        {r.error && <Typography variant="caption" color="error" title={r.error}>{r.error.slice(0, 80)}{r.error.length > 80 ? '…' : ''}</Typography>}
+      </Stack>
+      <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 0.5, flexWrap: 'wrap' }}>{r.arms.map((a, i) => {
+        const x = r.results?.[String(i)];
+        const rpm = x && x.sessions > 0 ? (x.revenueUsd / x.sessions) * 1000 : null;
+        return (
+          <Chip key={i} size="small" variant={r.winnerArm === i ? 'filled' : 'outlined'} color={r.winnerArm === i ? 'success' : 'default'}
+            label={`${i === 0 ? 'controle' : a.name} · ${TRIGGER_SHORT[a.trigger]}${x ? ` · ${x.sessions.toLocaleString('pt-BR')} sess.` : ''}${rpm != null ? ` · US$ ${rpm.toFixed(2)}` : ''}${x?.probBest != null ? ` · ${(x.probBest * 100).toFixed(0)}%` : ''}`}
+            title={[i === 0 ? `Controle: ${a.name}` : null, a.dims.length ? `Muda: ${a.dims.map((d) => AB_DIM[d] ?? d).join(', ')}` : null, a.hypothesis || null].filter(Boolean).join(' · ') || undefined} />
+        );
+      })}</Stack>
+    </Box>
+  );
+}
 function variantState(v: ArbLpVariant): { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' } {
   if (v.status === 'launched') return v.metaCampaignId ? { label: `campanha ${v.metaCampaignId}`, color: 'success' } : { label: v.taskStatus === 'review' ? 'anúncios em revisão' : v.taskStatus === 'failed' ? 'campanha falhou' : 'campanha na fila', color: v.taskStatus === 'failed' ? 'error' : 'info' };
   if (v.status === 'pending') return { label: 'preparando página e bloco', color: 'default' };
@@ -596,16 +626,16 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
   const act = useAdminMutation(agencyApi.lpTestAction, [qk.agencyActivity(siteId)]);
   const [cancel, setCancel] = useState<ArbLpTest | null>(null);
   const run = (t: ArbLpTest, action: 'restart' | 'cancel') => act.mutate({ id: t.id, action }, {
-    onSuccess: () => onMsg(action === 'restart' ? `Teste da LP "${t.title}" reiniciado: a primeira campanha é criada no próximo dia de trabalho (domingo a quinta) com variante pronta e começa no dia seguinte.` : `Teste da LP "${t.title}" encerrado: nenhuma campanha nova será aberta para ela.`),
+    onSuccess: () => onMsg(action === 'restart' ? `Teste da LP "${t.title}" reiniciado: a primeira campanha é criada no próximo dia de trabalho (domingo a quinta) com a página pronta e começa no dia seguinte.` : `Teste da LP "${t.title}" encerrado: nenhuma campanha nova será aberta para ela.`),
     onError: (e) => onMsg(errMsg(e, 'Não foi possível alterar o teste.')),
   });
   return (
     <Card><CardContent>
       <Typography variant="h3" sx={{ mb: 0.5 }}>LPs em teste</Typography>
       <Typography variant="caption" component="div" sx={{ mb: 1 }}>
-        Cada LP nova fica uma semana em teste: de domingo a quinta ganha uma campanha por dia, com criativos novos, que começa no dia seguinte às 00:00 (segunda a sexta), numa variante com outro gatilho rewarded
-        (quiz de 1, 2 ou 3 perguntas, card ou elemento próprio). No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada.
-        As variantes 2 a 5 recebem noindex e canonical para a LP original (plugin Sepe noindex/canonical pages; sem ele, Rank Math ou Yoast) e, no fim do teste, as que não têm campanha ativa voltam a rascunho. Os blocos de cada variante ficam em “Blocos rewarded das LPs”, logo abaixo.
+        Cada LP nova fica uma semana em teste com uma campanha por página: a própria LP, com o A/B da Publeno (bloco atual, o outro formato e versões de copy, cores e estrutura), e uma segunda página
+        só do Elemento próprio. Campanha nova para a mesma página só quando o Otimizador encerrou a anterior, num dia de campanha (domingo a quinta) dentro da janela. No fim, ROI da LP ≥ ROI mínimo do site → aprovada
+        (e abre o ciclo 2 do A/B, com mais versões); abaixo → descartada. A página do Elemento próprio recebe noindex e canonical para a LP original e volta a rascunho no fim do teste se não tiver campanha ativa.
       </Typography>
       {!tests.length ? <Typography variant="caption">Nenhuma LP em teste ainda: o teste abre quando uma LP nova é publicada.</Typography> : (
         <Stack spacing={1.25} divider={<Divider flexItem />}>{tests.map((t) => {
@@ -626,11 +656,12 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
                 const st = variantState(v);
                 return (
                   <Chip key={v.id} size="small" variant="outlined" color={st.color}
-                    label={`${v.seq}. ${variantName(v)} · ${st.label}${v.launchedOn ? ` · ${dm(v.launchedOn)}` : ''}${v.retiredAt ? ' · em rascunho' : ''}${v.seq > 1 && v.seoStatus === 'ok' ? ' · noindex' : ''}`}
+                    label={`${v.seq}. ${variantName(v)} · ${st.label}${(v.campaigns ?? 0) > 1 ? ` · ${v.campaigns} campanhas` : ''}${v.launchedOn ? ` · ${dm(v.launchedOn)}` : ''}${v.retiredAt ? ' · em rascunho' : ''}${v.seq > 1 && v.seoStatus === 'ok' ? ' · noindex' : ''}`}
                     title={[v.error, v.lpUrl, v.seq > 1 && v.seoStatus && v.seoStatus !== 'ok' ? `SEO: ${v.seoStatus === 'unsupported' ? 'sem o plugin Sepe noindex/canonical pages, Rank Math ou Yoast: página indexável' : `noindex/canonical não confirmado (${v.seoNote ?? ''})`}` : null,
                       v.retiredAt ? 'Voltou a rascunho no fim do teste (sem campanha ativa)' : null].filter(Boolean).join(' · ') || undefined} />
                 );
               })}</Stack>
+              {(t.ab ?? []).map((r) => <LpAbRun key={r.id} r={r} />)}
             </Box>
           );
         })}</Stack>

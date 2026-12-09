@@ -31,7 +31,7 @@ import { generateImage } from './agencyMediaBuyer.js';
 import { checkBlock, lpOf, type OwnConfig } from './rewardedBlock.js';
 import { generateBlock } from './rewardedBlockAi.js';
 import { MAX_SYNC_ATTEMPTS, publenoSyncMode, syncSiteBlocks } from './publenoRewarded.js';
-import { syncSiteTriggerTests } from './rewardedAbTests.js';
+import { syncSiteAbRuns } from './rewardedAbTests.js';
 import { applyCta, ctaButton, normCta, type CtaStyle } from './lpCta.js';
 import { insertLpImage, lpCss, lpWords, renderLp, type LpContent } from './lpLayout.js';
 import { createLpTest, variantLabel, variantSlug } from './lpTests.js';
@@ -150,8 +150,8 @@ async function runSite(site: AgentSite): Promise<string> {
     await variantsHousekeeping(site).catch((e) => { console.error('[agency.content] variantes (SEO e limpeza)', errText(e)); return ''; }),
     // 0.18.77 · liga na Publeno os blocos prontos e desliga os arquivados (depois da preparação e da limpeza da mesma rodada)
     await syncSiteBlocks(site).catch((e) => { console.error('[agency.content] blocos na Publeno', errText(e)); return ''; }),
-    // 0.18.79 · testes de gatilho do rewarded no A/B da Publeno: cria, inicia, lê, decide e aplica
-    await syncSiteTriggerTests(site).catch((e) => { console.error('[agency.content] testes de gatilho', errText(e)); return ''; })].filter(Boolean).join('; ');
+    // 0.18.79 · 0.18.81 · A/B da Publeno: LPs novas (ciclos 1 e 2) e testes de gatilho; cria, inicia, lê, decide e aplica
+    await syncSiteAbRuns(site).catch((e) => { console.error('[agency.content] A/B do rewarded', errText(e)); return ''; })].filter(Boolean).join('; ');
   // 0.18.74: várias tarefas por execução (pauta → LP na mesma rodada), até 3 tarefas ou ~8 min, para a LP sair logo após a pauta
   const done: string[] = [];
   const started = Date.now();
@@ -738,12 +738,12 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
      WHERE v.site_id = $1 AND t.status IN ('approved', 'discarded', 'expired', 'cancelled') AND v.seq > 1
        AND v.wp_page_id IS NOT NULL AND v.retired_at IS NULL
        AND NOT EXISTS (
-         WITH orig AS (SELECT tk.result->>'metaCampaignId' AS ext FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.result ? 'metaCampaignId')
+         WITH orig AS (SELECT tk.result->>'metaCampaignId' AS ext FROM arb_tasks tk WHERE tk.kind = 'new_test' AND tk.payload->>'variantId' = v.id::text AND tk.result ? 'metaCampaignId')
          SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.status = 'ENABLED'
             AND c.external_id IN (SELECT ext FROM orig UNION SELECT x.budget_object_id FROM arb_optimizer_actions x
                                    WHERE x.action IN ('scale_duplicate', 'scale_winner') AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig)))
        -- campanha publicada e ainda não sincronizada também conta como ativa
-       AND NOT EXISTS (SELECT 1 FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.result ? 'metaCampaignId'
+       AND NOT EXISTS (SELECT 1 FROM arb_tasks tk WHERE tk.kind = 'new_test' AND tk.payload->>'variantId' = v.id::text AND tk.result ? 'metaCampaignId'
                           AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.external_id = tk.result->>'metaCampaignId'))
      ORDER BY v.test_id, v.seq LIMIT 10`, [site.id]);
   const byTest = new Map<string, string[]>();
