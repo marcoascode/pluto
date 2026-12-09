@@ -1045,13 +1045,15 @@ export interface ArbRewardedTest {
 export interface ArbTestRun {
   id: string; siteId: string; hostname: string; lpUrl: string; lpPath: string; experimentId: string | null;
   status: 'preparing' | 'running' | 'applied' | 'stopped' | 'failed'; winner: ArbTrigger | null; error: string | null; attempts: number;
-  startedAt: string | null; syncedAt: string | null; results: Partial<Record<ArbTrigger, ArbArmResult>>;
+  startedAt: string | null; syncedAt: string | null;
+  /** 0.18.80 · versões do experimento (posição 0 = controle); resultados e vencedora por posição */
+  arms: { name: string; trigger: ArbTrigger; dims: string[]; hypothesis: string }[]; winnerArm: number | null; results: Record<string, ArbArmResult>;
 }
 export interface ArbRewardedTests {
   tests: ArbRewardedTest[];
   defaults: { niche: ArbNiche; siteId: string | null; hostname: string | null; trigger: ArbTrigger; testId: string | null; decidedBy: string | null; decidedAt: string }[];
   sites: { id: string; hostname: string; niche: ArbNiche }[];
-  skillDefaults: { arms: ArbTrigger[]; minDays: number; minSessionsPerArm: number; minLiftPct: number; maxPagesPerSessionDropPct: number; maxDays: number; minConfidence: number; publenoAb: 'auto' | 'manual' };
+  skillDefaults: { arms: ArbTrigger[]; minDays: number; minSessionsPerArm: number; minLiftPct: number; maxPagesPerSessionDropPct: number; maxDays: number; minConfidence: number; publenoAb: 'auto' | 'manual'; armsPerLp: number };
   /** 0.18.79 · testes no A/B da Publeno rodam sozinhos ("auto") ou com resultados lançados à mão */
   abMode: 'auto' | 'manual';
 }

@@ -32,7 +32,7 @@ const RUN_STATUS: Record<ArbTestRun['status'], { label: string; tone: 'na' | 'wa
   stopped: { label: 'Encerrado', tone: 'na' }, failed: { label: 'Falhou', tone: 'neg' },
 };
 const SPLIT_HELP: Record<ArbSplitMethod, string> = {
-  publeno_ab: 'Cada LP com bloco ligado vira um experimento do A/B da Publeno (quiz × card). Com o modo automático, o Pluto cria, lê, decide e aplica o vencedor.',
+  publeno_ab: 'Cada LP com bloco ligado vira um experimento do A/B da Publeno com até 8 versões (formato, copy, cores, estrutura, posição, ícone). Com o modo automático, o Pluto cria, lê, decide e aplica.',
   pluto_tracker: 'O tracker sorteia a versão por sessão e mostra o gatilho certo. Ainda não validado com a Publeno.',
   manual: 'Cada versão roda em períodos alternados. Mais sujeito a sazonalidade: use mais dias.',
 };
@@ -62,8 +62,9 @@ function TestsPage({ data }: { data: ArbRewardedTests }) {
         <b> receita total por mil sessões</b> (rewarded + display + Publeno Ads), não a taxa de conclusão. Páginas por sessão é a trava de qualidade.
         {data.abMode === 'auto'
           ? <>{' '}<b>Automático:</b> o agente cria um teste por site ainda sem gatilho decidido e roda cada LP com bloco ligado como experimento do A/B da Publeno
-            (o bloco atual é o controle; o do outro gatilho é gerado pela IA). Os números chegam da Publeno a cada hora; o Pluto decide pelas travas mais a confiança
-            da Publeno e aplica o vencedor. Sem vencedor no prazo máximo, cada LP fica com o gatilho atual. O elemento próprio fica fora do A/B.</>
+            com até {data.skillDefaults.armsPerLp} versões: o bloco atual (controle), o outro formato e versões da IA que variam copy, cores, estrutura do quiz,
+            posição do card e ícone. Os números chegam da Publeno a cada hora; o Pluto decide o formato pelas travas mais a confiança da Publeno e aplica em cada
+            LP a melhor versão do formato vencedor. Sem vencedor no prazo máximo, a LP só troca de versão se a Publeno tiver vencedor confiante nela. O elemento próprio fica fora do A/B.</>
           : <>{' '}Com um teste em andamento, cada LP do escopo precisa de um bloco ativo de cada versão (veja a página Rewarded de cada site).</>}
       </Alert>
 
@@ -304,28 +305,52 @@ function DecideDialog({ t, auto, busy, onClose, onDecide }: { t: ArbRewardedTest
   );
 }
 
+const DIM_LABEL: Record<string, string> = { formato: 'formato', copy: 'copy', cores: 'cores', estrutura: 'estrutura', posicao: 'posição', icone: 'ícone' };
 function RunsTable({ runs }: { runs: ArbTestRun[] }) {
+  const [open, setOpen] = useState<string | null>(runs.length === 1 ? runs[0].id : null);
   return (
     <Box sx={{ overflowX: 'auto', mt: 1.5 }}>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>Experimentos no A/B da Publeno (um por LP)</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>Experimentos no A/B da Publeno (um por LP; clique para ver as versões)</Typography>
       <Table size="small">
         <TableHead><TableRow>
-          <TableCell>LP</TableCell><TableCell>Experimento</TableCell><TableCell>Situação</TableCell><TableCell align="right">Sessões</TableCell><TableCell>Atualizado</TableCell>
+          <TableCell>LP</TableCell><TableCell>Experimento</TableCell><TableCell>Situação</TableCell><TableCell align="right">Versões</TableCell><TableCell align="right">Sessões</TableCell><TableCell>Atualizado</TableCell>
         </TableRow></TableHead>
-        <TableBody>{runs.map((r) => (
-          <TableRow key={r.id}>
-            <TableCell sx={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.lpUrl}>{r.hostname}{r.lpPath}</TableCell>
-            <TableCell>{r.experimentId ? `#${r.experimentId}` : '—'}</TableCell>
-            <TableCell>
-              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
-                <Tag tone={RUN_STATUS[r.status].tone}>{RUN_STATUS[r.status].label}{r.winner ? `: ${TRIGGER_SHORT[r.winner]}` : ''}</Tag>
-                {r.error && <Typography variant="caption" color="error" title={r.error}>{r.error.slice(0, 80)}{r.error.length > 80 ? '…' : ''}</Typography>}
-              </Stack>
-            </TableCell>
-            <TableCell align="right">{Object.values(r.results).reduce((s, x) => s + (x?.sessions ?? 0), 0).toLocaleString('pt-BR')}</TableCell>
-            <TableCell>{r.syncedAt ? relTime(r.syncedAt) : r.startedAt ? relTime(r.startedAt) : '—'}</TableCell>
-          </TableRow>))}
-        </TableBody>
+        <TableBody>{runs.map((r) => {
+          const winner = r.winnerArm != null && r.winnerArm > 0 ? r.arms[r.winnerArm] : null;
+          return [
+            <TableRow key={r.id} hover sx={{ cursor: 'pointer' }} onClick={() => setOpen((o) => (o === r.id ? null : r.id))}>
+              <TableCell sx={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.lpUrl}>{open === r.id ? '▾ ' : '▸ '}{r.hostname}{r.lpPath}</TableCell>
+              <TableCell>{r.experimentId ? `#${r.experimentId}` : '—'}</TableCell>
+              <TableCell>
+                <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                  <Tag tone={RUN_STATUS[r.status].tone}>{RUN_STATUS[r.status].label}{winner ? `: ${winner.name}` : ''}</Tag>
+                  {r.error && <Typography variant="caption" color="error" title={r.error}>{r.error.slice(0, 80)}{r.error.length > 80 ? '…' : ''}</Typography>}
+                </Stack>
+              </TableCell>
+              <TableCell align="right">{r.arms.length}</TableCell>
+              <TableCell align="right">{Object.values(r.results).reduce((s, x) => s + (x?.sessions ?? 0), 0).toLocaleString('pt-BR')}</TableCell>
+              <TableCell>{r.syncedAt ? relTime(r.syncedAt) : r.startedAt ? relTime(r.startedAt) : '—'}</TableCell>
+            </TableRow>,
+            open === r.id && <TableRow key={`${r.id}-arms`}><TableCell colSpan={6} sx={{ bgcolor: 'action.hover' }}>
+              <Table size="small">
+                <TableHead><TableRow>
+                  <TableCell>Versão</TableCell><TableCell>Muda</TableCell><TableCell align="right">Sessões</TableCell><TableCell align="right">Receita / mil sessões</TableCell><TableCell align="right">Chance de ser a melhor</TableCell>
+                </TableRow></TableHead>
+                <TableBody>{r.arms.map((a, i) => {
+                  const x = r.results[String(i)];
+                  return (
+                    <TableRow key={i} sx={i === r.winnerArm ? { '& td': { fontWeight: 600 } } : undefined}>
+                      <TableCell title={a.hypothesis}>{a.name}{i === 0 ? ' (controle)' : ''}{i === r.winnerArm ? ' ★' : ''}</TableCell>
+                      <TableCell>{a.dims.map((d) => DIM_LABEL[d] ?? d).join(', ') || '—'}</TableCell>
+                      <TableCell align="right">{x ? x.sessions.toLocaleString('pt-BR') : '—'}</TableCell>
+                      <TableCell align="right">{x && x.sessions > 0 ? `US$ ${num((x.revenueUsd / x.sessions) * 1000)}` : '—'}</TableCell>
+                      <TableCell align="right">{x?.probBest == null ? '—' : `${num(x.probBest * 100, 1)}%`}</TableCell>
+                    </TableRow>);
+                })}</TableBody>
+              </Table>
+            </TableCell></TableRow>,
+          ];
+        })}</TableBody>
       </Table>
     </Box>
   );

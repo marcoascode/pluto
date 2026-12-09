@@ -9,7 +9,7 @@
  * vantagem mínima da líder sobre a segunda. Com só os totais por versão não dá para calcular a confiança estatística:
  * quando o teste roda no A/B da Publeno, a confiança dela vale como trava adicional (anotada na decisão).
  *
- * 0.18.79 · No A/B da Publeno (split_method "publeno_ab", parâmetro test.publenoAb = "auto"), os resultados chegam
+ * 0.18.79 · No A/B da Publeno (split_method "publeno_ab", parâmetro test.publenoAb = "auto"; padrão "manual" desde 0.18.80), os resultados chegam
  * sozinhos (rewardedAbTests.ts) e a confiança vira a trava "confidence": probabilidade de a líder ser a melhor, média
  * das LPs ponderada pelas sessões, de no mínimo min_confidence.
  */
@@ -88,7 +88,9 @@ export async function testDefaults() {
   return {
     arms: (t.arms?.length ? t.arms : [...TRIGGERS]) as Trigger[],
     minDays: t.minDays ?? 14, minSessionsPerArm: t.minSessionsPerArm ?? 3000, minLiftPct: t.minLiftPct ?? 10, maxPagesPerSessionDropPct: t.maxPagesPerSessionDropPct ?? 15,
-    maxDays: t.maxDays ?? 28, minConfidence: t.minConfidence ?? 0.95, publenoAb: (t.publenoAb === 'manual' ? 'manual' : 'auto') as 'auto' | 'manual',
+    // 0.18.80: o A/B automático só liga com publenoAb "auto" explícito (ausente = manual)
+    maxDays: t.maxDays ?? 28, minConfidence: t.minConfidence ?? 0.95, publenoAb: (t.publenoAb === 'auto' ? 'auto' : 'manual') as 'auto' | 'manual',
+    armsPerLp: t.armsPerLp ?? 8,
   };
 }
 

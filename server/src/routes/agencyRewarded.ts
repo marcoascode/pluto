@@ -57,7 +57,7 @@ const ROW_SQL = `
          ab.test_id AS ab_test_id, ab.name AS ab_test_name
     FROM arb_rewarded_blocks r LEFT JOIN users u ON u.id = r.activated_by
     LEFT JOIN LATERAL (SELECT x.test_id::text, t.name FROM arb_rewarded_test_runs x JOIN arb_rewarded_tests t ON t.id = x.test_id
-                        WHERE x.status IN ('preparing', 'running') AND (x.control_block_id = r.id OR EXISTS (SELECT 1 FROM jsonb_each_text(x.arm_blocks) e WHERE e.value = r.id::text))
+                        WHERE x.status IN ('preparing', 'running') AND x.site_id = r.site_id AND x.lp_path = r.lp_path AND r.status <> 'archived'
                         LIMIT 1) ab ON true`;
 
 const rawPath = (url: string) => { try { return new URL(url).pathname || '/'; } catch { return '/'; } };

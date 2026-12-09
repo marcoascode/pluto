@@ -1,20 +1,21 @@
 /**
- * 0.18.79 · Agência Autônoma — testes de gatilho do rewarded rodando no A/B da Publeno (API), decididos pelo Pluto.
+ * 0.18.79 · 0.18.80 · Agência Autônoma — testes de gatilho do rewarded rodando no A/B da Publeno (API), decididos pelo Pluto.
  *
- * Antes, o teste de gatilho por nicho dependia de alguém montar a divisão de tráfego e lançar os resultados à mão. Com o
- * parâmetro test.publenoAb = "auto" (padrão) da Skill do Configurador do rewarded, o job agency.content, por site:
+ * Liga só com o parâmetro test.publenoAb = "auto" da Skill do Configurador do rewarded (padrão "manual" desde 0.18.80:
+ * resultados lançados à mão, como antes) e com publenoSync = "auto". No automático, o job agency.content, por site:
  *  1. CRIA um teste de gatilho do site (quiz × card) quando o site tem LP com bloco ligado na Publeno, nenhum gatilho
  *     decidido (do site ou do nicho) e nenhum teste anterior; teste planejado que usa o A/B da Publeno começa sozinho;
- *  2. PREPARA cada LP do escopo: o bloco ligado na LP é o controle; os blocos dos outros gatilhos da mesma LP (gerados
- *     pela IA quando faltam, nunca ligados à parte) entram como versões. Cria o experimento "rewarded_copy" na Publeno
- *     (rascunho, decisão manual: quem decide é o Pluto) e o inicia;
+ *  2. PREPARA cada LP do escopo com até test.armsPerLp versões (padrão 8, o máximo da Publeno): o bloco ligado na LP é o
+ *     controle; entram o outro formato (o bloco do outro gatilho da LP, ou um gerado pela IA) e versões geradas pela IA
+ *     que variam copy, cores, estrutura do quiz, posição do card e ícone, divididas entre os dois formatos. Cria o
+ *     experimento "rewarded_copy" (decisão manual: quem decide é o Pluto) e o inicia;
  *  3. LÊ os resultados (get_ab_test, no máximo 1 vez por hora por LP): sessões, receita total, pageviews e rewards de
  *     cada versão, somados dia a dia, e a probabilidade de cada versão ser a melhor;
- *  4. DECIDE pelas travas do teste (dias, sessões, vantagem, páginas por sessão) mais a confiança da Publeno; sem
- *     vencedor até max_days, o teste termina inconclusivo e fica o controle;
- *  5. APLICA: o vencedor é gravado na Publeno (apply_ab_test_winner) em cada LP e vira o gatilho padrão do escopo; no
- *     Pluto, o bloco vencedor assume o bloco da Publeno e os outros são arquivados. Teste cancelado ou decidido na tela
- *     também encerra os experimentos na rodada seguinte.
+ *  4. DECIDE o FORMATO pelas travas do teste (somando as versões de cada formato em todas as LPs) mais a confiança da
+ *     Publeno; o formato vencedor vira o gatilho padrão das LPs novas. Sem vencedor até max_days: inconclusivo;
+ *  5. APLICA em cada LP a melhor versão do formato vencedor (maior chance de ser a melhor). Inconclusivo: a LP só troca
+ *     de versão se a Publeno tiver nela um vencedor com a confiança mínima; senão fica o controle. No Pluto, a versão
+ *     aplicada vira o bloco da LP (o do mesmo formato é atualizado; troca de formato arquiva o controle).
  * Enquanto a LP está em experimento, os blocos dela ficam travados (sem edição nem envio à Publeno): mudar o controle
  * no meio invalidaria a comparação, e um envio comum desfaria o vencedor aplicado.
  * O "Elemento próprio" fica fora: a Publeno não troca esse gatilho numa versão (o botão depende do HTML da LP).
@@ -22,8 +23,8 @@
 import { one, q, tx } from '../db.js';
 import { agentEvent, notify } from './agencyAgents.js';
 import { pushBlock, publenoSyncMode } from './publenoRewarded.js';
-import { checkBlock, lpOf, parseConfig, toPublenoValues, TRIGGER_LABEL, type Trigger } from './rewardedBlock.js';
-import { generateBlock } from './rewardedBlockAi.js';
+import { checkBlock, lpOf, parseConfig, toPublenoValues, TRIGGER_LABEL, type BlockConfig, type Trigger } from './rewardedBlock.js';
+import { generateBlock, generateVariants } from './rewardedBlockAi.js';
 import { AB_TRIGGERS, evaluateTest, recordDecision, testDefaults, type ArmResult, type TestRow } from './rewardedTests.js';
 import { publenoDomainId, publenoTool, publenoWriteTool } from './sync/publenoMcp.js';
 
@@ -35,8 +36,9 @@ const AB_METRIC = 'total_revenue_per_mille_sessions';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const rawPath = (url: string) => { try { return new URL(url).pathname || '/'; } catch { return '/'; } };
+const fmtName = (t: Trigger) => (t === 'quiz' ? 'Quiz' : t === 'element_custom' ? 'Card' : TRIGGER_LABEL[t]);
 
-/** Modo dos testes de gatilho (test.publenoAb; ausente = automático). Depende também do envio dos blocos pela API. */
+/** Modo dos testes de gatilho (test.publenoAb; ausente = manual). Depende também do envio dos blocos pela API. */
 export async function abTestsMode(): Promise<'auto' | 'manual'> {
   if ((await publenoSyncMode()) !== 'auto') return 'manual';
   return (await testDefaults()).publenoAb;
@@ -54,8 +56,8 @@ const AB_FIELDS: { name: string; when?: 'quiz' | '!quiz' | 'element_custom' }[] 
   { name: 'element_custom_lock_scroll', when: 'element_custom' }, { name: 'element_custom_background', when: 'element_custom' },
 ];
 
-/** Alterações (overrides) de uma versão: os campos do A/B do bloco, como texto (o quiz vai como JSON). */
-export function armOverrides(config: unknown, lpUrl: string): Record<string, string> {
+/** Campos do A/B de uma configuração, como texto (o quiz vai como JSON). */
+export function abValues(config: unknown, lpUrl: string): Record<string, string> {
   const cfg = parseConfig(config);
   const v = toPublenoValues(cfg, rawPath(lpUrl), true);
   const out: Record<string, string> = {};
@@ -69,49 +71,39 @@ export function armOverrides(config: unknown, lpUrl: string): Record<string, str
   }
   return out;
 }
+/** Alterações (overrides) de uma versão em relação ao controle (a Publeno recusa versão sem mudança ou repetida). */
+function overridesOf(arm: BlockConfig, control: BlockConfig, lpUrl: string): Record<string, string> {
+  const a = abValues(arm, lpUrl), c = abValues(control, lpUrl);
+  return Object.fromEntries(Object.entries(a).filter(([k, v]) => c[k] !== v));
+}
 
 /* ---------------- Publeno ---------------- */
 interface AbArm { id_experiment_arm: number; code: string; name: string; is_control: boolean; prob_best: number | null }
 interface AbTest {
   id_experiment: number; name: string; status: 'draft' | 'running' | 'paused' | 'finished'; result: string | null; id_experiment_arm_winner: number | null;
-  arms: AbArm[]; daily?: { id_experiment_arm: number; metrics?: Record<string, unknown> }[]; daily_truncated?: boolean;
+  arms: AbArm[]; recommendation?: { outcome?: string; id_experiment_arm?: number } | null;
+  daily?: { id_experiment_arm: number; metrics?: Record<string, unknown> }[];
 }
 const getAb = (id: number) => publenoTool<AbTest>('get_ab_test', { id_experiment: id, daily_days: 120 });
-const armName = (t: Trigger) => (t === 'quiz' ? 'Quiz' : t === 'element_custom' ? 'Card (Elemento Customizado)' : TRIGGER_LABEL[t]);
-
-/** Liga cada gatilho ao id da versão na Publeno (pelo nome; na falta, pela ordem em que as versões foram enviadas). */
-function mapArms(ab: AbTest, order: Trigger[]): Record<string, number> {
-  const sorted = [...ab.arms].sort((a, b) => a.code.localeCompare(b.code));
-  return Object.fromEntries(order.map((t, i) => [t, (ab.arms.find((a) => a.name === armName(t)) ?? sorted[i])?.id_experiment_arm]).filter(([, v]) => v != null));
-}
 
 /* ---------------- execuções (uma por teste × LP) ---------------- */
+export interface RunArm { name: string; trigger: Trigger; dims: string[]; hypothesis: string; config: BlockConfig }
 interface RunRow {
-  id: string; test_id: string; site_id: string; lp_path: string; lp_url: string; control_block_id: string; arm_blocks: Record<string, string>;
+  id: string; test_id: string; site_id: string; lp_path: string; lp_url: string; control_block_id: string; arms: RunArm[];
   publeno_experiment_id: string | null; arm_ids: Record<string, number>; status: 'preparing' | 'running' | 'applied' | 'stopped' | 'failed';
   results: Record<string, ArmResult>; attempts: number; synced_at: string | null; started_at: string | null;
   hostname: string; publeno_domain_id: string | null; created_by: string | null;
 }
 const RUN_SQL = `
-  SELECT r.id::text, r.test_id::text, r.site_id::text, r.lp_path, r.lp_url, r.control_block_id::text, r.arm_blocks, r.publeno_experiment_id::text,
+  SELECT r.id::text, r.test_id::text, r.site_id::text, r.lp_path, r.lp_url, r.control_block_id::text, r.arms, r.publeno_experiment_id::text,
          r.arm_ids, r.status, r.results, r.attempts, r.synced_at, r.started_at, d.hostname, d.publeno_domain_id::text, s.created_by::text
     FROM arb_rewarded_test_runs r JOIN arb_sites s ON s.id = r.site_id JOIN domains d ON d.id = s.domain_id`;
 
 interface TestDb extends TestRow {
-  id: string; niche: string; site_id: string | null; name: string; status: string; winner: Trigger | null; max_days: number; auto: boolean;
+  id: string; niche: string; site_id: string | null; name: string; status: string; winner: Trigger | null; max_days: number; auto: boolean; decision_note: string | null;
 }
 const TEST_SQL = `SELECT id::text, niche, site_id::text, name, arms, split_method, status, winner, min_days, min_sessions_per_arm, min_lift_pct::float,
-  max_pps_drop_pct::float, min_confidence::float, max_days, auto, results, started_at, ended_at FROM arb_rewarded_tests`;
-
-/** Bloco travado por um experimento vivo (controle ou versão): sem edição nem envio à Publeno até o fim. */
-export async function abLockOf(blockId: string): Promise<{ runId: string; testId: string; testName: string; role: 'control' | 'arm' } | null> {
-  const r = await one<{ id: string; test_id: string; name: string; control: boolean }>(`
-    SELECT r.id::text, r.test_id::text, t.name, (r.control_block_id = $1::bigint) AS control
-      FROM arb_rewarded_test_runs r JOIN arb_rewarded_tests t ON t.id = r.test_id
-     WHERE r.status IN ('preparing', 'running') AND (r.control_block_id = $1::bigint OR EXISTS (SELECT 1 FROM jsonb_each_text(r.arm_blocks) e WHERE e.value = $1::text))
-     LIMIT 1`, [blockId]);
-  return r ? { runId: r.id, testId: r.test_id, testName: r.name, role: r.control ? 'control' : 'arm' } : null;
-}
+  max_pps_drop_pct::float, min_confidence::float, max_days, auto, decision_note, results, started_at, ended_at FROM arb_rewarded_tests`;
 
 async function runFail(run: RunRow, e: unknown, what: string) {
   const msg = errText(e).slice(0, 1000);
@@ -127,51 +119,56 @@ async function runFail(run: RunRow, e: unknown, what: string) {
   }
 }
 
+/** Liga cada versão do Pluto ao id da versão na Publeno (pelo nome; na falta, pela ordem em que foram enviadas). */
+function mapArms(ab: AbTest, names: string[]): Record<string, number> {
+  const sorted = [...ab.arms].sort((a, b) => a.code.localeCompare(b.code));
+  const out: Record<string, number> = {};
+  names.forEach((n, i) => { const a = ab.arms.find((x) => x.name === n) ?? sorted[i]; if (a) out[String(i)] = a.id_experiment_arm; });
+  return out;
+}
+
 /** Cria (ou reaproveita, pelo nome) o rascunho do experimento e o inicia. */
 async function startRun(run: RunRow, testName: string) {
   const pid = await publenoDomainId({ hostname: run.hostname, publeno_domain_id: run.publeno_domain_id });
   if (pid == null) throw new Error(`o domínio ${run.hostname} não aparece na conta da Publeno`);
-  const blocks = await q<{ id: string; trigger: Trigger; config: unknown; publeno_config_id: string | null; publeno_state: string | null; status: string }>(
-    `SELECT id::text, trigger, config, publeno_config_id::text, publeno_state, status FROM arb_rewarded_blocks WHERE id = ANY($1::bigint[])`, [Object.values(run.arm_blocks)]);
-  const control = blocks.find((b) => b.id === run.control_block_id);
+  const control = await one<{ id: string; config: unknown; publeno_config_id: string | null; publeno_state: string | null; status: string }>(
+    `SELECT id::text, config, publeno_config_id::text, publeno_state, status FROM arb_rewarded_blocks WHERE id = $1`, [run.control_block_id]);
   if (!control || control.status !== 'active' || control.publeno_state !== 'on' || !control.publeno_config_id) throw new Error('o bloco de controle não está mais ligado na Publeno');
-  const order = [control.trigger, ...(Object.keys(run.arm_blocks) as Trigger[]).filter((t) => t !== control.trigger)];
   let expId = run.publeno_experiment_id ? Number(run.publeno_experiment_id) : null;
   const name = `Pluto #${run.test_id} · ${run.lp_path}`.slice(0, 255);
 
   if (expId == null) {
     // o controle na Publeno precisa estar igual ao do Pluto (o experimento compara contra o que está lá)
     await pushBlock(control.id, true);
-    const found = await publenoTool<{ tests?: { id_experiment: number; name: string }[] }>('list_ab_tests', { id_domain: pid, status: 'draft', type: AB_TYPE, limit: 200 });
-    expId = found?.tests?.find((t) => t.name === name)?.id_experiment ?? null;
-    const arms = order.map((t, i) => {
-      const b = blocks.find((x) => x.trigger === t)!;
-      return i === 0 ? { name: armName(t) } : { name: armName(t), overrides: armOverrides(b.config, run.lp_url) };
-    });
+    const ctrlCfg = parseConfig(control.config);
+    const list = async () => (await publenoTool<{ tests?: { id_experiment: number; name: string }[] }>('list_ab_tests', { id_domain: pid, status: 'draft', type: AB_TYPE, limit: 200 }))?.tests ?? [];
+    expId = (await list()).find((t) => t.name === name)?.id_experiment ?? null;
+    const arms = run.arms.map((a, i) => (i === 0 ? { name: a.name } : { name: a.name, overrides: overridesOf(a.config, ctrlCfg, run.lp_url) }));
+    const hyp = run.arms.slice(1).map((a) => `${a.name}: ${a.hypothesis}`).join(' | ');
     const res = await publenoWriteTool<{ id_experiment?: number; experiment?: { id_experiment?: number } }>('create_ab_test', {
       type: AB_TYPE, id_domain: pid, subject_id: Number(control.publeno_config_id), name, primary_metric: AB_METRIC, decision_mode: 'manual',
-      arms, max_days: 90, hypothesis: `Teste de gatilho do Pluto "${testName}": ${order.map(armName).join(' × ')} pela receita por mil sessões.`,
+      arms, max_days: 90, hypothesis: `Teste do Pluto "${testName}". ${hyp}`.slice(0, 2000),
       ...(expId != null ? { id_experiment: expId } : {}),
     });
-    expId = res?.id_experiment ?? res?.experiment?.id_experiment ?? expId
-      ?? (await publenoTool<{ tests?: { id_experiment: number; name: string }[] }>('list_ab_tests', { id_domain: pid, status: 'draft', type: AB_TYPE, limit: 200 }))?.tests?.find((t) => t.name === name)?.id_experiment ?? null;
+    expId = res?.id_experiment ?? res?.experiment?.id_experiment ?? expId ?? (await list()).find((t) => t.name === name)?.id_experiment ?? null;
     if (expId == null) throw new Error('a Publeno não devolveu o id do experimento criado');
     const ab = await getAb(expId);
-    await q(`UPDATE arb_rewarded_test_runs SET publeno_experiment_id = $2, arm_ids = $3, updated_at = now() WHERE id = $1`, [run.id, expId, JSON.stringify(mapArms(ab, order))]);
+    await q(`UPDATE arb_rewarded_test_runs SET publeno_experiment_id = $2, arm_ids = $3, updated_at = now() WHERE id = $1`,
+      [run.id, expId, JSON.stringify(mapArms(ab, run.arms.map((a) => a.name)))]);
   }
   await publenoWriteTool('set_ab_test_status', { id_experiment: expId, action: 'start' });
   await q(`UPDATE arb_rewarded_test_runs SET status = 'running', started_at = now(), error = NULL, attempts = 0, updated_at = now() WHERE id = $1`, [run.id]);
   return expId;
 }
 
-/** Soma a série diária da Publeno por versão. */
+/** Soma a série diária da Publeno por versão (chave = posição da versão no Pluto). */
 function resultsOf(ab: AbTest, armIds: Record<string, number>): Record<string, ArmResult> {
   const out: Record<string, ArmResult> = {};
   const now = new Date().toISOString();
-  for (const [t, aid] of Object.entries(armIds)) {
+  for (const [i, aid] of Object.entries(armIds)) {
     const days = (ab.daily ?? []).filter((d) => d.id_experiment_arm === aid);
     const sum = (k: string) => days.reduce((s, d) => s + (Number(d.metrics?.[k]) || 0), 0);
-    out[t] = {
+    out[i] = {
       sessions: Math.round(sum('sessions')), revenueUsd: Number(sum('total_usd').toFixed(4)), pageViews: Math.round(sum('pageviews')),
       rewards: days.some((d) => d.metrics?.reward_rate != null) ? Math.round(sum('reward_rate')) : null,
       probBest: ab.arms.find((a) => a.id_experiment_arm === aid)?.prob_best ?? null, source: `A/B Publeno #${ab.id_experiment}`, updatedAt: now,
@@ -179,116 +176,185 @@ function resultsOf(ab: AbTest, armIds: Record<string, number>): Record<string, A
   }
   return out;
 }
+const armIndexOf = (run: RunRow, armId: number | null | undefined) => {
+  const hit = Object.entries(run.arm_ids).find(([, id]) => id === armId);
+  return hit ? Number(hit[0]) : null;
+};
 
 /**
- * Fim do experimento no Pluto: o vencedor assume o bloco da Publeno (o controle é arquivado sem desligar: a configuração
- * lá agora é a do vencedor); as outras versões são arquivadas. winner nulo ou igual ao controle: fica o controle.
+ * Fim do experimento no Pluto. A versão aplicada vira o bloco da LP: mesmo formato do controle → a configuração do
+ * controle é atualizada; outro formato → o bloco desse formato na LP (existente ou novo) assume o bloco da Publeno e o
+ * controle é arquivado sem desligar (a configuração lá agora é a da versão). Controle ou nenhuma → nada muda.
  */
-async function settleBlocks(run: RunRow, winner: Trigger | null) {
+async function settleBlocks(run: RunRow, armIndex: number | null) {
+  const arm = armIndex != null && armIndex > 0 ? run.arms[armIndex] : null;
+  if (!arm) return;
   const control = await one<{ trigger: Trigger; publeno_config_id: string | null }>(`SELECT trigger, publeno_config_id::text FROM arb_rewarded_blocks WHERE id = $1`, [run.control_block_id]);
-  const winnerBlock = winner && control && winner !== control.trigger ? run.arm_blocks[winner] ?? null : null;
-  const losers = Object.values(run.arm_blocks).filter((id) => id !== run.control_block_id && id !== winnerBlock);
+  if (!control?.publeno_config_id) return;
+  let target = run.control_block_id;
   await tx(async (c) => {
-    if (winnerBlock && control?.publeno_config_id) {
-      await q(`UPDATE arb_rewarded_blocks SET status = 'archived', publeno_config_id = NULL, publeno_state = NULL, updated_at = now() WHERE id = $1`, [run.control_block_id], c);
-      await q(`UPDATE arb_rewarded_blocks SET status = 'active', activated_at = now(), activated_by = NULL, publeno_config_id = $2, publeno_state = 'on',
-                 publeno_sync_hash = NULL, publeno_synced_at = now(), publeno_sync_error = NULL, publeno_sync_attempts = 0, updated_at = now() WHERE id = $1`,
-        [winnerBlock, control.publeno_config_id], c);
+    if (arm.trigger === control.trigger) {
+      await q(`UPDATE arb_rewarded_blocks SET config = $2, publeno_sync_hash = NULL, updated_at = now() WHERE id = $1`, [run.control_block_id, JSON.stringify(arm.config)], c);
+      return;
     }
-    if (losers.length) await q(`UPDATE arb_rewarded_blocks SET status = 'archived', updated_at = now() WHERE id = ANY($1::bigint[]) AND status <> 'active'`, [losers], c);
+    await q(`UPDATE arb_rewarded_blocks SET status = 'archived', publeno_config_id = NULL, publeno_state = NULL, updated_at = now() WHERE id = $1`, [run.control_block_id], c);
+    const other = await one<{ id: string }>(`SELECT id::text FROM arb_rewarded_blocks WHERE site_id = $1 AND lp_path = $2 AND trigger = $3 AND status <> 'archived'`,
+      [run.site_id, run.lp_path, arm.trigger], c);
+    if (other) {
+      await q(`UPDATE arb_rewarded_blocks SET config = $2, source = 'ai', ai_rationale = $3 WHERE id = $1`, [other.id, JSON.stringify(arm.config), `Vencedora do A/B: ${arm.name}. ${arm.hypothesis}`], c);
+      target = other.id;
+    } else {
+      const r = await one<{ id: string }>(`INSERT INTO arb_rewarded_blocks (site_id, lp_url, lp_path, trigger, config, status, source, ai_rationale)
+        VALUES ($1, $2, $3, $4, $5, 'review', 'ai', $6) RETURNING id::text`, [run.site_id, run.lp_url, run.lp_path, arm.trigger, JSON.stringify(arm.config), `Vencedora do A/B: ${arm.name}. ${arm.hypothesis}`], c);
+      target = r!.id;
+    }
+    await q(`UPDATE arb_rewarded_blocks SET status = 'active', activated_at = now(), activated_by = NULL, publeno_config_id = $2, publeno_state = 'on',
+               publeno_sync_hash = NULL, publeno_synced_at = now(), publeno_sync_error = NULL, publeno_sync_attempts = 0, updated_at = now() WHERE id = $1`,
+      [target, control.publeno_config_id], c);
   });
   // alinha na Publeno o que o A/B não troca (nome da configuração, dispositivo, textos do modal…): best-effort
-  if (winnerBlock) await pushBlock(winnerBlock, true).catch((e) => agentEvent(run.site_id, 'content', 'warn', `Vencedor aplicado na LP ${run.lp_url}, mas o ajuste final do bloco na Publeno falhou: ${errText(e)}.`));
+  await pushBlock(target, true).catch((e) => agentEvent(run.site_id, 'content', 'warn', `Versão vencedora aplicada na LP ${run.lp_url}, mas o ajuste final do bloco na Publeno falhou: ${errText(e)}.`));
 }
 
-/** Encerra o experimento de um teste já decidido ou cancelado (aplica o vencedor ou para, mantendo o controle). */
+/** Versão a aplicar numa LP: a melhor do formato vencedor; sem formato vencedor, só a vencedora confiante da Publeno. */
+function pickArm(run: RunRow, ab: AbTest | null, winner: Trigger | null, minConfidence: number): number | null {
+  const results = ab ? resultsOf(ab, run.arm_ids) : run.results;
+  if (winner) {
+    const cands = run.arms.map((a, i) => ({ i, a, pb: results[String(i)]?.probBest ?? null })).filter((x) => x.a.trigger === winner && run.arm_ids[String(x.i)] != null);
+    if (!cands.length) return null;
+    const withData = cands.filter((x) => x.pb != null);
+    if (!withData.length) return cands.some((x) => x.i === 0) ? 0 : null;
+    return withData.sort((a, b) => b.pb! - a.pb!)[0].i;
+  }
+  const rec = ab?.recommendation;
+  if (rec?.outcome !== 'winner' || rec.id_experiment_arm == null) return null;
+  const i = armIndexOf(run, rec.id_experiment_arm);
+  return i != null && (results[String(i)]?.probBest ?? 0) >= minConfidence ? i : null;
+}
+
+/** Encerra o experimento de um teste já decidido ou cancelado (aplica uma versão ou para, mantendo o controle). */
 async function closeRun(run: RunRow, test: TestDb) {
   if (!run.publeno_experiment_id) {
     await q(`UPDATE arb_rewarded_test_runs SET status = 'stopped', ended_at = now(), updated_at = now() WHERE id = $1`, [run.id]);
-    await settleBlocks(run, null);
     return;
   }
   const expId = Number(run.publeno_experiment_id);
-  const winner = test.status === 'decided' ? test.winner : null;
-  const armId = winner ? run.arm_ids[winner] : undefined;
   const ab = await getAb(expId);
-  let applied: Trigger | null = null;
+  let applied: number | null = null;
   if (ab.status === 'finished') {
     // já encerrado (no painel ou numa tentativa anterior cuja resposta se perdeu): vale o que a Publeno aplicou
-    applied = (Object.entries(run.arm_ids).find(([, id]) => id === ab.id_experiment_arm_winner)?.[0] as Trigger | undefined) ?? null;
-  } else if (ab.status === 'draft') {
-    applied = null;   // rascunho nunca iniciado: nada mudou no site
-  } else if (armId != null) {
-    await publenoWriteTool('apply_ab_test_winner', { id_experiment: expId, id_experiment_arm: armId });
-    applied = winner;
-  } else {
-    await publenoWriteTool('set_ab_test_status', { id_experiment: expId, action: 'stop' });
+    applied = armIndexOf(run, ab.id_experiment_arm_winner);
+  } else if (ab.status !== 'draft') {
+    // decidido: a melhor versão do formato vencedor; cancelado pelo prazo (automático): a vencedora confiante da LP; cancelado na tela: nada
+    const byDeadline = test.status === 'cancelled' && !!test.decision_note?.startsWith('[automático]');
+    const pick = test.status === 'decided' ? pickArm(run, ab, test.winner, Number(test.min_confidence ?? 0.95))
+      : byDeadline ? pickArm(run, ab, null, Number(test.min_confidence ?? 0.95)) : null;
+    if (pick != null && pick > 0) {
+      await publenoWriteTool('apply_ab_test_winner', { id_experiment: expId, id_experiment_arm: run.arm_ids[String(pick)] });
+      applied = pick;
+    } else {
+      await publenoWriteTool('set_ab_test_status', { id_experiment: expId, action: 'stop' });
+    }
   }
-  await q(`UPDATE arb_rewarded_test_runs SET status = $2, winner = $3, results = $4, ended_at = now(), error = NULL, updated_at = now() WHERE id = $1`,
-    [run.id, applied ? 'applied' : 'stopped', applied, JSON.stringify(ab.status === 'draft' ? run.results : resultsOf(ab, run.arm_ids))]);
+  await q(`UPDATE arb_rewarded_test_runs SET status = $2, winner_arm = $3, winner = $4, results = $5, ended_at = now(), error = NULL, updated_at = now() WHERE id = $1`,
+    [run.id, applied != null && applied > 0 ? 'applied' : 'stopped', applied, applied != null ? run.arms[applied]?.trigger ?? null : null,
+      JSON.stringify(ab.status === 'draft' ? run.results : resultsOf(ab, run.arm_ids))]);
   await settleBlocks(run, applied);
 }
 
-/** Lê os números do experimento; encerrado no painel da Publeno → acompanha (e assume o vencedor que foi aplicado lá). */
+/** Lê os números do experimento; encerrado no painel da Publeno → acompanha (e assume a versão aplicada lá). */
 async function syncRun(run: RunRow) {
   const ab = await getAb(Number(run.publeno_experiment_id));
   const results = resultsOf(ab, run.arm_ids);
   if (ab.status === 'finished') {
-    const applied = (Object.entries(run.arm_ids).find(([, id]) => id === ab.id_experiment_arm_winner)?.[0] as Trigger | undefined) ?? null;
-    await q(`UPDATE arb_rewarded_test_runs SET status = $2, winner = $3, results = $4, synced_at = now(), ended_at = now(), updated_at = now() WHERE id = $1`,
-      [run.id, applied ? 'applied' : 'stopped', applied, JSON.stringify(results)]);
+    const applied = armIndexOf(run, ab.id_experiment_arm_winner);
+    await q(`UPDATE arb_rewarded_test_runs SET status = $2, winner_arm = $3, winner = $4, results = $5, synced_at = now(), ended_at = now(), updated_at = now() WHERE id = $1`,
+      [run.id, applied != null && applied > 0 ? 'applied' : 'stopped', applied, applied != null ? run.arms[applied]?.trigger ?? null : null, JSON.stringify(results)]);
     await settleBlocks(run, applied);
-    await agentEvent(run.site_id, 'content', 'warn', `O experimento da LP ${run.lp_url} foi encerrado no painel da Publeno (${ab.result ?? 'sem resultado'}${applied ? `, vencedor aplicado: ${armName(applied)}` : ''}). Os números até aqui seguem no teste.`);
+    await agentEvent(run.site_id, 'content', 'warn', `O experimento da LP ${run.lp_url} foi encerrado no painel da Publeno (${ab.result ?? 'sem resultado'}${applied ? `, versão aplicada: ${run.arms[applied]?.name}` : ''}). Os números até aqui seguem no teste.`);
     return;
   }
   await q(`UPDATE arb_rewarded_test_runs SET results = $2, synced_at = now(), error = NULL, attempts = 0, updated_at = now() WHERE id = $1`, [run.id, JSON.stringify(results)]);
 }
 
-/** Soma as LPs do teste: totais por gatilho e confiança da Publeno ponderada pelas sessões (só experimentos vivos). */
-async function aggregate(testId: string, arms: Trigger[]) {
-  const runs = await q<{ status: string; results: Record<string, ArmResult> }>(`SELECT status, results FROM arb_rewarded_test_runs WHERE test_id = $1 AND status <> 'failed'`, [testId]);
+/**
+ * Soma por FORMATO (gatilho) todas as versões de todas as LPs do teste. A chance de um formato ter a melhor versão numa
+ * LP é a soma das chances das versões dele; entre LPs, média ponderada pelas sessões (só experimentos no ar).
+ */
+async function aggregate(testId: string, triggers: Trigger[]) {
+  const runs = await q<{ status: string; arms: RunArm[]; results: Record<string, ArmResult> }>(`SELECT status, arms, results FROM arb_rewarded_test_runs WHERE test_id = $1 AND status <> 'failed'`, [testId]);
   const now = new Date().toISOString();
   const out: Record<string, ArmResult> = {};
-  for (const t of arms) {
-    let sessions = 0, revenue = 0, pv = 0, rewards: number | null = null, pbW = 0, pbS = 0;
+  for (const t of triggers) {
+    let sessions = 0, revenue = 0, pv = 0, rewards: number | null = null, pbW = 0, pbS = 0, lps = 0;
     for (const r of runs) {
-      const x = r.results?.[t];
-      if (!x) continue;
-      sessions += x.sessions; revenue += x.revenueUsd; pv += x.pageViews;
-      if (x.rewards != null) rewards = (rewards ?? 0) + x.rewards;
-      if (r.status === 'running' && x.probBest != null && x.sessions > 0) { pbW += x.probBest * x.sessions; pbS += x.sessions; }
+      const idx = (r.arms ?? []).map((a, i) => (a.trigger === t ? String(i) : null)).filter((x): x is string => x != null && !!r.results?.[x]);
+      if (!idx.length) continue;
+      lps++;
+      let s = 0, pb: number | null = null;
+      for (const i of idx) {
+        const x = r.results[i];
+        s += x.sessions; revenue += x.revenueUsd; pv += x.pageViews;
+        if (x.rewards != null) rewards = (rewards ?? 0) + x.rewards;
+        if (x.probBest != null) pb = (pb ?? 0) + x.probBest;
+      }
+      sessions += s;
+      if (r.status === 'running' && pb != null && s > 0) { pbW += Math.min(1, pb) * s; pbS += s; }
     }
     out[t] = { sessions, revenueUsd: Number(revenue.toFixed(4)), pageViews: pv, rewards, probBest: pbS > 0 ? Number((pbW / pbS).toFixed(4)) : null,
-      source: `A/B Publeno (${runs.filter((r) => r.results?.[t]).length} LP)`, updatedAt: now };
+      source: `A/B Publeno (${lps} LP)`, updatedAt: now };
   }
   return out;
 }
 
-/** Prepara as versões de uma LP: os blocos dos outros gatilhos (gerados pela IA quando faltam), desligados na Publeno. */
-async function prepareLp(site: { id: string; hostname: string }, test: TestDb, ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger }): Promise<Record<string, string> | null> {
-  const arms = test.arms.filter((t) => AB_TRIGGERS.includes(t));
-  const armBlocks: Record<string, string> = { [ctrl.trigger]: ctrl.id };
-  for (const t of arms.filter((x) => x !== ctrl.trigger)) {
-    let b = await one<{ id: string; config: unknown; publeno_state: string | null }>(
+/**
+ * Versões de uma LP: controle, o outro formato (bloco existente da LP ou gerado pela IA) e versões da IA (copy, cores,
+ * estrutura, posição, ícone) divididas entre os formatos, até armsPerLp. O bloco do outro formato, se estiver ligado na
+ * Publeno, é desligado (dois blocos na mesma página misturariam as versões).
+ */
+async function prepareLp(site: { id: string; hostname: string }, test: TestDb, ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number): Promise<RunArm[]> {
+  const lp = lpOf(ctrl.lp_url, site.hostname);
+  const ctrlCfg = parseConfig(ctrl.config);
+  const arms: RunArm[] = [{ name: `Atual · ${fmtName(ctrl.trigger)}`, trigger: ctrl.trigger, dims: [], hypothesis: 'Controle: o bloco ligado hoje.', config: ctrlCfg }];
+  const others = test.arms.filter((t) => AB_TRIGGERS.includes(t) && t !== ctrl.trigger);
+  const bases: { trigger: Trigger; config: BlockConfig }[] = [{ trigger: ctrl.trigger, config: ctrlCfg }];
+  for (const t of others) {
+    if (arms.length >= armsPerLp) break;
+    const b = await one<{ id: string; config: unknown; publeno_state: string | null }>(
       `SELECT id::text, config, publeno_state FROM arb_rewarded_blocks WHERE site_id = $1 AND lp_path = $2 AND trigger = $3 AND status <> 'archived'`, [site.id, ctrl.lp_path, t]);
-    if (!b) {
-      const lp = lpOf(ctrl.lp_url, site.hostname);
-      const g = await generateBlock(site.id, lp, t, 'Versão de um teste de gatilho no A/B da Publeno: mesma LP, mesmo público do bloco atual.', null);
-      b = await one<{ id: string; config: unknown; publeno_state: string | null }>(`
-        INSERT INTO arb_rewarded_blocks (site_id, lp_url, lp_path, trigger, config, status, source, skill_version, ai_model, ai_rationale)
-        VALUES ($1, $2, $3, $4, $5, 'review', 'ai', $6, $7, $8) RETURNING id::text, config, NULL::text AS publeno_state`,
-        [site.id, lp.url, lp.path, t, JSON.stringify(g.config), g.skillVersion, g.model, g.rationale]);
+    let cfg = b ? parseConfig(b.config) : null;
+    if (!cfg || checkBlock(cfg).errors.length) cfg = (await generateBlock(site.id, lp, t, 'Versão de outro formato num teste A/B da Publeno: mesma LP, mesmo público do bloco atual.', null)).config;
+    if (b?.publeno_state === 'on') {
+      await pushBlock(b.id, false);
+      await q(`UPDATE arb_rewarded_blocks SET status = 'review', updated_at = now() WHERE id = $1 AND status = 'active'`, [b.id]);
     }
-    const c = checkBlock(parseConfig(b!.config));
-    if (c.errors.length) throw new Error(`o bloco ${armName(t)} da LP tem erros: ${c.errors.join(' · ')}`);
-    // dois blocos ligados na mesma LP misturariam as versões: o que entra como versão é desligado na Publeno
-    if (b!.publeno_state === 'on') {
-      await pushBlock(b!.id, false);
-      await q(`UPDATE arb_rewarded_blocks SET status = 'review', updated_at = now() WHERE id = $1 AND status = 'active'`, [b!.id]);
-    }
-    armBlocks[t] = b!.id;
+    arms.push({ name: `${fmtName(t)} · formato`, trigger: t, dims: ['formato'], hypothesis: `O ${fmtName(t).toLowerCase()} pode render mais por sessão que o ${fmtName(ctrl.trigger).toLowerCase()}.`, config: cfg });
+    bases.push({ trigger: t, config: cfg });
   }
-  return Object.keys(armBlocks).length >= 2 ? armBlocks : null;
+  // vagas restantes divididas entre os formatos (o do controle primeiro)
+  const free = armsPerLp - arms.length;
+  const share = bases.map((_, i) => Math.floor(free / bases.length) + (i < free % bases.length ? 1 : 0));
+  for (const [i, base] of bases.entries()) {
+    if (share[i] <= 0) continue;
+    const vs = await generateVariants(site.id, lp, base.config, share[i], null);
+    for (const v of vs) arms.push({ name: `${fmtName(base.trigger)} · ${v.name}`.slice(0, 120), trigger: base.trigger, dims: v.dims, hypothesis: v.hypothesis, config: v.config });
+  }
+  // nomes únicos (a Publeno liga as versões pelo nome) e nenhuma versão igual ao controle ou a outra
+  const seen = new Set<string>();
+  const names = new Set<string>();
+  const out: RunArm[] = [];
+  for (const a of arms) {
+    const key = out.length ? JSON.stringify(overridesOf(a.config, ctrlCfg, ctrl.lp_url)) : '{}';
+    if (out.length && (key === '{}' || seen.has(key))) continue;
+    seen.add(key);
+    let n = a.name, k = 2;
+    while (names.has(n)) n = `${a.name} ${k++}`;
+    names.add(n);
+    out.push({ ...a, name: n });
+    if (out.length >= armsPerLp) break;
+  }
+  if (out.length < 2) throw new Error('não sobrou nenhuma versão diferente do controle');
+  return out;
 }
 
 /**
@@ -298,8 +364,9 @@ export async function syncSiteTriggerTests(site: { id: string; hostname: string;
   if ((await abTestsMode()) !== 'auto') return '';
   const notes: string[] = [];
   const d = await testDefaults();
+  const armsPerLp = Math.min(8, Math.max(2, d.armsPerLp));
   const eligibleSql = `
-    SELECT DISTINCT ON (b.lp_path) b.id::text, b.lp_url, b.lp_path, b.trigger
+    SELECT DISTINCT ON (b.lp_path) b.id::text, b.lp_url, b.lp_path, b.trigger, b.config
       FROM arb_rewarded_blocks b
      WHERE b.site_id = $1 AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL AND b.trigger = ANY($2::text[])
        AND NOT EXISTS (SELECT 1 FROM arb_lp_variants v JOIN arb_lp_tests lt ON lt.id = v.test_id WHERE lt.status = 'testing' AND (v.block_id = b.id OR (lt.site_id = b.site_id AND lt.lp_path = b.lp_path)))
@@ -315,9 +382,9 @@ export async function syncSiteTriggerTests(site: { id: string; hostname: string;
     if (!exists && (await q(eligibleSql, [site.id, arms, 0])).length) {
       await q(`INSERT INTO arb_rewarded_tests (niche, site_id, name, arms, split_method, status, started_at, min_days, min_sessions_per_arm, min_lift_pct, max_pps_drop_pct, max_days, min_confidence, auto)
                VALUES ($1, $2, $3, $4, 'publeno_ab', 'running', now(), $5, $6, $7, $8, $9, $10, true) ON CONFLICT DO NOTHING`,
-        [site.niche, site.id, `Gatilho do rewarded · ${site.hostname} · ${arms.map((a) => armName(a)).join(' × ')}`, arms,
+        [site.niche, site.id, `Gatilho do rewarded · ${site.hostname} · ${arms.map(fmtName).join(' × ')}`, arms,
           d.minDays, d.minSessionsPerArm, d.minLiftPct, d.maxPagesPerSessionDropPct, d.maxDays, d.minConfidence]);
-      await agentEvent(site.id, 'content', 'action', `Teste de gatilho do rewarded criado e iniciado para ${site.hostname} (${arms.map(armName).join(' × ')}), no A/B da Publeno: cada LP com bloco ligado vira um experimento.`);
+      await agentEvent(site.id, 'content', 'action', `Teste de gatilho do rewarded criado e iniciado para ${site.hostname} (${arms.map(fmtName).join(' × ')}), no A/B da Publeno: cada LP com bloco ligado vira um experimento com até ${armsPerLp} versões.`);
       notes.push('teste de gatilho criado');
     }
   }
@@ -334,14 +401,13 @@ export async function syncSiteTriggerTests(site: { id: string; hostname: string;
   for (const t of tests) {
     const tArms = t.arms.filter((a) => AB_TRIGGERS.includes(a));
     if (tArms.length < 2) continue;
-    const lps = await q<{ id: string; lp_url: string; lp_path: string; trigger: Trigger }>(eligibleSql, [site.id, tArms, t.id]);
+    const lps = await q<{ id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }>(eligibleSql, [site.id, tArms, t.id]);
     for (const lp of lps) {
       if (created >= NEW_RUNS_PER_PASS) break;
       try {
-        const armBlocks = await prepareLp(site, t, lp);
-        if (!armBlocks) continue;
-        await q(`INSERT INTO arb_rewarded_test_runs (test_id, site_id, lp_path, lp_url, control_block_id, arm_blocks) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
-          [t.id, site.id, lp.lp_path, lp.lp_url, lp.id, JSON.stringify(armBlocks)]);
+        const runArms = await prepareLp(site, t, lp, armsPerLp);
+        await q(`INSERT INTO arb_rewarded_test_runs (test_id, site_id, lp_path, lp_url, control_block_id, arms) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+          [t.id, site.id, lp.lp_path, lp.lp_url, lp.id, JSON.stringify(runArms)]);
         created++;
       } catch (e) {
         await agentEvent(site.id, 'content', 'warn', `Teste de gatilho "${t.name}": não consegui preparar as versões da LP ${lp.lp_url} (${errText(e)}). Nova tentativa na próxima execução.`,
@@ -357,36 +423,36 @@ export async function syncSiteTriggerTests(site: { id: string; hostname: string;
     const test = (await one<TestDb>(`${TEST_SQL} WHERE id = $1`, [run.test_id]))!;
     try {
       if (test.status !== 'running') { await closeRun(run, test); continue; }
-      if (run.status === 'preparing') { const id = await startRun(run, test.name); started.push(`${run.lp_path} (#${id})`); continue; }
+      if (run.status === 'preparing') { const id = await startRun(run, test.name); started.push(`${run.lp_path} (#${id}, ${run.arms.length} versões)`); continue; }
       if (!run.synced_at || Date.now() - Date.parse(run.synced_at) > SYNC_EVERY_MIN * 60_000) await syncRun(run);
     } catch (e) {
       await runFail(run, e, test.status !== 'running' ? 'encerrar' : run.status === 'preparing' ? 'iniciar' : 'ler os resultados de');
     }
   }
   if (started.length) {
-    await agentEvent(site.id, 'content', 'action', `Experimentos de gatilho do rewarded iniciados no A/B da Publeno: ${started.join('; ')}.`);
+    await agentEvent(site.id, 'content', 'action', `Experimentos do rewarded iniciados no A/B da Publeno: ${started.join('; ')}.`);
     notes.push(`${started.length} experimento(s) de gatilho iniciado(s)`);
   }
 
-  // 5 · decidir: travas do Pluto + confiança da Publeno; sem vencedor em max_days, inconclusivo
+  // 5 · decidir o formato: travas do Pluto + confiança da Publeno; sem vencedor em max_days, inconclusivo
   for (const t of tests) {
-    const results = await aggregate(t.id, t.arms);
     if (!t.arms.every((a) => AB_TRIGGERS.includes(a))) continue;   // versão fora do A/B (elemento próprio): decisão na tela
+    const results = await aggregate(t.id, t.arms);
     await q(`UPDATE arb_rewarded_tests SET results = $2, updated_at = now() WHERE id = $1 AND status = 'running'`, [t.id, JSON.stringify(results)]);
     const ev = evaluateTest({ ...t, results });
     const days = ev.days ?? 0;
     if (ev.ready && ev.suggestedWinner) {
       const w = ev.suggestedWinner;
-      await recordDecision(t, w, `[automático] ${armName(w)} venceu: ${ev.gates.map((g) => `${g.label} (${g.detail})`).join(' · ')}.`, null);
-      await agentEvent(site.id, 'content', 'action', `Teste de gatilho "${t.name}" decidido: ${armName(w)} (vantagem de ${ev.liftPct?.toFixed(1) ?? '—'}%). O vencedor é aplicado na Publeno em cada LP e vira o gatilho padrão das LPs novas.`);
+      await recordDecision(t, w, `[automático] ${fmtName(w)} venceu: ${ev.gates.map((g) => `${g.label} (${g.detail})`).join(' · ')}.`, null);
+      await agentEvent(site.id, 'content', 'action', `Teste de gatilho "${t.name}" decidido: ${fmtName(w)} (vantagem de ${ev.liftPct?.toFixed(1) ?? '—'}%). Cada LP recebe na Publeno a melhor versão do ${fmtName(w).toLowerCase()}, e ele vira o gatilho padrão das LPs novas.`);
       await notify(site.id, 'content', 'info', `Gatilho do rewarded decidido (${t.site_id ? site.hostname : `nicho ${t.niche}`})`,
-        `O teste "${t.name}" terminou: ${armName(w)} venceu pela receita por mil sessões. As LPs do teste recebem o vencedor na Publeno e as LPs novas passam a usar este gatilho.`,
+        `O teste "${t.name}" terminou: ${fmtName(w)} venceu pela receita por mil sessões. Cada LP do teste recebe a melhor versão do ${fmtName(w).toLowerCase()} na Publeno, e as LPs novas passam a usar este gatilho.`,
         { link: '/agencia/testes-rewarded', dedupeKey: `rw-ab-decided:${t.id}`, everyHours: 24 * 365, userId: site.created_by });
-      notes.push(`teste de gatilho decidido: ${armName(w)}`);
+      notes.push(`teste de gatilho decidido: ${fmtName(w)}`);
     } else if (days >= t.max_days) {
       await q(`UPDATE arb_rewarded_tests SET status = 'cancelled', ended_at = now(), decision_note = $2, updated_at = now() WHERE id = $1 AND status = 'running'`,
-        [t.id, `[automático] Inconclusivo após ${days} dias: ${ev.gates.filter((g) => !g.ok).map((g) => `${g.label} (${g.detail})`).join(' · ') || 'sem dados'}. Fica o gatilho atual de cada LP.`]);
-      await agentEvent(site.id, 'content', 'info', `Teste de gatilho "${t.name}" encerrado sem vencedor depois de ${days} dias: cada LP mantém o gatilho atual.`);
+        [t.id, `[automático] Inconclusivo após ${days} dias: ${ev.gates.filter((g) => !g.ok).map((g) => `${g.label} (${g.detail})`).join(' · ') || 'sem dados'}. Cada LP só troca de versão se a Publeno tiver nela um vencedor confiante.`]);
+      await agentEvent(site.id, 'content', 'info', `Teste de gatilho "${t.name}" encerrado sem formato vencedor depois de ${days} dias: cada LP só troca de versão onde a Publeno tem vencedor confiante.`);
       notes.push('teste de gatilho inconclusivo');
     } else continue;
     // encerra já os experimentos do site; os de outros sites do nicho, na rodada de cada um
@@ -408,11 +474,13 @@ export async function closeTestRuns(testId: string) {
   }
 }
 
-/** Experimentos de um teste (para a tela). */
+/** Experimentos de um teste (para a tela): versões sem a configuração completa. */
 export async function testRuns(testId: string) {
-  return q<{ id: string; siteId: string; hostname: string; lpUrl: string; lpPath: string; experimentId: string | null; status: string; winner: string | null; error: string | null; attempts: number; startedAt: string | null; syncedAt: string | null; results: Record<string, ArmResult> }>(`
+  const rows = await q<{ id: string; siteId: string; hostname: string; lpUrl: string; lpPath: string; experimentId: string | null; status: string; winner: string | null; winnerArm: number | null;
+    error: string | null; attempts: number; startedAt: string | null; syncedAt: string | null; results: Record<string, ArmResult>; arms: RunArm[] }>(`
     SELECT r.id::text, r.site_id::text AS "siteId", d.hostname, r.lp_url AS "lpUrl", r.lp_path AS "lpPath", r.publeno_experiment_id::text AS "experimentId",
-           r.status, r.winner, r.error, r.attempts, r.started_at AS "startedAt", r.synced_at AS "syncedAt", r.results
+           r.status, r.winner, r.winner_arm AS "winnerArm", r.error, r.attempts, r.started_at AS "startedAt", r.synced_at AS "syncedAt", r.results, r.arms
       FROM arb_rewarded_test_runs r JOIN arb_sites s ON s.id = r.site_id JOIN domains d ON d.id = s.domain_id
      WHERE r.test_id = $1 ORDER BY r.id`, [testId]);
+  return rows.map(({ arms, ...r }) => ({ ...r, arms: (arms ?? []).map((a) => ({ name: a.name, trigger: a.trigger, dims: a.dims, hypothesis: a.hypothesis })) }));
 }
