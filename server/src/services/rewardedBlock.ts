@@ -8,8 +8,8 @@
  *   element_custom_user  "Elemento próprio": o anúncio abre no clique de um elemento da LP com a classe swp-run-rewarded
  *                        (o botão é inserido na LP, no WordPress).
  *
- * A configuração usa os MESMOS nomes de campo do painel da Publeno (lidos do código do painel em 12/2026), para a futura rota
- * de gravação receber o JSON quase sem tradução. Campos que só o Pluto usa começam com "pluto_" e não vão para a Publeno.
+ * A configuração usa os MESMOS nomes de campo do painel da Publeno (lidos do código do painel em 12/2026). 0.18.77: a API da
+ * Publeno grava o bloco (upsert_ad_block); toPublenoValues traduz as poucas diferenças de nome e de formato. Campos que só o Pluto usa começam com "pluto_" e não vão para a Publeno.
  * As regras de validação repetem as do painel: um bloco que a Publeno recusaria não sai do rascunho.
  */
 import { z } from 'zod';
@@ -192,6 +192,7 @@ function checkQuiz(c: QuizConfig, errors: string[], warnings: string[]) {
   }
   if (c.quiz_destination_mode === 'link' && c.quiz_destination_link.trim() && !validUrl(c.quiz_destination_link)) errors.push('Link do destino padrão inválido.');
   if (c.quiz_destination_mode === 'replace' && !c.quiz_url_search.trim()) errors.push('Destino "Substituir trecho da URL": informe o trecho a buscar.');
+  if (c.color_quiz_progress || c.color_quiz_text) warnings.push('Cor da barra de progresso e cor do texto da pergunta não existem na API da Publeno: ficam no padrão do script.');
   if (!c.message_congratulation.trim()) warnings.push('Sem mensagem na tela final: a Publeno usa o texto padrão dela.');
   if (!c.button_text_congratulation.trim()) warnings.push('Sem texto no botão da tela final: a Publeno usa o texto padrão dela.');
 }
@@ -275,6 +276,63 @@ export function blankConfig(t: Trigger, rawPath: string): BlockConfig {
   }
   return blockConfigSchema.parse({ trigger: t, config_name });
 }
+
+/* ---------------- 0.18.77 · valores para a API da Publeno (MCP upsert_ad_block, formato "rewarded") ---------------- */
+/**
+ * Campos do bloco no formato da API da Publeno (list_ad_blocks / upsert_ad_block, conferidos em 12/2026):
+ *  - o quiz vai em `quiz_manual`: alternativas como lista de textos e `routes` paralela, com o mesmo id da alternativa
+ *    ({} = segue, { goto: "end" | id da pergunta }, { url } = vai para o link);
+ *  - os textos do modal têm outros nomes na API (privacy_policy_label, terms_of_use_label, policy_footer_text);
+ *  - color_quiz_progress e color_quiz_text não existem na API (a Publeno recusa o envio inteiro): não vão;
+ *  - os padrões da Publeno estão em português ("Prezado leitor", "Estamos procurando"…) e valem para todo campo não
+ *    enviado na criação: por isso TODOS os textos e liga/desliga do gatilho vão sempre, mesmo vazios;
+ *  - "Apenas Páginas" leva o caminho como o WordPress publica (com a barra final), não o normalizado.
+ */
+export type PublenoValues = Record<string, string | string[] | Record<string, unknown>[]>;
+
+export function toPublenoValues(c: BlockConfig, lpRawPath: string, on: boolean): PublenoValues {
+  const v: PublenoValues = {
+    config_name: c.config_name, trigger: c.trigger, status: on ? '1' : '0', frequency: c.frequency,
+    segmentation_pages: 'only', only_pages: [lpRawPath], except_pages: [], contains: [], not_contains: [], exclude_contains: [], page_type: 'all',
+  };
+  const modal = (m: QuizConfig | CardConfig) => ({
+    show_modal_close_button: m.show_modal_close_button, show_policy_links: m.show_policy_links,
+    privacy_policy_label: m.privacy_link_text, terms_of_use_label: m.terms_link_text, policy_footer_text: m.footer_text,
+  });
+  if (c.trigger === 'quiz') {
+    Object.assign(v, {
+      device: c.device,
+      quiz_manual: c.questions.map((q) => ({
+        id: q.id, question: q.question.trim(), alternatives: q.alternatives.map((a) => a.text.trim()),
+        routes: q.alternatives.map((a) => (a.goto === 'url' ? { id: a.id, url: a.url.trim() } : a.goto ? { id: a.id, goto: a.goto } : { id: a.id })),
+      })),
+      message_loading: c.message_loading, quiz_wait_ad_ready: c.quiz_wait_ad_ready, message_congratulation: c.message_congratulation,
+      button_text_congratulation: c.button_text_congratulation, message_view_ad: c.message_view_ad,
+      quiz_destination_mode: c.quiz_destination_mode === 'replace' ? 'replace' : c.quiz_destination_link.trim() ? 'link' : '',
+      quiz_destination_link: c.quiz_destination_mode === 'link' ? c.quiz_destination_link.trim() : '',
+      quiz_url_search: c.quiz_destination_mode === 'replace' ? c.quiz_url_search : '', quiz_url_replace: c.quiz_destination_mode === 'replace' ? c.quiz_url_replace : '',
+      color_button: c.color_button, color_text_button: c.color_text_button, color_quiz_background: c.color_quiz_background, color_quiz_overlay: c.color_quiz_overlay,
+      quiz_lead: '0', ...modal(c),
+    });
+  } else if (c.trigger === 'element_custom') {
+    Object.assign(v, {
+      device: c.device, element_custom: c.element_custom.trim(), element_custom_offset: String(c.element_custom_offset), element_custom_lock_scroll: c.element_custom_lock_scroll,
+      message_loading: c.message_loading, title: c.title, description: c.description, text_button: c.text_button, icon_type: c.icon_type, icon: c.icon,
+      message_view_ad: c.message_view_ad, button_size: c.button_size, button_shape: c.button_shape, button_border: c.button_border,
+      button_border_color: c.button_border_color, element_custom_background: c.element_custom_background, color_button: c.color_button,
+      color_text_button: c.color_text_button, color_title: c.color_title, color_description: c.color_description, color_ad_message: c.color_ad_message,
+      ...modal(c),
+    });
+  } else {
+    v.device = 'all';
+  }
+  // cor em branco no Pluto = padrão da Publeno: não vai (na criação vale o padrão do formato; "" deixaria sem cor)
+  for (const k of Object.keys(v)) if ((k.startsWith('color_') || k === 'button_border_color' || k === 'element_custom_background') && v[k] === '') delete v[k];
+  return v;
+}
+
+/** Campos que, lidos de volta da Publeno, precisam bater com o enviado para o bloco valer (o resto só gera aviso). */
+export const PUBLENO_CRITICAL = ['config_name', 'trigger', 'status', 'segmentation_pages', 'only_pages'] as const;
 
 /* ---------------- roteiro para a Publeno (o painel não importa JSON: os campos são copiados um a um) ---------------- */
 const escHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

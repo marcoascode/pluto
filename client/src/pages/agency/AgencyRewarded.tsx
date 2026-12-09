@@ -19,8 +19,9 @@ import { errMsg, TRIGGER_HELP, TRIGGER_LABEL, TRIGGER_SHORT, TRIGGERS } from './
 
 /**
  * 0.18.35 · 0.18.36 · Agência Autônoma → rewarded de cada LP (/agencia/sites/:id/rewarded): quiz, card (Elemento Customizado)
- * ou Elemento próprio. A Publeno ainda não grava o rewarded pela API: o agente (ou um SuperAdmin) monta o bloco aqui, alguém
- * configura no painel da Publeno seguindo a aba "Copiar para a Publeno" e um SuperAdmin confirma quando está ativo.
+ * ou Elemento próprio. O agente (ou um SuperAdmin) monta o bloco aqui. 0.18.77: com o envio automático (parâmetro publenoSync
+ * "auto" da Skill), o Pluto cria e liga o bloco na Publeno pela API e desliga os arquivados; no modo "manual", alguém
+ * configura no painel seguindo a aba "Copiar para a Publeno" e um SuperAdmin confirma quando está ativo.
  * Com um teste de gatilho em andamento, cada LP do escopo precisa de um bloco ativo de cada versão.
  */
 const STATUS: Record<ArbQuizStatus, { label: string; tone: 'na' | 'warn' | 'pos' | 'accent' }> = {
@@ -29,6 +30,8 @@ const STATUS: Record<ArbQuizStatus, { label: string; tone: 'na' | 'warn' | 'pos'
   active: { label: 'Ativo na Publeno', tone: 'pos' },
   archived: { label: 'Arquivado', tone: 'na' },
 };
+/** 0.18.77 · no envio automático, "review" = o bloco espera ser enviado (pelo job ou pelo botão "Ativar na Publeno"). */
+const statusOf = (s: ArbQuizStatus, auto: boolean) => (auto && s === 'review' ? { label: 'Aguardando envio à Publeno', tone: 'warn' as const } : STATUS[s]);
 const SOURCE_LABEL = { site: 'vencedor do teste do site', niche: 'vencedor do teste do nicho', skill: 'parâmetro da Skill, ainda sem teste decidido' } as const;
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${v.toFixed(1).replace('.', ',')}%`);
 
@@ -73,6 +76,8 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
   const metrics = useAdminMutation(agencyApi.rewardedMetrics, [qk.agencyRewarded(siteId)]);
   const open = data.blocks.find((x) => x.id === openId) ?? null;
   const pending = data.blocks.filter((x) => x.status === 'review').length;
+  const auto = data.publenoSync === 'auto';
+  const failed = data.blocks.filter((x) => x.status !== 'archived' && x.publeno.error).length;
   // LPs sem bloco de alguma versão do teste em andamento
   const missing = useMemo(() => {
     if (!data.runningTest) return [];
@@ -105,9 +110,15 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
 
       <Alert severity="info" variant="outlined" sx={{ mb: 1.75 }}>
         Gatilho padrão das LPs novas: <b>{TRIGGER_LABEL[data.defaultTrigger.trigger]}</b> ({SOURCE_LABEL[data.defaultTrigger.source]}).
-        A Publeno ainda não grava o rewarded pela API: <b>Rascunho</b> → <b>Configurar na Publeno</b> (alguém adiciona o bloco no painel, em <b>Configurar Rewarded Video</b>,
-        seguindo a aba “Copiar para a Publeno”) → <b>Ativo na Publeno</b> (um SuperAdmin confirma). O bloco com “Apenas Páginas” vale só para a LP; o bloco padrão do site segue no resto.
-        A cada LP publicada pela cadeia de conteúdo, os blocos das variantes chegam prontos em “Configurar na Publeno” e quem cadastrou o site recebe o aviso. O Orquestrador só abre a campanha de uma variante com o bloco dela ativo.
+        {auto ? <>
+          Envio automático pela API da Publeno: os blocos das variantes de cada LP em teste são criados e ligados na Publeno assim que ficam prontos, e passam a <b>Ativo na Publeno</b> sozinhos.
+          Nos demais, um SuperAdmin usa <b>Ativar na Publeno</b>. Bloco arquivado (fim do teste da LP, ou à mão) é desligado na Publeno (status Inativo, sem apagar).
+          O bloco com “Apenas Páginas” vale só para a LP; o bloco padrão do site segue no resto. O Orquestrador só abre a campanha de uma variante com o bloco dela ativo.
+        </> : <>
+          Envio manual (parâmetro publenoSync da Skill): <b>Rascunho</b> → <b>Configurar na Publeno</b> (alguém adiciona o bloco no painel, em <b>Configurar Rewarded Video</b>,
+          seguindo a aba “Copiar para a Publeno”) → <b>Ativo na Publeno</b> (um SuperAdmin confirma). O bloco com “Apenas Páginas” vale só para a LP; o bloco padrão do site segue no resto.
+          A cada LP publicada pela cadeia de conteúdo, os blocos das variantes chegam prontos em “Configurar na Publeno” e quem cadastrou o site recebe o aviso. O Orquestrador só abre a campanha de uma variante com o bloco dela ativo.
+        </>}
       </Alert>
       {data.runningTest && <Alert severity={missing.length ? 'warning' : 'success'} sx={{ mb: 1.75 }}
         action={<Button color="inherit" size="small" component={RouterLink} to="/agencia/testes-rewarded">Ver teste</Button>}>
@@ -122,7 +133,8 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
           </Stack>)}
         </Stack>}
       </Alert>}
-      {pending > 0 && <Alert severity="warning" sx={{ mb: 1.75 }}>{pending === 1 ? '1 bloco aguarda' : `${pending} blocos aguardam`} configuração no painel da Publeno.</Alert>}
+      {failed > 0 && <Alert severity="error" sx={{ mb: 1.75 }}>{failed === 1 ? '1 bloco não foi aceito' : `${failed} blocos não foram aceitos`} pela Publeno no último envio. Abra o bloco para ver o motivo.</Alert>}
+      {pending > 0 && <Alert severity="warning" sx={{ mb: 1.75 }}>{pending === 1 ? '1 bloco aguarda' : `${pending} blocos aguardam`} {auto ? 'o envio à Publeno' : 'configuração no painel da Publeno'}.</Alert>}
 
       <Card><CardContent sx={{ p: 0, '&:last-child': { pb: 0 } }}>
         {!data.blocks.length
@@ -137,8 +149,9 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
                 <TableRow key={x.id} hover sx={{ cursor: 'pointer', opacity: x.status === 'archived' ? 0.6 : 1 }} onClick={() => setOpenId(x.id)}>
                   <TableCell sx={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.lpPath}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{TRIGGER_SHORT[x.trigger]}</TableCell>
-                  <TableCell><Stack direction="row" spacing={0.75}><Tag tone={STATUS[x.status].tone}>{STATUS[x.status].label}</Tag>
-                    {x.check.errors.length > 0 && <Tag tone="neg">{x.check.errors.length} problema{x.check.errors.length > 1 ? 's' : ''}</Tag>}</Stack></TableCell>
+                  <TableCell><Stack direction="row" spacing={0.75}><Tag tone={statusOf(x.status, auto).tone}>{statusOf(x.status, auto).label}</Tag>
+                    {x.check.errors.length > 0 && <Tag tone="neg">{x.check.errors.length} problema{x.check.errors.length > 1 ? 's' : ''}</Tag>}
+                    {x.status !== 'archived' && x.publeno.error && <Tag tone="neg">envio falhou</Tag>}</Stack></TableCell>
                   <TableCell>{x.source === 'ai' ? `IA${x.skillVersion ? ` · Skill v${x.skillVersion}` : ''}` : 'Manual'}</TableCell>
                   <TableCell align="right">{x.metrics ? (x.metrics.found ? x.metrics.pageViews.toLocaleString('pt-BR') : 'sem dados') : '—'}</TableCell>
                   <TableCell align="right">{pct(x.metrics?.rewardedCompletionPct)}</TableCell>
@@ -154,7 +167,7 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
 
       {creating && <CreateDialog siteId={siteId} initial={creating} defaultTrigger={data.defaultTrigger.trigger} onClose={() => setCreating(null)}
         onCreated={(b) => { setCreating(null); setOpenId(b.id); }} />}
-      {open && <BlockDialog key={`${open.id}-${open.updatedAt}`} block={open} siteId={siteId} limits={data.limits} onClose={() => setOpenId(null)} toast={setToast} />}
+      {open && <BlockDialog key={`${open.id}-${open.updatedAt}`} block={open} siteId={siteId} limits={data.limits} auto={auto} onClose={() => setOpenId(null)} toast={setToast} />}
       <Snackbar open={!!toast} autoHideDuration={6000} onClose={() => setToast('')} message={toast} />
     </Box>
   );
@@ -196,10 +209,11 @@ function CreateDialog({ siteId, initial, defaultTrigger, onClose, onCreated }: {
   );
 }
 
-function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewardedBlock; siteId: string; limits: ArbRewardedList['limits']; onClose: () => void; toast: (m: string) => void }) {
+function BlockDialog({ block, siteId, limits, auto, onClose, toast }: { block: ArbRewardedBlock; siteId: string; limits: ArbRewardedList['limits']; auto: boolean; onClose: () => void; toast: (m: string) => void }) {
   const { isSuperAdmin } = useAuth();
   const ro = !isSuperAdmin || block.status === 'archived';
-  const [tab, setTab] = useState<'edit' | 'sheet'>(block.status === 'review' ? 'sheet' : 'edit');
+  const [tab, setTab] = useState<'edit' | 'sheet'>(block.status === 'review' && !auto ? 'sheet' : 'edit');
+  const [confirmManual, setConfirmManual] = useState(false);
   const [c, setC] = useState<ArbBlockConfig>(block.config);
   const [del, setDel] = useState(false);
   const [confirmActive, setConfirmActive] = useState(false);
@@ -211,8 +225,11 @@ function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewa
   const dirty = JSON.stringify(c) !== JSON.stringify(block.config);
   const busy = save.isPending || status.isPending || regen.isPending || remove.isPending;
   const fail = (m: string) => (e: unknown) => toast(errMsg(e, m));
-  const doSave = () => save.mutate({ id: block.id, config: c }, { onSuccess: () => toast(block.status === 'active' ? 'Salvo. Como o bloco estava ativo, voltou para “Configurar na Publeno”.' : 'Bloco salvo.'), onError: fail('Não foi possível salvar.') });
-  const doStatus = (s: ArbQuizStatus, msg: string) => status.mutate({ id: block.id, status: s }, { onSuccess: () => toast(msg), onError: fail('Não foi possível mudar a situação.') });
+  const doSave = () => save.mutate({ id: block.id, config: c }, { onSuccess: () => toast(block.status === 'active'
+    ? (auto ? 'Salvo. O bloco voltou para “Aguardando envio”: a Publeno segue com a versão anterior até o próximo envio.' : 'Salvo. Como o bloco estava ativo, voltou para “Configurar na Publeno”.')
+    : 'Bloco salvo.'), onError: fail('Não foi possível salvar.') });
+  const doStatus = (s: ArbQuizStatus, msg: string, manual?: boolean) => status.mutate({ id: block.id, status: s, manual },
+    { onSuccess: (r) => toast(r.warning ? `${msg} ${r.warning}` : msg), onError: fail(s === 'active' && auto && !manual ? 'A Publeno não aceitou o bloco.' : 'Não foi possível mudar a situação.') });
   const tf = { size: 'small' as const, fullWidth: true, disabled: ro };
   const copy = (v: string) => { void navigator.clipboard?.writeText(v).then(() => toast('Copiado.')).catch(() => toast('Não foi possível copiar.')); };
   const set = (patch: Partial<ArbBlockConfig>) => setC((x) => ({ ...x, ...patch }) as ArbBlockConfig);
@@ -221,12 +238,15 @@ function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewa
     <Dialog open onClose={busy ? undefined : onClose} maxWidth="lg" fullWidth>
       <DialogTitle>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-          <span>{block.lpPath}</span><Tag tone="accent">{TRIGGER_SHORT[block.trigger]}</Tag><Tag tone={STATUS[block.status].tone}>{STATUS[block.status].label}</Tag>
+          <span>{block.lpPath}</span><Tag tone="accent">{TRIGGER_SHORT[block.trigger]}</Tag><Tag tone={statusOf(block.status, auto).tone}>{statusOf(block.status, auto).label}</Tag>
         </Stack>
         <Typography variant="caption" color="text.secondary" component="div">
           <Box component="a" href={block.lpUrl} target="_blank" rel="noreferrer" sx={{ color: 'inherit' }}>{block.lpUrl}</Box>
           {block.source === 'ai' && ` · gerado pela IA${block.skillVersion ? ` (Skill v${block.skillVersion})` : ''}`}
-          {block.activatedAt && ` · confirmado ativo ${relTime(block.activatedAt)}${block.activatedBy ? ` por ${block.activatedBy}` : ''}`}
+          {block.activatedAt && (block.publeno.syncedAt
+            ? ` · ligado na Publeno ${relTime(block.activatedAt)}${block.activatedBy ? ` por ${block.activatedBy}` : ' pelo Pluto'}`
+            : ` · confirmado ativo ${relTime(block.activatedAt)}${block.activatedBy ? ` por ${block.activatedBy}` : ''}`)}
+          {block.publeno.configId && ` · bloco ${block.publeno.configId} na Publeno (${block.publeno.state === 'on' ? 'ligado' : block.publeno.state === 'off' ? 'desligado' : '—'}${block.publeno.syncedAt ? `, enviado ${relTime(block.publeno.syncedAt)}` : ''})`}
         </Typography>
       </DialogTitle>
       <DialogContent dividers>
@@ -235,6 +255,9 @@ function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewa
           <Tab value="sheet" label="Copiar para a Publeno" />
         </Tabs>
 
+        {block.publeno.error && block.status !== 'archived' && <Alert severity="error" sx={{ mb: 1.5 }}>
+          <b>A Publeno não aceitou o último envio</b>{block.publeno.attempts > 1 ? ` (${block.publeno.attempts} tentativas)` : ''}: {block.publeno.error}
+        </Alert>}
         {block.aiRationale && tab === 'edit' && <Alert severity="info" variant="outlined" sx={{ mb: 1.5 }}>IA: {block.aiRationale}</Alert>}
         {block.check.errors.length > 0 && <Alert severity="error" sx={{ mb: 1.5 }}><b>A Publeno recusaria este bloco:</b><br />{block.check.errors.join(' · ')}</Alert>}
         {block.check.warnings.length > 0 && <Alert severity="warning" variant="outlined" sx={{ mb: 1.5 }}>{block.check.warnings.join(' · ')}</Alert>}
@@ -284,7 +307,9 @@ function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewa
               No painel da Publeno: Domínio → <b>Configurar Rewarded Video</b> → adicionar bloco. Siga os cards abaixo, na ordem da tela: copie cada texto para o campo de mesmo nome e escolha as opções indicadas nos seletores. O que não aparece aqui fica como o painel traz.
               {block.trigger === 'quiz' && ' Perguntas, respostas e destino padrão vão em “Abrir fluxograma”.'}
               {block.trigger === 'element_custom_user' && ' O botão da seção “Na LP” vai na página, no WordPress.'}
-              {' '}Depois de salvar lá, volte aqui e use <b>Confirmar ativo na Publeno</b>.
+              {auto
+                ? <>{' '}Com o envio automático, use este roteiro só se a Publeno não aceitar o envio: depois de salvar lá, volte aqui e use <b>Configurei à mão</b>.</>
+                : <>{' '}Depois de salvar lá, volte aqui e use <b>Confirmar ativo na Publeno</b>.</>}
             </Typography>
             <SheetCards key={block.id + block.updatedAt} rows={block.sheet} copy={copy} />
           </Stack>
@@ -298,18 +323,31 @@ function BlockDialog({ block, siteId, limits, onClose, toast }: { block: ArbRewa
         <Box sx={{ flex: 1 }} />
         <Button onClick={onClose} disabled={busy}>Fechar</Button>
         {isSuperAdmin && block.status !== 'archived' && <Button variant="outlined" disabled={!dirty || busy} onClick={doSave}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>}
-        {isSuperAdmin && <StatusButtons status={block.status} busy={busy || dirty} hasErrors={block.check.errors.length > 0}
+        {isSuperAdmin && auto && block.status === 'review' && <Button disabled={busy || dirty || block.check.errors.length > 0} onClick={() => setConfirmManual(true)}>Configurei à mão</Button>}
+        {isSuperAdmin && <StatusButtons status={block.status} auto={auto} busy={busy || dirty} hasErrors={block.check.errors.length > 0}
           go={(s, msg) => (s === 'active' ? setConfirmActive(true) : doStatus(s, msg))} />}
       </DialogActions>
 
-      <ConfirmDialog open={confirmActive} title="Confirmar ativo na Publeno" confirmLabel="Confirmar" danger={false} busy={status.isPending}
-        onClose={() => setConfirmActive(false)} onConfirm={() => { setConfirmActive(false); doStatus('active', 'Bloco confirmado como ativo na Publeno.'); }}>
-        Confirme que o bloco “{block.config.config_name}” foi salvo no painel da Publeno com estes valores, com segmentação “Somente” em {block.lpPath} e status Ativo
-        {block.trigger === 'element_custom_user' ? ', e que o botão com a classe swp-run-rewarded está publicado na LP' : ''}. A partir daqui a LP pode receber campanha.
+      {auto
+        ? <ConfirmDialog open={confirmActive} title="Ativar na Publeno" confirmLabel="Enviar e ativar" danger={false} busy={status.isPending}
+          onClose={() => setConfirmActive(false)} onConfirm={() => { setConfirmActive(false); doStatus('active', 'Bloco enviado e ligado na Publeno.'); }}>
+          O Pluto vai {block.publeno.configId ? `atualizar o bloco ${block.publeno.configId}` : 'criar o bloco'} “{block.config.config_name}” na Publeno com estes valores, segmentação “Somente” em {new URL(block.lpUrl).pathname} e
+          status {block.config.status === '1' ? 'Ativo' : 'Inativo'}. Os visitantes passam a vê-lo em cerca de 1 minuto
+          {block.trigger === 'element_custom_user' ? ' (o anúncio só abre se o botão com a classe swp-run-rewarded estiver publicado na LP)' : ''}. A partir daqui a LP pode receber campanha.
+        </ConfirmDialog>
+        : <ConfirmDialog open={confirmActive} title="Confirmar ativo na Publeno" confirmLabel="Confirmar" danger={false} busy={status.isPending}
+          onClose={() => setConfirmActive(false)} onConfirm={() => { setConfirmActive(false); doStatus('active', 'Bloco confirmado como ativo na Publeno.'); }}>
+          Confirme que o bloco “{block.config.config_name}” foi salvo no painel da Publeno com estes valores, com segmentação “Somente” em {block.lpPath} e status Ativo
+          {block.trigger === 'element_custom_user' ? ', e que o botão com a classe swp-run-rewarded está publicado na LP' : ''}. A partir daqui a LP pode receber campanha.
+        </ConfirmDialog>}
+      <ConfirmDialog open={confirmManual} title="Configurei à mão na Publeno" confirmLabel="Confirmar" danger={false} busy={status.isPending}
+        onClose={() => setConfirmManual(false)} onConfirm={() => { setConfirmManual(false); doStatus('active', 'Bloco confirmado como ativo na Publeno (configurado à mão).', true); }}>
+        Confirme que o bloco “{block.config.config_name}” foi salvo no painel da Publeno pelo roteiro “Copiar para a Publeno”, com segmentação “Somente” em {block.lpPath} e status Ativo.
+        Nada é enviado pela API. Ao arquivar, o Pluto procura o bloco pelo nome para desligá-lo.
       </ConfirmDialog>
       <ConfirmDialog open={del} title="Apagar bloco" busy={remove.isPending} onClose={() => setDel(false)}
         onConfirm={() => remove.mutate(block.id, { onSuccess: () => { setDel(false); toast('Bloco apagado.'); onClose(); }, onError: fail('Não foi possível apagar.') })}>
-        O bloco {TRIGGER_SHORT[block.trigger]} de {block.lpPath} será apagado. Isto não mexe no painel da Publeno.
+        O bloco {TRIGGER_SHORT[block.trigger]} de {block.lpPath} será apagado do Pluto. Isto não mexe no painel da Publeno{block.publeno.configId ? ` (o bloco ${block.publeno.configId} continua lá, desligado)` : ''}.
       </ConfirmDialog>
     </Dialog>
   );
@@ -465,15 +503,15 @@ function OwnEditor({ c, set, tf, html, copy }: { c: ArbOwnConfig; set: (p: Parti
   );
 }
 
-function StatusButtons({ status, busy, hasErrors, go }: { status: ArbQuizStatus; busy: boolean; hasErrors: boolean; go: (s: ArbQuizStatus, msg: string) => void }): ReactNode {
+function StatusButtons({ status, auto, busy, hasErrors, go }: { status: ArbQuizStatus; auto: boolean; busy: boolean; hasErrors: boolean; go: (s: ArbQuizStatus, msg: string) => void }): ReactNode {
   const why = hasErrors ? 'Corrija os problemas antes' : '';
   switch (status) {
-    case 'draft': return <Button variant="contained" disabled={busy || hasErrors} title={why} onClick={() => go('review', 'Enviado para configuração na Publeno.')}>Enviar para configurar na Publeno</Button>;
+    case 'draft': return <Button variant="contained" disabled={busy || hasErrors} title={why} onClick={() => go('review', auto ? 'Pronto para o envio à Publeno.' : 'Enviado para configuração na Publeno.')}>{auto ? 'Marcar como pronto' : 'Enviar para configurar na Publeno'}</Button>;
     case 'review': return <>
       <Button disabled={busy} onClick={() => go('draft', 'Voltou para rascunho.')}>Voltar para rascunho</Button>
-      <Button variant="contained" color="success" disabled={busy || hasErrors} title={why} onClick={() => go('active', '')}>Confirmar ativo na Publeno</Button>
+      <Button variant="contained" color="success" disabled={busy || hasErrors} title={why} onClick={() => go('active', '')}>{auto ? 'Ativar na Publeno' : 'Confirmar ativo na Publeno'}</Button>
     </>;
-    case 'active': return <Button color="warning" disabled={busy} onClick={() => go('archived', 'Bloco arquivado. Lembre de desativar o bloco no painel da Publeno.')}>Arquivar</Button>;
+    case 'active': return <Button color="warning" disabled={busy} onClick={() => go('archived', auto ? 'Bloco arquivado e desligado na Publeno.' : 'Bloco arquivado. Lembre de desativar o bloco no painel da Publeno.')}>Arquivar</Button>;
     case 'archived': return <Button disabled={busy} onClick={() => go('draft', 'Voltou para rascunho.')}>Voltar para rascunho</Button>;
   }
 }
@@ -545,7 +583,7 @@ function variantState(v: ArbLpVariant): { label: string; color: 'default' | 'inf
   if (v.status === 'pending') return { label: 'preparando página e bloco', color: 'default' };
   if (v.status === 'failed') return { label: 'falhou', color: 'error' };
   if (v.status === 'skipped') return { label: 'sem campanha', color: 'default' };
-  return v.blockStatus === 'active' ? { label: 'pronta (bloco ativo)', color: 'success' } : { label: 'configurar bloco na Publeno', color: 'warning' };
+  return v.blockStatus === 'active' ? { label: 'pronta (bloco ativo)', color: 'success' } : { label: 'bloco aguardando a Publeno', color: 'warning' };
 }
 const brl = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dm = (iso: string | null) => (iso ? iso.split('-').reverse().slice(0, 2).join('/') : '—');

@@ -7,7 +7,9 @@
  *  POST   /agency/sites/:id/rewarded/generate      rascunho pela IA { lpUrl, trigger?, notes?, quizId? } (quizId = refazer)
  *  POST   /agency/sites/:id/rewarded/metrics       funil das LPs no Journey 360 da Publeno (MCP, só leitura)
  *  PUT    /agency/rewarded/:qid                    salva a configuração { config } (bloco ativo volta para "review")
- *  PUT    /agency/rewarded/:qid/status             draft | review | active | archived
+ *  PUT    /agency/rewarded/:qid/status             draft | review | active | archived { status, manual? }
+ *                                                  0.18.77 (publenoSync "auto"): active envia o bloco à Publeno pela API
+ *                                                  e liga; archived desliga lá; manual: true só marca (configurado à mão)
  *  DELETE /agency/rewarded/:qid                    apaga um rascunho ou um arquivado
  *
  *  GET    /agency/rewarded-tests                   testes, gatilhos padrão por nicho/site e padrões da Skill
@@ -25,6 +27,7 @@ import { blankConfig, blockConfigSchema, checkBlock, lpOf, normPath, ownElementH
 import { generateBlock, modalDefaults } from '../services/rewardedBlockAi.js';
 import { defaultTrigger, evaluateTest, testDefaults, type TestRow } from '../services/rewardedTests.js';
 import { journeyArticles, publenoDomainId } from '../services/sync/publenoMcp.js';
+import { markActive, publenoSyncMode, pushBlock } from '../services/publenoRewarded.js';
 
 export const rewardedRouter = Router();
 
@@ -39,10 +42,12 @@ interface Row {
   id: string; site_id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown; status: 'draft' | 'review' | 'active' | 'archived';
   source: 'manual' | 'ai'; skill_version: number | null; ai_model: string | null; ai_rationale: string | null;
   metrics: unknown; metrics_at: string | null; activated_at: string | null; activated_by_name: string | null; created_at: string; updated_at: string;
+  publeno_config_id: string | null; publeno_state: 'on' | 'off' | null; publeno_synced_at: string | null; publeno_sync_error: string | null; publeno_sync_attempts: number;
 }
 const ROW_SQL = `
   SELECT r.id::text, r.site_id::text, r.lp_url, r.lp_path, r.trigger, r.config, r.status, r.source, r.skill_version, r.ai_model, r.ai_rationale,
-         r.metrics, r.metrics_at, r.activated_at, u.name AS activated_by_name, r.created_at, r.updated_at
+         r.metrics, r.metrics_at, r.activated_at, u.name AS activated_by_name, r.created_at, r.updated_at,
+         r.publeno_config_id::text, r.publeno_state, r.publeno_synced_at, r.publeno_sync_error, r.publeno_sync_attempts
     FROM arb_rewarded_blocks r LEFT JOIN users u ON u.id = r.activated_by`;
 
 const rawPath = (url: string) => { try { return new URL(url).pathname || '/'; } catch { return '/'; } };
@@ -54,6 +59,7 @@ function view(r: Row) {
     ownElementHtml: cfg.trigger === 'element_custom_user' ? ownElementHtml(cfg) : null,
     skillVersion: r.skill_version, aiModel: r.ai_model, aiRationale: r.ai_rationale,
     metrics: r.metrics, metricsAt: r.metrics_at, activatedAt: r.activated_at, activatedBy: r.activated_by_name, createdAt: r.created_at, updatedAt: r.updated_at,
+    publeno: { configId: r.publeno_config_id, state: r.publeno_state, syncedAt: r.publeno_synced_at, error: r.publeno_sync_error, attempts: r.publeno_sync_attempts },
   };
 }
 
@@ -89,7 +95,7 @@ rewardedRouter.get('/sites/:id/rewarded', async (req, res) => {
   const site = await siteOf(parse(id, req.params.id));
   const rows = await q<Row>(`${ROW_SQL} WHERE r.site_id = $1 ORDER BY (r.status = 'archived'), r.lp_path, r.trigger`, [site.id]);
   res.json({
-    hostname: site.hostname, niche: site.niche, limits: QUIZ_LIMITS,
+    hostname: site.hostname, niche: site.niche, limits: QUIZ_LIMITS, publenoSync: await publenoSyncMode(),
     defaultTrigger: await defaultTrigger(site.id, site.niche), runningTest: await runningTestFor(site),
     blocks: rows.map(view),
   });
@@ -152,7 +158,7 @@ const NEXT: Record<Row['status'], Row['status'][]> = {
 };
 rewardedRouter.put('/rewarded/:qid/status', superAdminOnly, async (req, res) => {
   const r = await blockOf(parse(id, req.params.qid));
-  const b = parse(z.object({ status: z.enum(['draft', 'review', 'active', 'archived']) }), req.body);
+  const b = parse(z.object({ status: z.enum(['draft', 'review', 'active', 'archived']), manual: z.boolean().optional() }), req.body);
   if (b.status === r.status) { res.json(view(r)); return; }
   if (!NEXT[r.status].includes(b.status)) throw conflict('invalid_transition', `Não dá para passar de "${r.status}" para "${b.status}".`);
   if (b.status === 'review' || b.status === 'active') {
@@ -160,6 +166,24 @@ rewardedRouter.put('/rewarded/:qid/status', superAdminOnly, async (req, res) => 
     if (c.errors.length) throw new HttpError(422, 'invalid_block', `Corrija o bloco antes: ${c.errors.join(' · ')}`);
   }
   if (b.status === 'draft' && r.status === 'archived') await assertFreeLp(r.site_id, r.lp_path, r.trigger, r.id);
+  // 0.18.77 · envio automático: ativar = criar/atualizar e ligar na Publeno; arquivar = desligar lá (sem apagar)
+  const auto = (await publenoSyncMode()) === 'auto' && !b.manual;
+  let warning: string | null = null;
+  if (auto && b.status === 'active') {
+    try {
+      const p = await pushBlock(r.id, true);
+      if (p.warnings.length) warning = `Ligado na Publeno com ressalvas: ${p.warnings.join('; ')}.`;
+    } catch (e) {
+      throw new HttpError(502, 'publeno_sync', `A Publeno não aceitou o bloco: ${(e as Error).message}. Corrija e tente de novo, ou configure à mão pelo roteiro e confirme como configurado à mão.`);
+    }
+    await markActive(r.id, req.user!.id);
+    res.json({ ...view(await blockOf(r.id)), warning });
+    return;
+  }
+  if (auto && b.status === 'archived' && (r.publeno_state === 'on' || (r.publeno_state == null && r.activated_at && !r.publeno_synced_at))) {
+    // falha aqui não impede o arquivamento: o job agency.content tenta desligar de novo
+    await pushBlock(r.id, false).catch((e) => { warning = `Arquivado, mas a Publeno não desligou o bloco agora (${(e as Error).message}): o Pluto tenta de novo nos próximos minutos.`; });
+  }
   await q(`UPDATE arb_rewarded_blocks SET status = $2,
              activated_by = CASE WHEN $2 = 'active' THEN $3::bigint ELSE activated_by END,
              activated_at = CASE WHEN $2 = 'active' THEN now() ELSE activated_at END,
@@ -167,12 +191,13 @@ rewardedRouter.put('/rewarded/:qid/status', superAdminOnly, async (req, res) => 
   // 0.18.46: bloco confirmado (ou arquivado) encerra os avisos de "adicione o bloco na Publeno" dele
   if (b.status === 'active' || b.status === 'archived')
     await q(`UPDATE arb_notifications SET read_at = now(), read_by = $2 WHERE read_at IS NULL AND link LIKE $1`, [`%/rewarded?bloco=${r.id}`, req.user!.id]);
-  res.json(view(await blockOf(r.id)));
+  res.json({ ...view(await blockOf(r.id)), warning });
 });
 
 rewardedRouter.delete('/rewarded/:qid', superAdminOnly, async (req, res) => {
   const r = await blockOf(parse(id, req.params.qid));
   if (r.status !== 'draft' && r.status !== 'archived') throw conflict('in_use', 'Só rascunhos e arquivados podem ser apagados. Arquive o bloco antes.');
+  if (r.publeno_state === 'on') throw conflict('publeno_on', 'O bloco ainda está ligado na Publeno: espere o Pluto desligá-lo (ou desligue no painel) antes de apagar.');
   await q(`DELETE FROM arb_rewarded_blocks WHERE id = $1`, [r.id]);
   res.status(204).end();
 });

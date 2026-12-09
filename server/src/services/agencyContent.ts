@@ -14,7 +14,9 @@
  *              (lpTests.ts) com uma variante por gatilho rewarded.
  *  Variantes → (0.18.63, a cada execução, antes da fila) cria a página de cada variante (mesmo conteúdo, caminho próprio)
  *              e o Configurador do rewarded gera o bloco dela (quiz de 1/2/3 perguntas, card ou elemento próprio, com
- *              texto mínimo). Uma pessoa configura os blocos na Publeno; com o bloco ativo, a variante recebe campanha.
+ *              texto mínimo). 0.18.77: o Pluto liga os blocos na Publeno pela API (publenoRewarded.ts; no modo
+ *              "manual", uma pessoa configura no painel); com o bloco ativo, a variante recebe campanha. No fim do teste,
+ *              os blocos arquivados são desligados na Publeno (status Inativo, sem apagar).
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { config } from '../config.js';
@@ -27,6 +29,7 @@ import { activeSites, agentEvent, aiSpendThisMonth, holdText, notify, skillParam
 import { generateImage } from './agencyMediaBuyer.js';
 import { checkBlock, lpOf, type OwnConfig } from './rewardedBlock.js';
 import { generateBlock } from './rewardedBlockAi.js';
+import { MAX_SYNC_ATTEMPTS, publenoSyncMode, syncSiteBlocks } from './publenoRewarded.js';
 import { applyCta, ctaButton, normCta, type CtaStyle } from './lpCta.js';
 import { lpCss, lpWords, renderLp, type LpContent } from './lpLayout.js';
 import { createLpTest, variantLabel, variantSlug } from './lpTests.js';
@@ -41,7 +44,7 @@ export interface WriterParams { minWords?: number; maxWords?: number; requireRev
 /**
  * 0.18.67 · Publicação automática das LPs (padrão; requireReview true volta à revisão humana) só dentro da janela
  * publishFrom–publishTo (padrão 08:00–21:00, fuso do Pluto), para dar tempo de copiar para a Publeno, no mesmo dia, os
- * blocos rewarded gerados com a LP (os blocos continuam sendo ativados à mão no painel da Publeno).
+ * blocos rewarded gerados com a LP (0.18.77: ligados na Publeno pela API; no envio manual, ativados à mão no painel).
  */
 const autoPublishOn = (p: WriterParams) => p.requireReview !== true;
 const publishWindow = (p: WriterParams) => ({ from: p.publishFrom ?? '08:00', to: p.publishTo ?? '21:00' });
@@ -117,16 +120,21 @@ async function recoverOrphans(): Promise<number> {
   return rows.filter((r) => r.status !== 'failed').length;
 }
 
-/** 0.18.46 · Lembra quem cadastrou o site dos blocos das LPs novas que seguem sem confirmação de ativo na Publeno (1x por dia). */
+/**
+ * 0.18.46 · Lembra quem cadastrou o site dos blocos das LPs novas que seguem sem confirmação de ativo na Publeno (1x por dia).
+ * 0.18.77: no envio automático (publenoSync "auto"), só os blocos que o Pluto desistiu de enviar (MAX_SYNC_ATTEMPTS falhas).
+ */
 async function remindPendingBlocks(site: AgentSite) {
+  const auto = (await publenoSyncMode()) === 'auto';
   const rows = await q<{ id: string; lp_url: string; hours: number }>(`
     SELECT b.id::text, b.lp_url, (extract(epoch FROM now() - b.created_at) / 3600)::int AS hours FROM arb_rewarded_blocks b
      WHERE b.site_id = $1 AND b.status = 'review' AND b.source = 'ai' AND b.created_at < now() - interval '24 hours'
+       AND (NOT $2::boolean OR b.publeno_sync_attempts >= $3)
        AND (EXISTS (SELECT 1 FROM arb_lp_drafts l WHERE l.site_id = b.site_id AND l.status = 'published' AND l.wp_url = b.lp_url)
-            OR EXISTS (SELECT 1 FROM arb_lp_variants v JOIN arb_lp_tests t ON t.id = v.test_id WHERE v.block_id = b.id AND t.status = 'testing'))`, [site.id]);
+            OR EXISTS (SELECT 1 FROM arb_lp_variants v JOIN arb_lp_tests t ON t.id = v.test_id WHERE v.block_id = b.id AND t.status = 'testing'))`, [site.id, auto, MAX_SYNC_ATTEMPTS]);
   for (const b of rows) {
     await notify(site.id, 'content', 'warn', `Bloco rewarded aguardando a Publeno (${site.hostname})`,
-      `A LP ${b.lp_url} está publicada há ${Math.floor(b.hours / 24)} dia(s) e o bloco dela ainda não foi confirmado como ativo: sem isso, o Orquestrador não abre a campanha desta variante. Adicione o bloco em Configurar Rewarded Video (Apenas Páginas ${new URL(b.lp_url).pathname}) e confirme "Ativo na Publeno".`,
+      `A LP ${b.lp_url} está publicada há ${Math.floor(b.hours / 24)} dia(s) e o bloco dela ainda não foi confirmado como ativo: sem isso, o Orquestrador não abre a campanha desta variante. ${auto ? 'O envio automático pela API falhou: abra o bloco e use "Ativar na Publeno", ou adicione-o' : 'Adicione o bloco'} em Configurar Rewarded Video (Apenas Páginas ${new URL(b.lp_url).pathname}) e confirme "Ativo na Publeno".`,
       { link: `/agencia/sites/${site.id}/rewarded?bloco=${b.id}`, dedupeKey: `rw-pending:${b.id}`, everyHours: 24, userId: site.created_by });
   }
 }
@@ -137,7 +145,9 @@ async function runSite(site: AgentSite): Promise<string> {
   if (hold) return 'travado pelo Guardião de risco';
   const published = await autoPublishQueued(site).catch((e) => { console.error('[agency.content] publicação automática', errText(e)); return ''; });
   const prepared = [published, await prepareVariants(site).catch((e) => { console.error('[agency.content] variantes', errText(e)); return ''; }),
-    await variantsHousekeeping(site).catch((e) => { console.error('[agency.content] variantes (SEO e limpeza)', errText(e)); return ''; })].filter(Boolean).join('; ');
+    await variantsHousekeeping(site).catch((e) => { console.error('[agency.content] variantes (SEO e limpeza)', errText(e)); return ''; }),
+    // 0.18.77 · liga na Publeno os blocos prontos e desliga os arquivados (depois da preparação e da limpeza da mesma rodada)
+    await syncSiteBlocks(site).catch((e) => { console.error('[agency.content] blocos na Publeno', errText(e)); return ''; })].filter(Boolean).join('; ');
   // 0.18.74: várias tarefas por execução (pauta → LP na mesma rodada), até 3 tarefas ou ~8 min, para a LP sair logo após a pauta
   const done: string[] = [];
   const started = Date.now();
@@ -543,7 +553,7 @@ export async function publishLp(taskId: string, userId: string | null): Promise<
   const result: LpPublishResult = { url: post.link, wpPageId: post.id, lpTestId, variants, testError };
   await q(`UPDATE arb_tasks SET status = 'done', result = $2, error = NULL, updated_at = now(), finished_at = now() WHERE id = $1`, [taskId, JSON.stringify(result)]);
   const next = lpTestId
-    ? `Teste de uma semana aberto (#${lpTestId}) com ${variants} variante(s) da LP, uma por gatilho rewarded: o Pluto cria as páginas e os blocos das variantes nos próximos minutos e avisa quando estiverem prontos para configurar na Publeno.`
+    ? `Teste de uma semana aberto (#${lpTestId}) com ${variants} variante(s) da LP, uma por gatilho rewarded: o Pluto cria as páginas e os blocos das variantes nos próximos minutos e liga os blocos na Publeno (no envio manual, avisa quando estiverem prontos para configurar).`
     : `O teste da LP não foi aberto (${testError}).`;
   await agentEvent(site.id, 'content', lpTestId ? 'action' : 'error', `LP publicada como página: ${post.link}. ${next}`);
   if (!lpTestId) await notify(site.id, 'content', 'critical', `Teste da LP não aberto: ${site.hostname}`, `${post.link}. ${next}`, { userId: site.created_by }).catch(() => {});
@@ -638,6 +648,7 @@ async function writeSeo(site: AgentSite, plugin: Exclude<SeoPlugin, null>, pageI
  */
 async function variantsHousekeeping(site: AgentSite): Promise<string> {
   const notes: string[] = [];
+  const auto = (await publenoSyncMode()) === 'auto';
   type V = { id: string; seq: number; wp_page_id: string; lp_url: string; block_id: string | null; test_id: string; title: string; base_url: string; seo_attempts: number };
   const cols = `v.id::text, v.seq, v.wp_page_id::text, v.lp_url, v.block_id::text, v.test_id::text, t.title, t.lp_url AS base_url, v.seo_attempts`;
 
@@ -649,7 +660,7 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
       await wp(site, `pages/${v.wp_page_id}`, { method: 'POST', body: { status: 'publish' } });
       await q(`UPDATE arb_lp_variants SET retired_at = NULL, updated_at = now() WHERE id = $1`, [v.id]);
       if (v.block_id) await q(`UPDATE arb_rewarded_blocks SET status = 'review', updated_at = now() WHERE id = $1 AND status = 'archived'`, [v.block_id]).catch(() => {});
-      await agentEvent(site.id, 'content', 'action', `Teste da LP "${v.title}" reiniciado: a variante ${v.seq} (${v.lp_url}) voltou ao ar. Confirme o bloco dela na Publeno ("Ativo na Publeno") para ela receber campanha.`);
+      await agentEvent(site.id, 'content', 'action', `Teste da LP "${v.title}" reiniciado: a variante ${v.seq} (${v.lp_url}) voltou ao ar. ${auto ? 'O bloco dela volta a ser ligado na Publeno em seguida.' : 'Confirme o bloco dela na Publeno ("Ativo na Publeno") para ela receber campanha.'}`);
     } catch (e) {
       await agentEvent(site.id, 'content', 'error', `Não consegui republicar a variante ${v.seq} da LP "${v.title}" (${v.lp_url}): ${errText(e)}`, { dedupeKey: `variant-back:${v.id}`, everyHours: 24 });
     }
@@ -726,7 +737,7 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
     byTest.set(v.title, [...(byTest.get(v.title) ?? []), new URL(v.lp_url).pathname]);
   }
   for (const [title, paths] of byTest) {
-    await agentEvent(site.id, 'content', 'action', `Teste da LP "${title}" encerrado: ${paths.length} variante(s) sem campanha ativa voltaram a rascunho no WordPress (${paths.join(', ')}) e os blocos delas foram arquivados no Pluto. A LP original segue no ar. Se quiser, desative esses blocos no painel da Publeno.`);
+    await agentEvent(site.id, 'content', 'action', `Teste da LP "${title}" encerrado: ${paths.length} variante(s) sem campanha ativa voltaram a rascunho no WordPress (${paths.join(', ')}) e os blocos delas foram arquivados no Pluto${auto ? ' (e são desligados na Publeno em seguida)' : ''}. A LP original segue no ar.${auto ? '' : ' Se quiser, desative esses blocos no painel da Publeno.'}`);
   }
   if (byTest.size) notes.push(`${[...byTest.values()].flat().length} variante(s) arquivada(s)`);
   return notes.join('; ');
@@ -735,9 +746,11 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
 /**
  * Prepara as variantes pendentes das LPs em teste (até 5 por execução): página no WordPress (a 1ª variante é a própria
  * LP), bloco rewarded gerado com texto mínimo e, no Elemento próprio, o botão swp-run-rewarded na página. Quando todas as
- * variantes de uma LP ficam prontas, avisa quem cadastrou o site para configurar os blocos na Publeno.
+ * variantes de uma LP ficam prontas, avisa quem cadastrou o site para configurar os blocos na Publeno (0.18.77: no envio
+ * automático, só registra na Atividade: os blocos seguem pela API em syncSiteBlocks).
  */
 async function prepareVariants(site: AgentSite): Promise<string> {
+  const auto = (await publenoSyncMode()) === 'auto';
   const rows = await q<VariantRow>(`
     SELECT v.id::text, v.test_id::text, v.seq, v.trigger, v.quiz_questions, v.lp_url, v.lp_path, v.wp_page_id::text, v.block_id::text, v.attempts,
            t.lp_url AS base_url, t.lp_path AS base_path, t.wp_page_id::text AS base_page_id, t.title, l.html, l.extra_url
@@ -802,6 +815,10 @@ async function prepareVariants(site: AgentSite): Promise<string> {
     if (!ready.length) continue;
     const list = ready.map((x) => `${x.seq}. ${variantLabel(x.trigger, x.quiz_questions)}: ${new URL(x.lp_url!).pathname}`).join('; ');
     const title = rows.find((r) => r.test_id === testId)?.title ?? '';
+    if (auto) {   // 0.18.77: os blocos seguem sozinhos para a Publeno (syncSiteBlocks, na mesma rodada)
+      await agentEvent(site.id, 'content', 'action', `Variantes da LP "${title}" prontas (${list}). Os blocos rewarded seguem pela API para a Publeno.`, { dedupeKey: `lp-test-ready:${testId}`, everyHours: 24 * 365 });
+      continue;
+    }
     await notify(site.id, 'content', 'warn', `LP nova: configure ${ready.length} bloco(s) rewarded na Publeno (${site.hostname})`,
       `"${title}": uma variante da LP por gatilho (${list}). Em Configurar Rewarded Video, adicione cada bloco com "Apenas Páginas" no caminho da variante e os campos do roteiro (aba "LPs e rewarded" do site → bloco → "Copiar para a Publeno"); depois confirme "Ativo na Publeno". Configure ainda hoje: de domingo a quinta o Orquestrador cria uma campanha por dia para a próxima variante com o bloco ativo, para começar no dia seguinte às 00:00.`,
       { link: `/agencia/sites/${site.id}?aba=lps`, dedupeKey: `lp-test-blocks:${testId}`, everyHours: 24 * 365, userId: site.created_by });

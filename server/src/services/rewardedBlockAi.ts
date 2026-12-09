@@ -24,6 +24,8 @@ export interface RewardedSkillParams {
   colors?: Partial<Record<'button' | 'buttonText' | 'quizBackground' | 'quizOverlay' | 'quizProgress' | 'quizText' | 'title' | 'description' | 'adMessage' | 'cardBackground', Hex>>;
   card?: { selector?: string; offsetPct?: number; lockScroll?: boolean; buttonSize?: 'normal' | 'large' | 'full'; buttonShape?: 'rounded' | 'square' };
   ownElement?: { placement?: (typeof OWN_PLACEMENTS)[number] };
+  /** 0.18.77 · envio dos blocos à Publeno pela API (ausente = "auto") */
+  publenoSync?: 'auto' | 'manual';
   test?: { arms?: Trigger[]; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number };
 }
 

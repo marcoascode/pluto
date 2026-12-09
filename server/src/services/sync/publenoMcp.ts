@@ -1,9 +1,10 @@
 /**
  * 0.18.35 · Cliente mínimo do servidor MCP da Publeno (https://publeno.com/api/mcp, HTTP "streamable").
  *
- * O MCP aceita o mesmo token da API (Integrações → Publeno) no header Authorization: Bearer. O Pluto só usa ferramentas
- * de LEITURA daqui (Journey 360: funil do rewarded/quiz por página). As ferramentas que gravam (push, regras de preço,
- * Publeno Ads) não são chamadas pelo servidor.
+ * O MCP aceita o mesmo token da API (Integrações → Publeno) no header Authorization: Bearer. Leitura: Journey 360 (funil
+ * do rewarded/quiz por página) e blocos de anúncio do domínio (list_ad_blocks). 0.18.77: a única ferramenta que grava
+ * liberada para o servidor é upsert_ad_block (blocos rewarded das LPs, services/publenoRewarded.ts), sempre por
+ * publenoWriteTool; as demais que gravam (push, regras de preço, Publeno Ads, apagar bloco) não são chamadas.
  *
  * Fluxo JSON-RPC: initialize → notifications/initialized → tools/call. A resposta pode vir como JSON ou como SSE
  * ("data: {...}"); as duas formas são aceitas.
@@ -14,7 +15,9 @@ import { normHost } from './common.js';
 import { SyncError } from './http.js';
 
 const url = () => `${config.api.publeno}/api/mcp`;
-const READ_ONLY = new Set(['journey_domains', 'journey_overview', 'journey_articles', 'journey_article', 'list_domains']);
+const READ_ONLY = new Set(['journey_domains', 'journey_overview', 'journey_articles', 'journey_article', 'list_domains', 'list_ad_blocks']);
+/** 0.18.77 · ferramentas que gravam liberadas para o servidor (chamadas só por publenoWriteTool, com dry_run=false). */
+const WRITE = new Set(['upsert_ad_block']);
 
 function parseBody(text: string): any {
   const t = text.trim();
@@ -44,6 +47,19 @@ async function rpc(token: string, body: unknown, session?: string): Promise<{ js
 /** Chama uma ferramenta de leitura do MCP da Publeno e devolve o conteúdo estruturado. */
 export async function publenoTool<T = unknown>(name: string, args: Record<string, unknown>): Promise<T> {
   if (!READ_ONLY.has(name)) throw new Error(`Ferramenta da Publeno não liberada para o servidor: ${name}`);
+  return callTool<T>(name, args);
+}
+
+/**
+ * 0.18.77 · Chama uma ferramenta que GRAVA na Publeno (muda o que os visitantes veem). As ferramentas de escrita da
+ * Publeno simulam por padrão (dry_run=true); aqui o dry_run=false vai explícito, porque quem chama já decidiu gravar.
+ */
+export async function publenoWriteTool<T = unknown>(name: string, args: Record<string, unknown>): Promise<T> {
+  if (!WRITE.has(name)) throw new Error(`Ferramenta de escrita da Publeno não liberada para o servidor: ${name}`);
+  return callTool<T>(name, { ...args, dry_run: false });
+}
+
+async function callTool<T>(name: string, args: Record<string, unknown>): Promise<T> {
   const token = await publenoToken();
   const init = await rpc(token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'pluto', version: '1' } } });
   if (init.json?.error) throw new SyncError('api', `Publeno (MCP): ${init.json.error.message ?? 'falha ao iniciar'}`);
