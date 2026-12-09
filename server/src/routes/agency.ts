@@ -20,6 +20,7 @@
  *  GET    /agency/costs/calls?siteId&from&to&limit&offset  0.18.37 · detalhamento: cada chamada de API dos agentes (paginado)
  *  POST   /agency/costs/sync                    0.18.31 · lê de novo o custo na Anthropic (job agency.costs)
  *  …/rewarded                                   0.18.35 · quiz do rewarded por LP (ver routes/agencyRewarded.ts)
+ *  …/push                                       0.18.86 · boas-vindas e opt-in do web push (ver routes/agencyPush.ts)
  *  GET    /agency/sites/:id/activity            0.18.39 · Atividade dos agentes: fila de tarefas, eventos, ações do Otimizador e jobs
  *  PUT    /agency/tasks/:tid                    0.18.39 · muda o status de uma tarefa (pending | in_progress | done | cancelled)
  *  GET    /agency/notifications                 0.18.44 · central de avisos (?unread=1 só os não lidos)
@@ -52,10 +53,13 @@ import { adminClient } from '../services/agencyCosts.js';
 import { PARAM_DOCS, validateSkillParams } from '../services/agencySkillParams.js';
 import { requestRun } from '../services/sync/index.js';
 import { rewardedRouter } from './agencyRewarded.js';
+import { pushAssetsRouter } from './agencyPush.js';
 
 export const agencyRouter = Router();
 /* 0.18.35 · quiz do rewarded por LP (rotas em agencyRewarded.ts) */
 agencyRouter.use(rewardedRouter);
+/* 0.18.86 · Fluxo de boas-vindas e Opt-in personalizado do web push (rotas em agencyPush.ts) */
+agencyRouter.use(pushAssetsRouter);
 
 const superAdminOnly = (req: Request, _res: Response, next: NextFunction) =>
   req.user?.role === 'superadmin' ? next() : next(new HttpError(403, 'superadmin_only', 'Só o SuperAdmin pode alterar o cadastro da Agência e as Skills.'));

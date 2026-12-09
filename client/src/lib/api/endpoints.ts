@@ -311,6 +311,13 @@ export const agencyApi = {
   /** 0.18.58 · devolve à fila uma tarefa encerrada sem resultado */
   rerunTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/rerun`, {}),
   runAgent: (job: T.ArbAgentJob['id']) => api.post<{ status: 'started' | 'queued' }>('/agency/agents/run', { job }),
+  /* 0.18.86 · Fluxo de boas-vindas e Opt-in personalizado do web push (publicação manual na Publeno) */
+  pushAssets: (siteId: string) => api.get<{ assets: T.ArbPushAsset[] }>(`/agency/sites/${siteId}/push`),
+  createPushAsset: (a: { siteId: string; kind: T.ArbPushKind }) => api.post<T.ArbPushAsset>(`/agency/sites/${a.siteId}/push`, { kind: a.kind }),
+  generatePushAsset: (a: { siteId: string; kind: T.ArbPushKind; url?: string; notes?: string; messages?: number }) => { const { siteId, ...b } = a; return api.post<T.ArbPushAsset>(`/agency/sites/${siteId}/push/generate`, b, { timeoutMs: 180_000 }); },
+  savePushAsset: (a: { id: string; name: string; config: T.ArbWelcomeConfig | T.ArbOptinConfig }) => api.put<T.ArbPushAsset>(`/agency/push/${a.id}`, { name: a.name, config: a.config }),
+  setPushAssetStatus: (a: { id: string; status: T.ArbPushStatus }) => api.put<T.ArbPushAsset>(`/agency/push/${a.id}/status`, { status: a.status }),
+  deletePushAsset: (id: string) => api.del<void>(`/agency/push/${id}`),
   /* 0.18.35 · 0.18.36 · rewarded por LP e testes de gatilho por nicho */
   rewarded: (siteId: string) => api.get<T.ArbRewardedList>(`/agency/sites/${siteId}/rewarded`),
   createBlock: (a: { siteId: string; lpUrl: string; trigger?: T.ArbTrigger }) => { const { siteId, ...b } = a; return api.post<T.ArbRewardedBlock>(`/agency/sites/${siteId}/rewarded`, b); },

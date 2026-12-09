@@ -15,6 +15,7 @@ import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton } from '@/components/ui
 import type { ArbCheckKey, ArbCheckResult, ArbCtaModel, ArbCtaStyle, ArbExtraPage, ArbRiskKind, ArbImageProvider, ArbNiche, ArbSite, ArbSiteInput } from '@/types/api';
 import { AgencyActivity } from './AgencyActivity';
 import { AgencyLpsTab } from './AgencyRewarded';
+import { AgencyPushTab } from './AgencyPush';
 import { CTA_COLORS, CTA_MODEL_LABEL, CtaPreview, isHex } from './ctaPreview';
 import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from './shared';
 
@@ -26,11 +27,12 @@ import { errMsg, ItemIcon, LANG_LABEL, NICHE_LABEL, progress, StatusTag } from '
  * 0.18.56 · duas abas: "Atividade dos agentes" (o que os agentes fizeram e o que espera revisão) e "Configuração do site"
  * (cadastro, credenciais e checklist). A aba fica na URL (?aba=atividade|configuracao); sem ela, site em operação abre
  * na atividade e os demais na configuração.
+ * 0.18.86 · aba "Web push" (?aba=push): Fluxo de boas-vindas e Opt-in personalizado para publicar à mão na Publeno.
  * 0.18.64 · aba "LPs e rewarded" (?aba=lps) entre as duas: LPs em teste de uma semana e os blocos rewarded de cada LP
  * (antes, a tela separada /agencia/sites/:id/rewarded, que agora redireciona para cá).
  */
-type TabKey = 'atividade' | 'lps' | 'configuracao';
-const TABS: TabKey[] = ['atividade', 'lps', 'configuracao'];
+type TabKey = 'atividade' | 'lps' | 'push' | 'configuracao';
+const TABS: TabKey[] = ['atividade', 'lps', 'push', 'configuracao'];
 type Form = {
   gamAccountId: string; niche: ArbNiche; languages: string[]; targetGeos: string; publenoConfirmed: boolean;
   wpUrl: string; wpUsername: string; wpAppPassword: string;
@@ -134,12 +136,14 @@ function SiteEditor({ site }: { site: ArbSite }) {
         <Tab value="atividade" label={<Badge color="warning" badgeContent={toReview} sx={{ '& .MuiBadge-badge': { right: -14 } }}>Atividade dos agentes</Badge>} sx={{ pr: toReview ? 3.5 : undefined }} />
         <Tab value="lps" label={<Badge color="warning" badgeContent={toPubleno} sx={{ '& .MuiBadge-badge': { right: -14 } }}>LPs e rewarded</Badge>} sx={{ pr: toPubleno ? 3.5 : undefined }}
           title={toPubleno ? `${toPubleno} bloco(s) rewarded para configurar na Publeno` : undefined} />
+        <Tab value="push" label="Web push" />
         <Tab value="configuracao" label={<Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}><span>Configuração do site</span>
           {p.done < p.total && <Chip size="small" label={`${p.done}/${p.total}`} color="warning" variant="outlined" sx={{ height: 20 }} />}{dirty && <Chip size="small" label="não salvo" color="warning" sx={{ height: 20 }} />}</Stack>} />
       </Tabs>
 
       {tab === 'atividade' && <AgencyActivity siteId={site.id} siteActive={site.status === 'active'} />}
       {tab === 'lps' && <AgencyLpsTab siteId={site.id} />}
+      {tab === 'push' && <AgencyPushTab siteId={site.id} hostname={site.hostname} />}
 
       {isConfig && <Grid container spacing={1.75}>
         <Grid size={{ xs: 12, lg: 8 }}>

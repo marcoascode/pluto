@@ -570,6 +570,30 @@ export interface PublenoTestResponse {
   keyValues: { rows: number; fields: string[]; sample: Record<string, unknown>[] };
 }
 
+/* ---------- 0.18.86 · Agência: Fluxo de boas-vindas e Opt-in personalizado do web push (publicação manual) ---------- */
+export type ArbPushKind = 'welcome' | 'optin';
+export type ArbPushStatus = 'draft' | 'published' | 'archived';
+export type ArbWelcomeStep =
+  | { type: 'message'; title: string; body: string; link: string; button: string }
+  | { type: 'delay'; minutes: number };
+export interface ArbWelcomeConfig { segmentation: string; country: string; active: boolean; trigger: string; steps: ArbWelcomeStep[] }
+export type ArbOptinReach = 'Em todas as páginas' | 'Somente nestas' | 'Em tudo menos nestas';
+export interface ArbOptinConfig {
+  position: string; reach: ArbOptinReach; urls: string[];
+  title: string; message: string; accept_text: string; decline_text: string;
+  color_background: string; color_text: string; color_button: string; color_button_text: string;
+  delay_seconds: number; reask_days: number; weight: number; sampling: number;
+  above_all: boolean; active: boolean; arrow_after_allow: boolean; iphone_home_screen: boolean;
+}
+export interface ArbPushAsset {
+  id: string; siteId: string; kind: ArbPushKind; name: string; config: ArbWelcomeConfig | ArbOptinConfig; status: ArbPushStatus;
+  source: 'manual' | 'ai'; aiModel: string | null; aiRationale: string | null; publishedAt: string | null; publishedBy: string | null;
+  createdAt: string; updatedAt: string;
+  /** roteiro para copiar no painel da Publeno → Web push, na ordem das telas */
+  sheet: { section: string; field: string; value: string; select?: boolean }[];
+  warnings: string[];
+}
+
 /* ---------- 0.18.84 · Web push da Publeno ---------- */
 export type PublenoPushStatus = 'sending' | 'sent' | 'scheduled' | 'failed';
 export interface PublenoPush {
