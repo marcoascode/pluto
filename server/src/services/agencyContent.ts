@@ -31,6 +31,7 @@ import { generateImage } from './agencyMediaBuyer.js';
 import { checkBlock, lpOf, type OwnConfig } from './rewardedBlock.js';
 import { generateBlock } from './rewardedBlockAi.js';
 import { MAX_SYNC_ATTEMPTS, publenoSyncMode, syncSiteBlocks } from './publenoRewarded.js';
+import { syncSiteTriggerTests } from './rewardedAbTests.js';
 import { applyCta, ctaButton, normCta, type CtaStyle } from './lpCta.js';
 import { insertLpImage, lpCss, lpWords, renderLp, type LpContent } from './lpLayout.js';
 import { createLpTest, variantLabel, variantSlug } from './lpTests.js';
@@ -148,7 +149,9 @@ async function runSite(site: AgentSite): Promise<string> {
   const prepared = [published, await prepareVariants(site).catch((e) => { console.error('[agency.content] variantes', errText(e)); return ''; }),
     await variantsHousekeeping(site).catch((e) => { console.error('[agency.content] variantes (SEO e limpeza)', errText(e)); return ''; }),
     // 0.18.77 · liga na Publeno os blocos prontos e desliga os arquivados (depois da preparação e da limpeza da mesma rodada)
-    await syncSiteBlocks(site).catch((e) => { console.error('[agency.content] blocos na Publeno', errText(e)); return ''; })].filter(Boolean).join('; ');
+    await syncSiteBlocks(site).catch((e) => { console.error('[agency.content] blocos na Publeno', errText(e)); return ''; }),
+    // 0.18.79 · testes de gatilho do rewarded no A/B da Publeno: cria, inicia, lê, decide e aplica
+    await syncSiteTriggerTests(site).catch((e) => { console.error('[agency.content] testes de gatilho', errText(e)); return ''; })].filter(Boolean).join('; ');
   // 0.18.74: várias tarefas por execução (pauta → LP na mesma rodada), até 3 tarefas ou ~8 min, para a LP sair logo após a pauta
   const done: string[] = [];
   const started = Date.now();

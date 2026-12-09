@@ -10,13 +10,15 @@ import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton, Tag } from '@/components/ui/States';
-import type { ArbArmResult, ArbNiche, ArbRewardedTest, ArbRewardedTests, ArbSplitMethod, ArbTestStatus, ArbTrigger } from '@/types/api';
+import type { ArbArmResult, ArbNiche, ArbRewardedTest, ArbRewardedTests, ArbSplitMethod, ArbTestRun, ArbTestStatus, ArbTrigger } from '@/types/api';
 import { errMsg, NICHE_LABEL, TRIGGER_LABEL, TRIGGER_SHORT, TRIGGERS } from './shared';
 
 /**
  * 0.18.36 · Agência Autônoma → Testes de gatilho do rewarded (/agencia/testes-rewarded). Um teste por nicho (ou por site)
  * compara quiz × card × elemento próprio pela receita por mil sessões; o vencedor vira o gatilho padrão das LPs novas.
  * Os resultados por versão são lançados à mão (A/B da Publeno ou relatório) até existir leitura automática.
+ * 0.18.79 · No A/B da Publeno automático (abMode "auto"): cada LP vira um experimento, os resultados chegam sozinhos e o
+ * Pluto decide e aplica o vencedor. A tela mostra os experimentos por LP; lançar resultados à mão fica só nos outros métodos.
  */
 const STATUS: Record<ArbTestStatus, { label: string; tone: 'na' | 'warn' | 'pos' | 'accent' }> = {
   planned: { label: 'Planejado', tone: 'na' }, running: { label: 'Em andamento', tone: 'accent' }, decided: { label: 'Decidido', tone: 'pos' }, cancelled: { label: 'Cancelado', tone: 'na' },
@@ -24,11 +26,17 @@ const STATUS: Record<ArbTestStatus, { label: string; tone: 'na' | 'warn' | 'pos'
 const SPLIT_LABEL: Record<ArbSplitMethod, string> = {
   publeno_ab: 'A/B da Publeno', pluto_tracker: 'Divisão pelo tracker do Pluto', manual: 'Períodos alternados / manual',
 };
+const AB_TRIGGERS: ArbTrigger[] = ['quiz', 'element_custom'];
+const RUN_STATUS: Record<ArbTestRun['status'], { label: string; tone: 'na' | 'warn' | 'pos' | 'accent' | 'neg' }> = {
+  preparing: { label: 'Preparando', tone: 'warn' }, running: { label: 'No ar', tone: 'accent' }, applied: { label: 'Vencedor aplicado', tone: 'pos' },
+  stopped: { label: 'Encerrado', tone: 'na' }, failed: { label: 'Falhou', tone: 'neg' },
+};
 const SPLIT_HELP: Record<ArbSplitMethod, string> = {
-  publeno_ab: 'Depende da Publeno aceitar o gatilho como variante do A/B (hoje o A/B só varia o texto do card).',
+  publeno_ab: 'Cada LP com bloco ligado vira um experimento do A/B da Publeno (quiz × card). Com o modo automático, o Pluto cria, lê, decide e aplica o vencedor.',
   pluto_tracker: 'O tracker sorteia a versão por sessão e mostra o gatilho certo. Ainda não validado com a Publeno.',
   manual: 'Cada versão roda em períodos alternados. Mais sujeito a sazonalidade: use mais dias.',
 };
+const isAuto = (t: ArbRewardedTest, mode: 'auto' | 'manual') => mode === 'auto' && t.splitMethod === 'publeno_ab';
 const num = (v: number | null | undefined, d = 2) => (v == null ? '—' : v.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d }));
 
 export default function AgencyRewardedTests() {
@@ -52,7 +60,11 @@ function TestsPage({ data }: { data: ArbRewardedTests }) {
       <Alert severity="info" variant="outlined" sx={{ mb: 1.75 }}>
         Cada gatilho mostra o anúncio a um público diferente (todos na entrada, quem rola até o card, quem clica no botão), por isso a comparação é a
         <b> receita total por mil sessões</b> (rewarded + display + Publeno Ads), não a taxa de conclusão. Páginas por sessão é a trava de qualidade.
-        Com um teste em andamento, cada LP do escopo precisa de um bloco ativo de cada versão (veja a página Rewarded de cada site).
+        {data.abMode === 'auto'
+          ? <>{' '}<b>Automático:</b> o agente cria um teste por site ainda sem gatilho decidido e roda cada LP com bloco ligado como experimento do A/B da Publeno
+            (o bloco atual é o controle; o do outro gatilho é gerado pela IA). Os números chegam da Publeno a cada hora; o Pluto decide pelas travas mais a confiança
+            da Publeno e aplica o vencedor. Sem vencedor no prazo máximo, cada LP fica com o gatilho atual. O elemento próprio fica fora do A/B.</>
+          : <>{' '}Com um teste em andamento, cada LP do escopo precisa de um bloco ativo de cada versão (veja a página Rewarded de cada site).</>}
       </Alert>
 
       <Card sx={{ mb: 2 }}><CardContent>
@@ -71,9 +83,9 @@ function TestsPage({ data }: { data: ArbRewardedTests }) {
 
       {!active.length && !past.length && <Typography color="text.secondary" sx={{ mb: 2 }}>Nenhum teste ainda.{isSuperAdmin ? ' Use “Novo teste”.' : ''}</Typography>}
       <Stack spacing={2}>
-        {active.map((t) => <TestCard key={`${t.id}-${t.updatedAt}`} t={t} toast={setToast} />)}
+        {active.map((t) => <TestCard key={`${t.id}-${t.updatedAt}`} t={t} mode={data.abMode} toast={setToast} />)}
         {past.length > 0 && <Typography variant="h3" sx={{ pt: 1 }}>Encerrados</Typography>}
-        {past.map((t) => <TestCard key={`${t.id}-${t.updatedAt}`} t={t} toast={setToast} />)}
+        {past.map((t) => <TestCard key={`${t.id}-${t.updatedAt}`} t={t} mode={data.abMode} toast={setToast} />)}
       </Stack>
 
       {creating && <CreateDialog data={data} onClose={() => setCreating(false)} toast={setToast} />}
@@ -87,9 +99,12 @@ function CreateDialog({ data, onClose, toast }: { data: ArbRewardedTests; onClos
   const [niche, setNiche] = useState<ArbNiche>('jobs');
   const [siteId, setSiteId] = useState('');
   const [name, setName] = useState('');
-  const [arms, setArms] = useState<ArbTrigger[]>(d.arms);
+  const autoAb = data.abMode === 'auto';
+  const [arms, setArms] = useState<ArbTrigger[]>(autoAb ? d.arms.filter((a) => AB_TRIGGERS.includes(a)) : d.arms);
   const [split, setSplit] = useState<ArbSplitMethod>('publeno_ab');
-  const [g, setG] = useState({ minDays: d.minDays, minSessionsPerArm: d.minSessionsPerArm, minLiftPct: d.minLiftPct, maxPagesPerSessionDropPct: d.maxPagesPerSessionDropPct });
+  const [g, setG] = useState({ minDays: d.minDays, minSessionsPerArm: d.minSessionsPerArm, minLiftPct: d.minLiftPct, maxPagesPerSessionDropPct: d.maxPagesPerSessionDropPct, maxDays: d.maxDays, minConfidence: d.minConfidence });
+  const abOnly = autoAb && split === 'publeno_ab';
+  const armsOk = arms.length >= 2 && (!abOnly || arms.every((a) => AB_TRIGGERS.includes(a)));
   const [notes, setNotes] = useState('');
   const [err, setErr] = useState('');
   const create = useAdminMutation(agencyApi.createTest, [qk.agencyRewardedTests]);
@@ -114,7 +129,9 @@ function CreateDialog({ data, onClose, toast }: { data: ArbRewardedTests; onClos
           <TextField size="small" fullWidth label="Nome (opcional)" value={name} onChange={(e) => setName(e.target.value)} />
           <Box>
             <Typography variant="body2" color="text.secondary">Versões (2 ou 3)</Typography>
-            <FormGroup row>{TRIGGERS.map((t) => <FormControlLabel key={t} control={<Checkbox checked={arms.includes(t)} onChange={() => toggle(t)} />} label={TRIGGER_LABEL[t]} />)}</FormGroup>
+            <FormGroup row>{TRIGGERS.map((t) => <FormControlLabel key={t} disabled={abOnly && !AB_TRIGGERS.includes(t)}
+              control={<Checkbox checked={arms.includes(t)} onChange={() => toggle(t)} />} label={TRIGGER_LABEL[t]} />)}</FormGroup>
+            {abOnly && arms.some((a) => !AB_TRIGGERS.includes(a)) && <Typography variant="caption" color="error">O A/B da Publeno não troca o Elemento próprio: desmarque-o.</Typography>}
           </Box>
           <TextField select size="small" fullWidth label="Como dividir o tráfego" value={split} onChange={(e) => setSplit(e.target.value as ArbSplitMethod)} helperText={SPLIT_HELP[split]}>
             {(Object.keys(SPLIT_LABEL) as ArbSplitMethod[]).map((s) => <MenuItem key={s} value={s}>{SPLIT_LABEL[s]}</MenuItem>)}</TextField>
@@ -124,6 +141,10 @@ function CreateDialog({ data, onClose, toast }: { data: ArbRewardedTests; onClos
             <Grid size={6}>{gate('minSessionsPerArm', 'Sessões por versão')}</Grid>
             <Grid size={6}>{gate('minLiftPct', 'Vantagem mínima (%)', 'Líder sobre a segunda')}</Grid>
             <Grid size={6}>{gate('maxPagesPerSessionDropPct', 'Queda máx. de páginas/sessão (%)')}</Grid>
+            {abOnly && <>
+              <Grid size={6}>{gate('maxDays', 'Prazo máximo (dias)', 'Sem vencedor até lá: fica o controle')}</Grid>
+              <Grid size={6}>{gate('minConfidence', 'Confiança mínima da Publeno', 'De 0.8 a 0.99')}</Grid>
+            </>}
           </Grid>
           <TextField size="small" fullWidth label="Observações" value={notes} onChange={(e) => setNotes(e.target.value)} multiline minRows={2} />
           {err && <Alert severity="error">{err}</Alert>}
@@ -131,15 +152,16 @@ function CreateDialog({ data, onClose, toast }: { data: ArbRewardedTests; onClos
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={create.isPending}>Cancelar</Button>
-        <Button variant="contained" disabled={create.isPending || arms.length < 2}
-          onClick={() => { setErr(''); create.mutate({ niche, siteId: siteId || null, name: name.trim() || undefined, arms, splitMethod: split, ...g, notes: notes.trim() || undefined },
-            { onSuccess: () => { toast('Teste criado. Crie os blocos de cada versão nas LPs e depois inicie.'); onClose(); }, onError: (e) => setErr(errMsg(e, 'Não foi possível criar o teste.')) }); }}>Criar</Button>
+        <Button variant="contained" disabled={create.isPending || !armsOk}
+          onClick={() => { setErr(''); create.mutate({ niche, siteId: siteId || null, name: name.trim() || undefined, arms, splitMethod: split, ...g, ...(abOnly ? {} : { maxDays: undefined, minConfidence: undefined }), notes: notes.trim() || undefined },
+            { onSuccess: () => { toast(abOnly ? 'Teste criado: o agente inicia e monta os experimentos na Publeno nas próximas execuções.' : 'Teste criado. Crie os blocos de cada versão nas LPs e depois inicie.'); onClose(); }, onError: (e) => setErr(errMsg(e, 'Não foi possível criar o teste.')) }); }}>Criar</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-function TestCard({ t, toast }: { t: ArbRewardedTest; toast: (m: string) => void }) {
+function TestCard({ t, mode, toast }: { t: ArbRewardedTest; mode: 'auto' | 'manual'; toast: (m: string) => void }) {
+  const auto = isAuto(t, mode);
   const { isSuperAdmin } = useAuth();
   const inv = [qk.agencyRewardedTests];
   const update = useAdminMutation(agencyApi.updateTest, inv);
@@ -168,12 +190,15 @@ function TestCard({ t, toast }: { t: ArbRewardedTest; toast: (m: string) => void
         <Typography variant="h3">{t.name}</Typography>
         <Tag tone={STATUS[t.status].tone}>{STATUS[t.status].label}</Tag>
         {t.winner && <Tag tone="pos">Vencedor: {TRIGGER_SHORT[t.winner]}</Tag>}
+        {t.auto && <Tag tone="na">criado pelo agente</Tag>}
+        {auto && t.status === 'running' && <Tag tone="accent">automático</Tag>}
       </Stack>
       <Typography variant="body2" color="text.secondary">
         {NICHE_LABEL[t.niche]}{t.hostname ? ` · só ${t.hostname}` : ' · todos os sites do nicho'} · {t.arms.map((a) => TRIGGER_SHORT[a]).join(' × ')} · {SPLIT_LABEL[t.splitMethod]}
+        {auto && ` · prazo de ${t.maxDays} dias`}
         {t.startedAt && ` · iniciado em ${new Date(t.startedAt).toLocaleDateString('pt-BR')}${ev.days != null ? ` (${ev.days} dia${ev.days === 1 ? '' : 's'})` : ''}`}{t.endedAt && ` · encerrado em ${new Date(t.endedAt).toLocaleDateString('pt-BR')}`}
       </Typography>
-      {t.status !== 'decided' && t.status !== 'cancelled' && <Typography variant="body2" sx={{ mt: 0.5 }} color={t.coverage.lps && t.coverage.complete === t.coverage.lps ? 'success.main' : 'warning.main'}>
+      {!auto && t.status !== 'decided' && t.status !== 'cancelled' && <Typography variant="body2" sx={{ mt: 0.5 }} color={t.coverage.lps && t.coverage.complete === t.coverage.lps ? 'success.main' : 'warning.main'}>
         LPs com todas as versões ativas: {t.coverage.complete} de {t.coverage.lps}
       </Typography>}
       {t.decisionNote && <Typography variant="body2" sx={{ mt: 0.5 }}>Decisão: {t.decisionNote}{t.decidedBy ? ` (${t.decidedBy})` : ''}</Typography>}
@@ -183,10 +208,11 @@ function TestCard({ t, toast }: { t: ArbRewardedTest; toast: (m: string) => void
         <TableHead><TableRow>
           <TableCell>Versão</TableCell><TableCell align="right">Sessões</TableCell><TableCell align="right">Receita (US$)</TableCell><TableCell align="right">Pageviews</TableCell>
           <TableCell align="right">Rewards vistos</TableCell><TableCell align="right">Receita / mil sessões</TableCell><TableCell align="right">Páginas / sessão</TableCell><TableCell align="right">Rewards / sessão</TableCell>
+          {t.splitMethod === 'publeno_ab' && <TableCell align="right" title="Probabilidade de ser a melhor versão (Publeno; média das LPs no ar, ponderada pelas sessões)">Chance de ser a melhor</TableCell>}
         </TableRow></TableHead>
         <TableBody>{ev.arms.map((a) => {
           const r = results[a.trigger];
-          const cell = (k: 'sessions' | 'revenueUsd' | 'pageViews' | 'rewards') => (t.status === 'running' && isSuperAdmin
+          const cell = (k: 'sessions' | 'revenueUsd' | 'pageViews' | 'rewards') => (t.status === 'running' && isSuperAdmin && !auto
             ? <TextField size="small" variant="standard" value={r?.[k] ?? ''} onChange={(e) => setR(a.trigger, k, e.target.value)} slotProps={{ htmlInput: { style: { textAlign: 'right', width: 90 }, inputMode: 'decimal' } }} />
             : k === 'revenueUsd' ? num(a[k]) : num(a[k], 0));
           return (
@@ -197,10 +223,15 @@ function TestCard({ t, toast }: { t: ArbRewardedTest; toast: (m: string) => void
               <TableCell align="right">{a.rpmSessions == null ? '—' : `US$ ${num(a.rpmSessions)}`}</TableCell>
               <TableCell align="right">{num(a.pagesPerSession)}</TableCell>
               <TableCell align="right">{a.rewardRate == null ? '—' : `${num(a.rewardRate, 1)}%`}</TableCell>
+              {t.splitMethod === 'publeno_ab' && <TableCell align="right">{a.probBest == null ? '—' : `${num(a.probBest * 100, 1)}%`}</TableCell>}
             </TableRow>);
         })}</TableBody>
       </Table></Box>
       {dirty && <Typography variant="caption" color="warning.main">Resultados alterados: salve para recalcular as travas.</Typography>}
+      {t.runs.length > 0 && <RunsTable runs={t.runs} />}
+      {auto && t.status === 'running' && !t.runs.length && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+        Nenhuma LP em experimento ainda: entram as LPs com bloco ligado na Publeno de um dos gatilhos do teste e fora de teste de LP (até 2 por site a cada execução do agente).
+      </Typography>}
 
       <Stack spacing={0.5} sx={{ mt: 1.5 }}>
         {ev.gates.map((g) => (
@@ -210,24 +241,24 @@ function TestCard({ t, toast }: { t: ArbRewardedTest; toast: (m: string) => void
           </Stack>
         ))}
         {t.status === 'running' && <Typography variant="body2" sx={{ pt: 0.5 }}>
-          {ev.ready ? <>Todas as travas passaram: <b>{TRIGGER_LABEL[ev.suggestedWinner!]}</b> pode ser declarado vencedor.</>
+          {ev.ready ? <>Todas as travas passaram: <b>{TRIGGER_LABEL[ev.suggestedWinner!]}</b> {auto ? 'será declarado vencedor e aplicado na próxima execução do agente.' : 'pode ser declarado vencedor.'}</>
             : ev.leader ? <>Na frente até agora: {TRIGGER_SHORT[ev.leader]}. Ainda não dá para decidir.</> : 'Sem resultados ainda.'}
         </Typography>}
       </Stack>
 
       {isSuperAdmin && <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
-        {t.status === 'planned' && <Button variant="contained" disabled={busy} onClick={() => status.mutate({ id: t.id, status: 'running' }, { onSuccess: () => toast('Teste iniciado.'), onError: fail('Não foi possível iniciar.') })}>Iniciar teste</Button>}
-        {t.status === 'running' && <Button variant="outlined" disabled={busy || !dirty} onClick={() => update.mutate({ id: t.id, body: { results } }, { onSuccess: () => toast('Resultados salvos.'), onError: fail('Não foi possível salvar os resultados.') })}>Salvar resultados</Button>}
+        {t.status === 'planned' && !auto && <Button variant="contained" disabled={busy} onClick={() => status.mutate({ id: t.id, status: 'running' }, { onSuccess: () => toast('Teste iniciado.'), onError: fail('Não foi possível iniciar.') })}>Iniciar teste</Button>}
+        {t.status === 'running' && !auto && <Button variant="outlined" disabled={busy || !dirty} onClick={() => update.mutate({ id: t.id, body: { results } }, { onSuccess: () => toast('Resultados salvos.'), onError: fail('Não foi possível salvar os resultados.') })}>Salvar resultados</Button>}
         {t.status === 'running' && <Button variant="contained" color="success" disabled={busy || dirty} onClick={() => setDeciding(true)}>Decidir vencedor</Button>}
         {editable && <Button color="warning" disabled={busy} onClick={() => setCancel(true)}>Cancelar teste</Button>}
         {(t.status === 'planned' || t.status === 'cancelled') && <Button color="error" disabled={busy} onClick={() => setDel(true)}>Apagar</Button>}
         {t.siteId && <Button component={RouterLink} to={`/agencia/sites/${t.siteId}?aba=lps`}>Blocos do site</Button>}
       </Stack>}
 
-      {deciding && <DecideDialog t={t} busy={decide.isPending} onClose={() => setDeciding(false)}
-        onDecide={(b) => decide.mutate({ id: t.id, ...b }, { onSuccess: () => { setDeciding(false); toast('Vencedor registrado: vira o gatilho padrão das LPs novas do escopo.'); }, onError: fail('Não foi possível decidir.') })} />}
+      {deciding && <DecideDialog t={t} auto={auto} busy={decide.isPending} onClose={() => setDeciding(false)}
+        onDecide={(b) => decide.mutate({ id: t.id, ...b }, { onSuccess: () => { setDeciding(false); toast(auto ? 'Vencedor registrado e aplicado na Publeno nas LPs do teste.' : 'Vencedor registrado: vira o gatilho padrão das LPs novas do escopo.'); }, onError: fail('Não foi possível decidir.') })} />}
       <ConfirmDialog open={cancel} title="Cancelar teste" confirmLabel="Cancelar teste" busy={status.isPending} onClose={() => setCancel(false)}
-        onConfirm={() => status.mutate({ id: t.id, status: 'cancelled' }, { onSuccess: () => { setCancel(false); toast('Teste cancelado. Desative na Publeno os blocos das versões que saem.'); }, onError: fail('Não foi possível cancelar.') })}>
+        onConfirm={() => status.mutate({ id: t.id, status: 'cancelled' }, { onSuccess: () => { setCancel(false); toast(auto ? 'Teste cancelado: os experimentos na Publeno foram encerrados, cada LP fica com o gatilho atual.' : 'Teste cancelado. Desative na Publeno os blocos das versões que saem.'); }, onError: fail('Não foi possível cancelar.') })}>
         O teste “{t.name}” será encerrado sem vencedor. O gatilho padrão não muda.
       </ConfirmDialog>
       <ConfirmDialog open={del} title="Apagar teste" busy={remove.isPending} onClose={() => setDel(false)}
@@ -238,7 +269,7 @@ function TestCard({ t, toast }: { t: ArbRewardedTest; toast: (m: string) => void
   );
 }
 
-function DecideDialog({ t, busy, onClose, onDecide }: { t: ArbRewardedTest; busy: boolean; onClose: () => void; onDecide: (b: { winner: ArbTrigger; note: string; override?: boolean }) => void }) {
+function DecideDialog({ t, auto, busy, onClose, onDecide }: { t: ArbRewardedTest; auto: boolean; busy: boolean; onClose: () => void; onDecide: (b: { winner: ArbTrigger; note: string; override?: boolean }) => void }) {
   const ev = t.evaluation;
   const [winner, setWinner] = useState<ArbTrigger>(ev.suggestedWinner ?? ev.leader ?? t.arms[0]);
   const [note, setNote] = useState('');
@@ -259,7 +290,8 @@ function DecideDialog({ t, busy, onClose, onDecide }: { t: ArbRewardedTest; busy
             <FormControlLabel sx={{ display: 'flex', mt: 0.5 }} control={<Checkbox checked={override} onChange={(e) => setOverride(e.target.checked)} />} label="Decidir mesmo assim" />
           </Alert>}
           <Typography variant="body2" color="text.secondary">
-            O vencedor vira o gatilho padrão das LPs novas de {t.hostname ?? `todo o nicho ${NICHE_LABEL[t.niche]}`}. Depois, desative na Publeno os blocos das outras versões.
+            O vencedor vira o gatilho padrão das LPs novas de {t.hostname ?? `todo o nicho ${NICHE_LABEL[t.niche]}`}.
+            {auto ? ' Ele é aplicado na Publeno em cada LP do teste e os blocos das outras versões são arquivados.' : ' Depois, desative na Publeno os blocos das outras versões.'}
           </Typography>
         </Stack>
       </DialogContent>
@@ -269,5 +301,32 @@ function DecideDialog({ t, busy, onClose, onDecide }: { t: ArbRewardedTest; busy
           onClick={() => onDecide({ winner, note: note.trim(), override: needsOverride ? true : undefined })}>Registrar vencedor</Button>
       </DialogActions>
     </Dialog>
+  );
+}
+
+function RunsTable({ runs }: { runs: ArbTestRun[] }) {
+  return (
+    <Box sx={{ overflowX: 'auto', mt: 1.5 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>Experimentos no A/B da Publeno (um por LP)</Typography>
+      <Table size="small">
+        <TableHead><TableRow>
+          <TableCell>LP</TableCell><TableCell>Experimento</TableCell><TableCell>Situação</TableCell><TableCell align="right">Sessões</TableCell><TableCell>Atualizado</TableCell>
+        </TableRow></TableHead>
+        <TableBody>{runs.map((r) => (
+          <TableRow key={r.id}>
+            <TableCell sx={{ maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.lpUrl}>{r.hostname}{r.lpPath}</TableCell>
+            <TableCell>{r.experimentId ? `#${r.experimentId}` : '—'}</TableCell>
+            <TableCell>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                <Tag tone={RUN_STATUS[r.status].tone}>{RUN_STATUS[r.status].label}{r.winner ? `: ${TRIGGER_SHORT[r.winner]}` : ''}</Tag>
+                {r.error && <Typography variant="caption" color="error" title={r.error}>{r.error.slice(0, 80)}{r.error.length > 80 ? '…' : ''}</Typography>}
+              </Stack>
+            </TableCell>
+            <TableCell align="right">{Object.values(r.results).reduce((s, x) => s + (x?.sessions ?? 0), 0).toLocaleString('pt-BR')}</TableCell>
+            <TableCell>{r.syncedAt ? relTime(r.syncedAt) : r.startedAt ? relTime(r.startedAt) : '—'}</TableCell>
+          </TableRow>))}
+        </TableBody>
+      </Table>
+    </Box>
   );
 }

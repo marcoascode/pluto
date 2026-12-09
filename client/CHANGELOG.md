@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.18.79
+- **Agência · testes de gatilho do rewarded no A/B da Publeno, automáticos**. O teste de gatilho (quiz × card) deixa de depender de resultados lançados à mão: roda no A/B da Publeno pela API, e quem decide é o Pluto.
+  - **Criação:** o agente cria sozinho um teste para cada site que tem LP com bloco ligado na Publeno, nenhum gatilho decidido (do site ou do nicho) e nenhum teste anterior. Teste planejado com o A/B da Publeno começa sozinho.
+  - **Um experimento por LP:** o bloco ligado na LP é o controle; o bloco do outro gatilho da mesma LP (gerado pela IA quando falta) entra como versão. O Pluto cria o experimento "Textos e formato do rewarded" na Publeno, com decisão manual, e o inicia. LPs em teste de LP de uma semana ficam de fora. Até 2 LPs novas por site a cada execução.
+  - **Resultados automáticos:** a cada hora, o Pluto lê na Publeno as sessões, a receita total, os pageviews e os rewards de cada versão, além da chance de cada uma ser a melhor. As LPs são somadas no teste.
+  - **Decisão:** valem as travas do teste (dias, sessões por versão, vantagem mínima e páginas por sessão) e a nova trava **Confiança do A/B da Publeno** (padrão 95%, média das LPs ponderada pelas sessões). Com todas as travas cumpridas, o vencedor é aplicado na Publeno em cada LP e vira o gatilho padrão das LPs novas. Sem vencedor no **prazo máximo** (padrão 28 dias), o teste termina inconclusivo e cada LP mantém o gatilho atual.
+  - **No Pluto:** o bloco vencedor assume o bloco da Publeno e os outros são arquivados. Decidir ou cancelar o teste na tela também encerra os experimentos na Publeno. Experimento encerrado no painel da Publeno é acompanhado, incluindo o vencedor aplicado lá.
+  - **Blocos travados:** enquanto a LP está em experimento, os blocos dela não podem ser editados, refeitos, mudados de situação nem apagados. Eles ganham a marca **em teste A/B**. Para liberar, cancele o teste.
+  - **Elemento próprio fica fora:** a Publeno não troca esse gatilho numa versão, porque o botão depende do HTML da LP. Os testes com ele continuam com os resultados lançados à mão.
+  - **Na tela Testes de gatilho:** cada teste mostra os experimentos por LP (número na Publeno, situação, erro e sessões), a chance de cada versão ser a melhor e o prazo máximo. Os testes automáticos não aceitam resultados lançados à mão.
+  - **Falhas:** cada falha aparece na Atividade dos agentes. Depois de 5 tentativas sem conseguir iniciar um experimento, quem cadastrou o site recebe o aviso.
+  - **Parâmetros novos** em `test`, na Skill do Configurador do rewarded: `publenoAb` (`"auto"`, padrão, ou `"manual"`, o fluxo antigo), `maxDays` e `minConfidence`. O modo automático também exige `publenoSync` em `"auto"`. Só o SuperAdmin altera.
+
 ## 0.18.78
 - **Agência · LP sem imagem destacada**. A LP é publicada como página do WordPress, e não como post. Por isso, deixa de ganhar imagem destacada.
   - **Imagem só quando enriquece:** o **Redator** decide se uma imagem no corpo da LP acrescenta algo concreto ao tema, como o ambiente de trabalho, o equipamento ou a rotina do cargo. Se for só decorativa ou genérica, a LP sai sem imagem. Na dúvida, sem imagem. O Editor/QA pode ajustar ou tirar a imagem pedida.

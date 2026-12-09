@@ -151,7 +151,8 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{TRIGGER_SHORT[x.trigger]}</TableCell>
                   <TableCell><Stack direction="row" spacing={0.75}><Tag tone={statusOf(x.status, auto).tone}>{statusOf(x.status, auto).label}</Tag>
                     {x.check.errors.length > 0 && <Tag tone="neg">{x.check.errors.length} problema{x.check.errors.length > 1 ? 's' : ''}</Tag>}
-                    {x.status !== 'archived' && x.publeno.error && <Tag tone="neg">envio falhou</Tag>}</Stack></TableCell>
+                    {x.status !== 'archived' && x.publeno.error && <Tag tone="neg">envio falhou</Tag>}
+                    {x.abTest && <Tag tone="accent">em teste A/B</Tag>}</Stack></TableCell>
                   <TableCell>{x.source === 'ai' ? `IA${x.skillVersion ? ` · Skill v${x.skillVersion}` : ''}` : 'Manual'}</TableCell>
                   <TableCell align="right">{x.metrics ? (x.metrics.found ? x.metrics.pageViews.toLocaleString('pt-BR') : 'sem dados') : '—'}</TableCell>
                   <TableCell align="right">{pct(x.metrics?.rewardedCompletionPct)}</TableCell>
@@ -255,6 +256,9 @@ function BlockDialog({ block, siteId, limits, auto, onClose, toast }: { block: A
           <Tab value="sheet" label="Copiar para a Publeno" />
         </Tabs>
 
+        {block.abTest && <Alert severity="info" sx={{ mb: 1.5 }}>
+          Esta LP está no teste de gatilho <b>{block.abTest.name}</b>, no A/B da Publeno. Os blocos dela ficam travados até o teste terminar (o Pluto decide e aplica o vencedor). Para liberar, cancele o teste em <RouterLink to="/agencia/testes-rewarded">Testes de gatilho</RouterLink>.
+        </Alert>}
         {block.publeno.error && block.status !== 'archived' && <Alert severity="error" sx={{ mb: 1.5 }}>
           <b>A Publeno não aceitou o último envio</b>{block.publeno.attempts > 1 ? ` (${block.publeno.attempts} tentativas)` : ''}: {block.publeno.error}
         </Alert>}
@@ -316,15 +320,15 @@ function BlockDialog({ block, siteId, limits, auto, onClose, toast }: { block: A
         )}
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
-        {isSuperAdmin && (block.status === 'draft' || block.status === 'archived') && <Button color="error" disabled={busy} onClick={() => setDel(true)}>Apagar</Button>}
-        {isSuperAdmin && block.status !== 'archived' && <Button startIcon={regen.isPending ? <CircularProgress size={16} /> : <AutoAwesomeRoundedIcon />} disabled={busy || dirty}
+        {isSuperAdmin && !block.abTest && (block.status === 'draft' || block.status === 'archived') && <Button color="error" disabled={busy} onClick={() => setDel(true)}>Apagar</Button>}
+        {isSuperAdmin && !block.abTest && block.status !== 'archived' && <Button startIcon={regen.isPending ? <CircularProgress size={16} /> : <AutoAwesomeRoundedIcon />} disabled={busy || dirty}
           title={dirty ? 'Salve ou descarte as alterações antes' : 'Substitui o bloco por uma nova versão da IA'}
           onClick={() => regen.mutate({ siteId, quizId: block.id }, { onSuccess: () => toast('Bloco refeito pela IA.'), onError: fail('Não foi possível refazer com a IA.') })}>Refazer com IA</Button>}
         <Box sx={{ flex: 1 }} />
         <Button onClick={onClose} disabled={busy}>Fechar</Button>
-        {isSuperAdmin && block.status !== 'archived' && <Button variant="outlined" disabled={!dirty || busy} onClick={doSave}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>}
-        {isSuperAdmin && auto && block.status === 'review' && <Button disabled={busy || dirty || block.check.errors.length > 0} onClick={() => setConfirmManual(true)}>Configurei à mão</Button>}
-        {isSuperAdmin && <StatusButtons status={block.status} auto={auto} busy={busy || dirty} hasErrors={block.check.errors.length > 0}
+        {isSuperAdmin && !block.abTest && block.status !== 'archived' && <Button variant="outlined" disabled={!dirty || busy} onClick={doSave}>{save.isPending ? 'Salvando…' : 'Salvar'}</Button>}
+        {isSuperAdmin && !block.abTest && auto && block.status === 'review' && <Button disabled={busy || dirty || block.check.errors.length > 0} onClick={() => setConfirmManual(true)}>Configurei à mão</Button>}
+        {isSuperAdmin && !block.abTest && <StatusButtons status={block.status} auto={auto} busy={busy || dirty} hasErrors={block.check.errors.length > 0}
           go={(s, msg) => (s === 'active' ? setConfirmActive(true) : doStatus(s, msg))} />}
       </DialogActions>
 

@@ -318,7 +318,7 @@ export const agencyApi = {
   setBlockStatus: (a: { id: string; status: T.ArbQuizStatus; manual?: boolean }) => api.put<T.ArbRewardedBlock>(`/agency/rewarded/${a.id}/status`, { status: a.status, manual: a.manual }),
   deleteBlock: (id: string) => api.del<void>(`/agency/rewarded/${id}`),
   rewardedTests: () => api.get<T.ArbRewardedTests>('/agency/rewarded-tests'),
-  createTest: (b: { niche: T.ArbNiche; siteId?: string | null; name?: string; arms?: T.ArbTrigger[]; splitMethod?: T.ArbSplitMethod; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number; notes?: string }) =>
+  createTest: (b: { niche: T.ArbNiche; siteId?: string | null; name?: string; arms?: T.ArbTrigger[]; splitMethod?: T.ArbSplitMethod; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number; maxDays?: number; minConfidence?: number; notes?: string }) =>
     api.post<T.ArbRewardedTest>('/agency/rewarded-tests', b),
   updateTest: (a: { id: string; body: { name?: string; arms?: T.ArbTrigger[]; splitMethod?: T.ArbSplitMethod; notes?: string | null; results?: Partial<Record<T.ArbTrigger, T.ArbArmResult>>; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number } }) =>
     api.put<T.ArbRewardedTest>(`/agency/rewarded-tests/${a.id}`, a.body),

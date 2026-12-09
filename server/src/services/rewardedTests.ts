@@ -8,24 +8,29 @@
  * Travas (todas precisam passar para sugerir um vencedor): dias mínimos desde o início, sessões mínimas em CADA versão e
  * vantagem mínima da líder sobre a segunda. Com só os totais por versão não dá para calcular a confiança estatística:
  * quando o teste roda no A/B da Publeno, a confiança dela vale como trava adicional (anotada na decisão).
+ *
+ * 0.18.79 · No A/B da Publeno (split_method "publeno_ab", parâmetro test.publenoAb = "auto"), os resultados chegam
+ * sozinhos (rewardedAbTests.ts) e a confiança vira a trava "confidence": probabilidade de a líder ser a melhor, média
+ * das LPs ponderada pelas sessões, de no mínimo min_confidence.
  */
-import { one } from '../db.js';
+import { one, q, tx } from '../db.js';
 import { rewardedSkill } from './rewardedBlockAi.js';
 import { TRIGGERS, type Trigger } from './rewardedBlock.js';
 
-export interface ArmResult { sessions: number; revenueUsd: number; pageViews: number; rewards: number | null; source?: string | null; updatedAt?: string }
+export interface ArmResult { sessions: number; revenueUsd: number; pageViews: number; rewards: number | null; source?: string | null; updatedAt?: string; /** 0.18.79 · A/B da Publeno */ probBest?: number | null }
 export interface ArmEval {
-  trigger: Trigger; sessions: number; revenueUsd: number; pageViews: number; rewards: number | null;
+  trigger: Trigger; sessions: number; revenueUsd: number; pageViews: number; rewards: number | null; probBest: number | null;
   rpmSessions: number | null; pagesPerSession: number | null; rewardRate: number | null;
 }
 export interface TestEval {
   arms: ArmEval[]; leader: Trigger | null; liftPct: number | null; days: number | null;
-  gates: { key: 'days' | 'sessions' | 'lift' | 'pages'; label: string; ok: boolean; detail: string }[];
+  gates: { key: 'days' | 'sessions' | 'lift' | 'pages' | 'confidence'; label: string; ok: boolean; detail: string }[];
   ready: boolean; suggestedWinner: Trigger | null;
 }
 export interface TestRow {
   arms: Trigger[]; results: Record<string, ArmResult>; started_at: string | null; ended_at: string | null;
   min_days: number; min_sessions_per_arm: number; min_lift_pct: number | string; max_pps_drop_pct: number | string;
+  split_method?: string; min_confidence?: number | string | null;
 }
 
 const fmt = (n: number, d = 1) => n.toFixed(d).replace('.', ',');
@@ -36,7 +41,7 @@ export function evaluateTest(t: TestRow): TestEval {
     const sessions = Number(r?.sessions ?? 0); const revenueUsd = Number(r?.revenueUsd ?? 0); const pageViews = Number(r?.pageViews ?? 0);
     const rewards = r?.rewards == null ? null : Number(r.rewards);
     return {
-      trigger, sessions, revenueUsd, pageViews, rewards,
+      trigger, sessions, revenueUsd, pageViews, rewards, probBest: r?.probBest == null ? null : Number(r.probBest),
       rpmSessions: sessions > 0 ? (revenueUsd / sessions) * 1000 : null,
       pagesPerSession: sessions > 0 ? pageViews / sessions : null,
       rewardRate: sessions > 0 && rewards != null ? (rewards / sessions) * 100 : null,
@@ -58,6 +63,12 @@ export function evaluateTest(t: TestRow): TestEval {
     { key: 'lift', label: `Líder ${fmt(minLift, 0)}% acima da segunda`, ok: liftPct != null && liftPct >= minLift, detail: liftPct == null ? 'sem dados' : `${fmt(liftPct)}%` },
     { key: 'pages', label: `Páginas por sessão no máximo ${fmt(maxDrop, 0)}% abaixo da melhor`, ok: ppsDrop != null && ppsDrop <= maxDrop, detail: ppsDrop == null ? 'sem dados' : ppsDrop <= 0 ? 'líder tem a melhor navegação' : `${fmt(ppsDrop)}% abaixo` },
   ];
+  if (t.split_method === 'publeno_ab' && t.min_confidence != null) {
+    const minConf = Number(t.min_confidence);
+    const pb = leader?.probBest ?? null;
+    gates.push({ key: 'confidence', label: `Confiança do A/B da Publeno de ${fmt(minConf * 100, 0)}% na líder`, ok: pb != null && pb >= minConf,
+      detail: pb == null ? 'sem dados da Publeno' : `${fmt(pb * 100)}%` });
+  }
   const ready = gates.every((g) => g.ok);
   return { arms, leader: leader?.trigger ?? null, liftPct, days, gates, ready, suggestedWinner: ready ? leader!.trigger : null };
 }
@@ -77,5 +88,19 @@ export async function testDefaults() {
   return {
     arms: (t.arms?.length ? t.arms : [...TRIGGERS]) as Trigger[],
     minDays: t.minDays ?? 14, minSessionsPerArm: t.minSessionsPerArm ?? 3000, minLiftPct: t.minLiftPct ?? 10, maxPagesPerSessionDropPct: t.maxPagesPerSessionDropPct ?? 15,
+    maxDays: t.maxDays ?? 28, minConfidence: t.minConfidence ?? 0.95, publenoAb: (t.publenoAb === 'manual' ? 'manual' : 'auto') as 'auto' | 'manual',
   };
+}
+
+/** 0.18.79 · Gatilhos que o A/B da Publeno sabe trocar numa versão (o "Elemento próprio" depende do HTML da LP: fica fora). */
+export const AB_TRIGGERS: readonly Trigger[] = ['quiz', 'element_custom'];
+
+/** Registra o vencedor: teste decidido e gatilho padrão do escopo (decidedBy nulo = decisão automática do agente). */
+export async function recordDecision(t: { id: string; niche: string; site_id: string | null }, winner: Trigger, note: string, decidedBy: string | null) {
+  await tx(async (c) => {
+    await q(`UPDATE arb_rewarded_tests SET status = 'decided', winner = $2, decision_note = $3, decided_by = $4, ended_at = now(), updated_at = now() WHERE id = $1`,
+      [t.id, winner, note, decidedBy], c);
+    await q(`DELETE FROM arb_rewarded_defaults WHERE niche = $1 AND COALESCE(site_id, 0) = COALESCE($2::bigint, 0)`, [t.niche, t.site_id], c);
+    await q(`INSERT INTO arb_rewarded_defaults (niche, site_id, trigger, test_id, decided_by) VALUES ($1, $2, $3, $4, $5)`, [t.niche, t.site_id, winner, t.id, decidedBy], c);
+  });
 }
