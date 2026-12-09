@@ -90,7 +90,7 @@ export async function testDefaults() {
     minDays: t.minDays ?? 7, minSessionsPerArm: t.minSessionsPerArm ?? 3000, minLiftPct: t.minLiftPct ?? 10, maxPagesPerSessionDropPct: t.maxPagesPerSessionDropPct ?? 15,
     // 0.18.80: o A/B automático só liga com publenoAb "auto" explícito (ausente = manual)
     maxDays: t.maxDays ?? 28, minConfidence: t.minConfidence ?? 0.95, publenoAb: (t.publenoAb === 'auto' ? 'auto' : 'manual') as 'auto' | 'manual',
-    armsPerLp: t.armsPerLp ?? 8, lpArms: t.lpArms ?? 4,
+    armsPerLp: t.armsPerLp ?? 8, lpArms: t.lpArms ?? 4, lpAbDays: t.lpAbDays ?? 10,
   };
 }
 

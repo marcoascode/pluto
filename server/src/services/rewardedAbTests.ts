@@ -461,7 +461,8 @@ async function lpTestsSetup(site: Site, budget: { left: number }) {
     SELECT b.id::text, b.lp_url, b.lp_path, b.trigger, b.config, t.id::text, 2, t.title
       FROM arb_lp_tests t JOIN arb_rewarded_blocks b ON b.site_id = t.site_id AND b.lp_path = t.lp_path
      WHERE t.site_id = $1 AND t.status = 'approved' AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL AND b.trigger = ANY($2::text[])
-       AND EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 1 AND r.status NOT IN ('preparing', 'running'))
+       -- 0.18.83 · LP aprovada no modelo antigo (sem ciclo 1) também abre o ciclo 2
+       AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 1 AND r.status IN ('preparing', 'running'))
        AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 2) AND ${live}
      ORDER BY 7, 6 LIMIT 5`, [site.id, [...AB_TRIGGERS]]);
   for (const c of cands) {
@@ -480,12 +481,16 @@ async function lpTestsSetup(site: Site, budget: { left: number }) {
 
 /** Fim do experimento de uma LP nova: ciclo 1 com o fim do teste de uma semana; ciclo 2 com vencedora confiante após minDays, ou em maxDays. */
 async function lpRunDue(run: RunRow, d: Awaited<ReturnType<typeof testDefaults>>): Promise<boolean> {
+  const days = run.started_at ? Math.floor((Date.now() - Date.parse(run.started_at)) / 86_400_000) : 0;
   if (run.cycle === 1) {
+    // 0.18.83 · ciclo 1 dura lpAbDays (padrão 10) do início do experimento, mesmo com a LP já aprovada; LP descartada,
+    // expirada ou cancelada encerra antes; experimento que não saiu do preparo desiste quando o teste da LP acaba
     const t = await one<{ status: string }>(`SELECT status FROM arb_lp_tests WHERE id = $1`, [run.lp_test_id]);
-    return !t || t.status !== 'testing';
+    if (!t || ['discarded', 'expired', 'cancelled'].includes(t.status)) return true;
+    if (!run.started_at) return t.status !== 'testing';
+    return days >= d.lpAbDays;
   }
   if (!run.started_at) return false;
-  const days = Math.floor((Date.now() - Date.parse(run.started_at)) / 86_400_000);
   if (days >= d.maxDays) return true;
   const best = Math.max(0, ...Object.values(run.results ?? {}).map((x) => x.probBest ?? 0));
   return days >= d.minDays && best >= d.minConfidence;

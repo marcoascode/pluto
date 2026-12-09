@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.18.83
+- **Agência · A/B das LPs: ciclo 1 de 10 dias e ciclo 2 para as LPs já aprovadas**.
+  - **Ciclo 1:** dura 10 dias a contar do início do experimento, e não mais só a semana do teste da LP. Ele segue mesmo depois que a LP é aprovada no 7º dia. Se a LP for descartada, expirar ou for cancelada, o ciclo 1 encerra antes. O novo parâmetro `test.lpAbDays` (de 3 a 28, padrão 10) define essa duração.
+  - **Ciclo 2:** as LPs aprovadas no modelo antigo, que nunca tiveram ciclo 1, passam a abrir o ciclo 2 com 8 versões. As LPs novas abrem o ciclo 2 quando o ciclo 1 termina.
+
 ## 0.18.82
 - **Agência · testes de LP em andamento passam para o modelo novo**. As LPs que já estavam em teste no modelo de 5 páginas passam a usar o A/B da Publeno.
   - **Páginas que continuam:** só a LP original e a página do Elemento próprio. As duas seguem com campanha, e o relançamento segue a regra de uma campanha por página.
