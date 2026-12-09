@@ -19,6 +19,7 @@
  */
 import { q } from '../db.js';
 import type { PreLike, TrackerResolve } from './tracker.js';
+import { PUBLENO_PUSH_CAMPAIGN, PUBLENO_PUSH_SOURCE } from './metrics.js';
 
 export const SHARE_REASON = 'tracker_share';
 type M = PreLike['v'];
@@ -124,7 +125,8 @@ export function shareFromRows<P extends PreLike>(pre: P[], cells: ShareCell[], u
   const who = (src: string) => {
     if (resolved.has(src)) return resolved.get(src)!;
     const [c, ct, s] = src.split('\u0001');
-    const ret = s && isRetention(s) && !c ? normSource(s) : null;
+    // 0.18.85 · push da Publeno enviado pelo Pluto (utm_campaign=push-<id>) também é retenção
+    const ret = PUBLENO_PUSH_CAMPAIGN.test(c) ? (s && isRetention(s) ? normSource(s) : PUBLENO_PUSH_SOURCE) : s && isRetention(s) && !c ? normSource(s) : null;
     const r = ret ? { retention: ret } : resolve(c, ct, s);
     resolved.set(src, r); return r;
   };

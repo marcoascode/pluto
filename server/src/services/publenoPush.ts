@@ -12,6 +12,7 @@
  */
 import { one, q } from '../db.js';
 import { HttpError } from '../lib/http.js';
+import { PUBLENO_PUSH_SOURCE } from './metrics.js';
 import { normHost } from './sync/common.js';
 import { publenoWriteTool } from './sync/publenoMcp.js';
 
@@ -31,7 +32,7 @@ const sameHost = (a: string, b: string) => { const x = normHost(a), y = normHost
 export function withPushUtm(link: string, pushId: string): string {
   const u = new URL(link);
   const set = (k: string, v: string) => { if (!u.searchParams.has(k)) u.searchParams.set(k, v); };
-  set('utm_source', 'publeno_push'); set('utm_medium', 'push'); set('utm_campaign', `push-${pushId}`);
+  set('utm_source', PUBLENO_PUSH_SOURCE); set('utm_medium', 'push'); set('utm_campaign', `push-${pushId}`);
   return u.toString();
 }
 

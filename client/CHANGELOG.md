@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.85
+- **Web push da Publeno como origem própria nas telas**. A receita das visitas que chegam pelos pushes enviados pelo Pluto passa a contar como **Retenção · Push**, e não mais como "sem campanha".
+  - **Tela URLs:** nova origem **Push · Publeno** no filtro e nas linhas.
+  - **Cards e métricas:** a receita entra em *Retenção* e *Retenção Push*.
+  - **Como é reconhecido:** pelo `utm_campaign=push-<id>` que o Pluto acrescenta ao link do push, ou pelo `utm_source` de retenção, se a Publeno passar a enviá-lo. Vale nos três caminhos de atribuição: o sync da Publeno, o do Ad Manager (com utm_campaign como dimensão personalizada) e a estimativa pelo rastreador do Pluto.
+  - Esses pushes não aparecem mais como "Campanha não localizada" nos problemas de rastreamento.
+  - A mensagem da sincronização da Publeno mostra a receita do push no período.
+  - Vale para os dados sincronizados a partir desta versão. Para refazer dias passados, rode o reprocesso do domínio.
+
 ## 0.18.84
 - **Integrações → Publeno · Web push pela API**. Novo card **Web push** na tela da Publeno para enviar ou agendar notificações aos inscritos de push dos sites (ferramenta `create_push` do MCP da Publeno).
   - **Quem envia:** só o SuperAdmin. Admin vê o histórico. Antes de enviar, uma confirmação mostra o push e os domínios: o envio é real e não pode ser desfeito.
