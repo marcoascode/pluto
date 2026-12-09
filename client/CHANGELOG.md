@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.87
+- **Agência · Redator de push: links fora das categorias que expiram e instruções do revisor obedecidas**.
+  - **Instruções para a IA:** o campo da geração (antes "Observações") era tratado pela IA como informação, não como instrução, e por isso era ignorado. Agora a IA segue o que está escrito, menos o que contrariar as regras de honestidade.
+  - **Links que o push não usa:** nova lista por site na aba Web push (ex.: `united-states`). Cada item é o slug de uma categoria do WordPress ou um trecho do caminho.
+  - **Com o WordPress do site cadastrado:** a IA só recebe páginas e posts publicados fora dessas categorias e das subcategorias delas, consultadas pela REST API. Isso vale também para posts cujo link não mostra a categoria.
+  - **Sem o WordPress:** só são bloqueados os links com o trecho no caminho, e a justificativa da IA avisa disso.
+  - **Trava no código:** link fora da lista entregue à IA, ou bloqueado, é trocado pela página de referência.
+  - **Avisos:** rascunhos já salvos com link bloqueado passam a mostrar um aviso.
+  - **Migration 064:** coluna `arb_sites.push_link_exclusions`.
+
 ## 0.18.86
 - **Agência · aba Web push no site: Fluxos de Boas-vindas e Opt-in personalizado para publicar à mão na Publeno**. A API da Publeno só envia pushes avulsos. Esses dois recursos do painel (Publeno → Web push) seguem o fluxo manual que o bloco rewarded tinha antes da API: rascunho, roteiro para copiar e confirmação de publicado.
   - **Rascunho:** em branco ou gerado pela IA (agente **Redator de push**, com a chave do Claude do site, o teto mensal e o custo em Despesas de API). A IA lê uma página do site (por padrão a inicial) e escreve no idioma do site.
