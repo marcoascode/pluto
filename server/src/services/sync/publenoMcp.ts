@@ -15,9 +15,11 @@ import { normHost } from './common.js';
 import { SyncError } from './http.js';
 
 const url = () => `${config.api.publeno}/api/mcp`;
-const READ_ONLY = new Set(['journey_domains', 'journey_overview', 'journey_articles', 'journey_article', 'list_domains', 'list_ad_blocks']);
+const READ_ONLY = new Set(['journey_domains', 'journey_overview', 'journey_articles', 'journey_article', 'list_domains', 'list_ad_blocks', 'get_ab_test', 'list_ab_tests']);
 /** 0.18.77 · ferramentas que gravam liberadas para o servidor (chamadas só por publenoWriteTool, com dry_run=false). */
-const WRITE = new Set(['upsert_ad_block']);
+const WRITE = new Set(['upsert_ad_block', 'set_ab_test_status', 'apply_ab_test_winner']);
+/** 0.18.79 · grava só um rascunho de teste A/B (nada muda no site até o start): não tem dry_run. */
+const WRITE_NO_DRY_RUN = new Set(['create_ab_test']);
 
 function parseBody(text: string): any {
   const t = text.trim();
@@ -55,6 +57,7 @@ export async function publenoTool<T = unknown>(name: string, args: Record<string
  * Publeno simulam por padrão (dry_run=true); aqui o dry_run=false vai explícito, porque quem chama já decidiu gravar.
  */
 export async function publenoWriteTool<T = unknown>(name: string, args: Record<string, unknown>): Promise<T> {
+  if (WRITE_NO_DRY_RUN.has(name)) return callTool<T>(name, args);
   if (!WRITE.has(name)) throw new Error(`Ferramenta de escrita da Publeno não liberada para o servidor: ${name}`);
   return callTool<T>(name, { ...args, dry_run: false });
 }

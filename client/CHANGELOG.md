@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.18.80
+- **Agência · A/B do rewarded com até 8 versões por LP**. O experimento de cada LP no A/B da Publeno passa a usar o máximo de versões que ela aceita, e não só a troca de formato.
+  - **As versões:** o bloco atual (controle), o outro formato (quiz × card) e versões geradas pela IA. Cada versão da IA muda de propósito uma ou duas dimensões, e juntas cobrem o máximo delas:
+    - **Quiz:** copy (ângulo do texto), cores do botão e estrutura (1, 2 ou 3 perguntas).
+    - **Card:** copy, cores (botão, título, descrição e fundo), posição (recuo e trava de rolagem) e ícone.
+  - **Divisão:** as vagas são divididas entre os dois formatos. Versões iguais ao controle ou repetidas são descartadas. O X de fechar continua sempre visível.
+  - **Decisão em duas camadas:** o **formato** vencedor é decidido somando as versões de cada formato em todas as LPs, com as travas do teste e a confiança da Publeno, e vira o gatilho padrão das LPs novas. Em cada LP é aplicada a **melhor versão** do formato vencedor. Teste inconclusivo no prazo: a LP só troca de versão se a Publeno tiver nela um vencedor com a confiança mínima.
+  - **No Pluto:** só a versão aplicada vira bloco. No mesmo formato, a configuração do bloco da LP é atualizada. Na troca de formato, o bloco do outro formato assume o bloco da Publeno.
+  - **Blocos travados por LP:** enquanto a LP está em experimento, todos os blocos dela ficam travados.
+  - **Tela Testes de gatilho:** cada experimento abre a lista das versões, com o que cada uma muda, as sessões, a receita por mil sessões e a chance de ser a melhor.
+  - **Modo manual por padrão:** o parâmetro `test.publenoAb` passa a valer `"manual"` quando não é informado. O A/B automático só liga com `"auto"` explícito.
+  - **Parâmetro novo:** `test.armsPerLp`, de 2 a 8 (padrão 8), define o número de versões por LP.
+
+## 0.18.79
+- **Agência · testes de gatilho do rewarded no A/B da Publeno, automáticos**. O teste de gatilho (quiz × card) deixa de depender de resultados lançados à mão: roda no A/B da Publeno pela API, e quem decide é o Pluto.
+  - **Criação:** o agente cria sozinho um teste para cada site que tem LP com bloco ligado na Publeno, nenhum gatilho decidido (do site ou do nicho) e nenhum teste anterior. Teste planejado com o A/B da Publeno começa sozinho.
+  - **Um experimento por LP:** o bloco ligado na LP é o controle; o bloco do outro gatilho da mesma LP (gerado pela IA quando falta) entra como versão. O Pluto cria o experimento "Textos e formato do rewarded" na Publeno, com decisão manual, e o inicia. LPs em teste de LP de uma semana ficam de fora. Até 2 LPs novas por site a cada execução.
+  - **Resultados automáticos:** a cada hora, o Pluto lê na Publeno as sessões, a receita total, os pageviews e os rewards de cada versão, além da chance de cada uma ser a melhor. As LPs são somadas no teste.
+  - **Decisão:** valem as travas do teste (dias, sessões por versão, vantagem mínima e páginas por sessão) e a nova trava **Confiança do A/B da Publeno** (padrão 95%, média das LPs ponderada pelas sessões). Com todas as travas cumpridas, o vencedor é aplicado na Publeno em cada LP e vira o gatilho padrão das LPs novas. Sem vencedor no **prazo máximo** (padrão 28 dias), o teste termina inconclusivo e cada LP mantém o gatilho atual.
+  - **No Pluto:** o bloco vencedor assume o bloco da Publeno e os outros são arquivados. Decidir ou cancelar o teste na tela também encerra os experimentos na Publeno. Experimento encerrado no painel da Publeno é acompanhado, incluindo o vencedor aplicado lá.
+  - **Blocos travados:** enquanto a LP está em experimento, os blocos dela não podem ser editados, refeitos, mudados de situação nem apagados. Eles ganham a marca **em teste A/B**. Para liberar, cancele o teste.
+  - **Elemento próprio fica fora:** a Publeno não troca esse gatilho numa versão, porque o botão depende do HTML da LP. Os testes com ele continuam com os resultados lançados à mão.
+  - **Na tela Testes de gatilho:** cada teste mostra os experimentos por LP (número na Publeno, situação, erro e sessões), a chance de cada versão ser a melhor e o prazo máximo. Os testes automáticos não aceitam resultados lançados à mão.
+  - **Falhas:** cada falha aparece na Atividade dos agentes. Depois de 5 tentativas sem conseguir iniciar um experimento, quem cadastrou o site recebe o aviso.
+  - **Parâmetros novos** em `test`, na Skill do Configurador do rewarded: `publenoAb` (`"auto"` ou `"manual"`, o fluxo antigo; padrão `"manual"` desde 0.18.80), `maxDays` e `minConfidence`. O modo automático também exige `publenoSync` em `"auto"`. Só o SuperAdmin altera.
+
+## 0.18.78
+- **Agência · LP sem imagem destacada**. A LP é publicada como página do WordPress, e não como post. Por isso, deixa de ganhar imagem destacada.
+  - **Imagem só quando enriquece:** o **Redator** decide se uma imagem no corpo da LP acrescenta algo concreto ao tema, como o ambiente de trabalho, o equipamento ou a rotina do cargo. Se for só decorativa ou genérica, a LP sai sem imagem. Na dúvida, sem imagem. O Editor/QA pode ajustar ou tirar a imagem pedida.
+  - **Onde entra:** logo depois da introdução, em largura total e com texto alternativo no idioma do site. A imagem é gerada em memória pelo provedor de imagem do site e enviada à Mídia do WordPress. As páginas das variantes do teste levam a mesma imagem.
+  - **Sem provedor de imagem no site, ou se a geração falhar:** a LP é publicada sem a imagem, e o motivo da falha aparece na Atividade dos agentes.
+  - O **Estrategista de oferta** deixa de pedir a imagem. As LPs que já estavam aguardando publicação saem sem imagem.
+  - As bases padrão das Skills **Redator** e **Publicador WordPress** foram atualizadas: a do Publicador também passa a dizer que os blocos rewarded são ligados na Publeno pela API. Bases que não foram editadas são atualizadas sozinhas.
+
 ## 0.18.77
 - **Agência · blocos rewarded enviados à Publeno pela API**. A Publeno passou a aceitar a criação e a edição dos blocos de anúncio pela API. Com isso, os blocos das LPs deixam de ser copiados à mão no painel.
   - **Variantes das LPs em teste:** assim que a página e o bloco de cada variante ficam prontos, o Pluto cria o bloco na Publeno ligado, com "Apenas Páginas" no caminho da variante. O bloco passa a **Ativo na Publeno** sozinho, e a variante já pode receber campanha. O site recebe o bloco em cerca de 1 minuto.

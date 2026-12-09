@@ -9,8 +9,9 @@
  *              a geral, ou uma categoria real do WordPress) →
  *              Redator (LP em partes: introdução, vantagens, seções, passos, FAQ) → Editor/QA (checklist; corrige uma
  *              vez) → o Pluto monta o layout (lpLayout.ts). A LP espera a revisão humana.
- *  Publicar  → (rota, SuperAdmin) imagem destacada gerada pelo provedor do site e enviada da memória ao WordPress, LP
- *              publicada como PÁGINA (0.18.63; antes era post) pela REST API, e abre o teste de uma semana da LP
+ *  Publicar  → (rota, SuperAdmin) LP publicada como PÁGINA (0.18.63; antes era post) pela REST API, sem imagem
+ *              destacada (0.18.78): quando o Redator pede uma imagem para enriquecer o conteúdo, ela é gerada pelo
+ *              provedor do site, enviada da memória ao WordPress e entra no corpo da LP. Abre o teste de uma semana da LP
  *              (lpTests.ts) com uma variante por gatilho rewarded.
  *  Variantes → (0.18.63, a cada execução, antes da fila) cria a página de cada variante (mesmo conteúdo, caminho próprio)
  *              e o Configurador do rewarded gera o bloco dela (quiz de 1/2/3 perguntas, card ou elemento próprio, com
@@ -30,8 +31,9 @@ import { generateImage } from './agencyMediaBuyer.js';
 import { checkBlock, lpOf, type OwnConfig } from './rewardedBlock.js';
 import { generateBlock } from './rewardedBlockAi.js';
 import { MAX_SYNC_ATTEMPTS, publenoSyncMode, syncSiteBlocks } from './publenoRewarded.js';
+import { syncSiteTriggerTests } from './rewardedAbTests.js';
 import { applyCta, ctaButton, normCta, type CtaStyle } from './lpCta.js';
-import { lpCss, lpWords, renderLp, type LpContent } from './lpLayout.js';
+import { insertLpImage, lpCss, lpWords, renderLp, type LpContent } from './lpLayout.js';
 import { createLpTest, variantLabel, variantSlug } from './lpTests.js';
 import type { OrchestratorParams } from './agencyOrchestrator.js';
 import { ctx as googleAdsCtx, gaql } from './sync/googleAds.js';
@@ -147,7 +149,9 @@ async function runSite(site: AgentSite): Promise<string> {
   const prepared = [published, await prepareVariants(site).catch((e) => { console.error('[agency.content] variantes', errText(e)); return ''; }),
     await variantsHousekeeping(site).catch((e) => { console.error('[agency.content] variantes (SEO e limpeza)', errText(e)); return ''; }),
     // 0.18.77 · liga na Publeno os blocos prontos e desliga os arquivados (depois da preparação e da limpeza da mesma rodada)
-    await syncSiteBlocks(site).catch((e) => { console.error('[agency.content] blocos na Publeno', errText(e)); return ''; })].filter(Boolean).join('; ');
+    await syncSiteBlocks(site).catch((e) => { console.error('[agency.content] blocos na Publeno', errText(e)); return ''; }),
+    // 0.18.79 · testes de gatilho do rewarded no A/B da Publeno: cria, inicia, lê, decide e aplica
+    await syncSiteTriggerTests(site).catch((e) => { console.error('[agency.content] testes de gatilho', errText(e)); return ''; })].filter(Boolean).join('; ');
   // 0.18.74: várias tarefas por execução (pauta → LP na mesma rodada), até 3 tarefas ou ~8 min, para a LP sair logo após a pauta
   const done: string[] = [];
   const started = Date.now();
@@ -329,7 +333,7 @@ async function research(site: AgentSite, task: Task): Promise<string> {
 
 const STRATEGY_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['promise', 'title', 'slug', 'metaDescription', 'categoryId', 'extraUrl', 'extraLabel', 'outline', 'angles', 'imagePrompt'],
+  required: ['promise', 'title', 'slug', 'metaDescription', 'categoryId', 'extraUrl', 'extraLabel', 'outline', 'angles'],
   properties: {
     promise: { type: 'string', description: 'A promessa da LP em uma frase, verificável na própria página (português).' },
     title: { type: 'string', description: 'Título da LP com a palavra-chave principal (até 65 caracteres), no idioma do site.' },
@@ -340,13 +344,12 @@ const STRATEGY_SCHEMA = {
     extraLabel: { type: 'string', description: 'Texto do link/botão para o "algo a mais", no idioma do site (até 40 caracteres).' },
     outline: { type: 'array', items: { type: 'string' }, description: 'Seções (H2) da LP, no idioma do site.' },
     angles: { type: 'array', items: { type: 'string' }, description: '3 a 5 ângulos de anúncio coerentes com a LP (português).' },
-    imagePrompt: { type: 'string', description: 'Imagem destacada em inglês: cena fotográfica realista, sem texto, logos ou pessoas famosas.' },
   },
 };
 /** 0.18.63 · a LP em partes: o Pluto monta o layout (vantagens em cartões, passos numerados, FAQ em sanfona). */
 const LP_SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['intro', 'highlightsTitle', 'highlights', 'sections', 'stepsTitle', 'steps', 'faqTitle', 'faq', 'closing'],
+  required: ['intro', 'highlightsTitle', 'highlights', 'sections', 'stepsTitle', 'steps', 'faqTitle', 'faq', 'closing', 'image'],
   properties: {
     intro: { type: 'string', description: 'Introdução em HTML simples (1 ou 2 parágrafos <p>) que confirma a promessa do anúncio logo de cara.' },
     highlightsTitle: { type: 'string', description: 'Título (H2) da lista de vantagens/destaques.' },
@@ -365,6 +368,12 @@ const LP_SCHEMA = {
       type: 'object', additionalProperties: false, required: ['question', 'answer'],
       properties: { question: { type: 'string' }, answer: { type: 'string', description: 'Resposta direta em 1 a 3 frases, sem HTML.' } } } },
     closing: { type: 'string', description: 'Fechamento em HTML simples (1 parágrafo <p>) que prepara o clique no "algo a mais".' },
+    image: { type: 'object', additionalProperties: false, required: ['prompt', 'alt'],
+      description: 'Imagem no corpo da LP (entra logo depois da introdução). A LP é uma página: não existe imagem destacada. Peça uma imagem só se ela enriquecer o conteúdo (ex.: mostra o ambiente de trabalho, o equipamento ou a rotina do cargo); se não acrescentar nada, deixe prompt e alt vazios.',
+      properties: {
+        prompt: { type: 'string', description: 'Em inglês: cena fotográfica realista e específica do tema, sem texto, letras, logos ou pessoas famosas. Vazio = sem imagem.' },
+        alt: { type: 'string', description: 'Texto alternativo da imagem no idioma do site (até 120 caracteres), descrevendo a cena. Vazio quando não há imagem.' },
+      } },
   },
 };
 const EDITOR_SCHEMA = {
@@ -375,6 +384,8 @@ const EDITOR_SCHEMA = {
     lp: { ...LP_SCHEMA, description: 'A LP final: a original se aprovada, ou a versão corrigida, completa.' },
   },
 };
+/** 0.18.78 · a LP é página (sem imagem destacada): a imagem é opcional e vai no corpo, a critério do Redator. */
+const LP_IMAGE_RULE = 'Imagem: a LP é uma página do WordPress e não tem imagem destacada. Decida se uma imagem no corpo (logo depois da introdução) enriquece o conteúdo: ela deve mostrar algo concreto e útil do tema (o ambiente de trabalho, o equipamento, a rotina do cargo). Se for só decorativa ou genérica, não peça imagem (prompt e alt vazios). Na dúvida, sem imagem.';
 const LP_FORMAT = 'A LP é uma página moderna e escaneável: introdução curta, lista de vantagens em cartões, seções com parágrafos curtos, passo a passo numerado, perguntas frequentes em sanfona e fechamento. O Pluto monta o layout a partir das partes do JSON: não escreva estilos nem o título principal (H1).';
 
 /** Só marcação de texto: tira script/style/iframe/form, atributos on* e javascript:. */
@@ -428,7 +439,7 @@ async function writeLp(site: AgentSite, task: Task): Promise<string> {
   const ctxText = `<site>${site.hostname} · nicho ${site.niche} · país ${p.country}</site>\nPalavra-chave principal: "${p.keyword}" (${p.searches ?? '?'} buscas/mês, lance de topo até ${p.bidHigh ?? '?'} ${p.currency ?? ''})`
     + (p.notes ? `\n<observacoes>\n${String(p.notes).slice(0, 1500)}\n</observacoes>` : '');
 
-  const st = await claudeJson<{ promise: string; title: string; slug: string; metaDescription: string; categoryId: number | null; extraUrl: string; extraLabel: string; outline: string[]; angles: string[]; imagePrompt: string }>(
+  const st = await claudeJson<{ promise: string; title: string; slug: string; metaDescription: string; categoryId: number | null; extraUrl: string; extraLabel: string; outline: string[]; angles: string[] }>(
     site, 'Estrategista de oferta', `Estratégia da LP "${p.keyword}" · tarefa #${task.id}`,
     [await skillText('offer-strategy'), '\n# Tarefa', `Defina a estratégia de uma LP nova para a palavra-chave abaixo, escrita em ${lang}. Responda só com o JSON pedido.`,
       extraRule(site), DATA_NOTE].join('\n'),
@@ -446,8 +457,9 @@ async function writeLp(site: AgentSite, task: Task): Promise<string> {
   const draft = await claudeJson<LpContent>(site, 'Redator', `LP "${p.keyword}" · tarefa #${task.id}`,
     [await skillText('writer'), '\n# Tarefa', `Escreva a LP em ${lang}, entre ${minW} e ${maxW} palavras no total, nas partes do JSON pedido.`, LP_FORMAT,
       button
-        ? `Não escreva o botão final (o Pluto adiciona). No texto, cite o link <a href="${extraUrl}">${st.extraLabel}</a> no máximo uma vez, dentro de uma frase. Sem imagens, scripts, estilos ou formulários. Responda só com o JSON pedido.`
-        : `Inclua pelo menos uma chamada clara com o link <a href="${extraUrl}">${st.extraLabel}</a>. Sem imagens, scripts, estilos ou formulários. Responda só com o JSON pedido.`, DATA_NOTE].join('\n'),
+        ? `Não escreva o botão final (o Pluto adiciona). No texto, cite o link <a href="${extraUrl}">${st.extraLabel}</a> no máximo uma vez, dentro de uma frase. Sem <img>, scripts, estilos ou formulários no HTML.`
+        : `Inclua pelo menos uma chamada clara com o link <a href="${extraUrl}">${st.extraLabel}</a>. Sem <img>, scripts, estilos ou formulários no HTML.`,
+      LP_IMAGE_RULE, 'Responda só com o JSON pedido.', DATA_NOTE].join('\n'),
     brief, LP_SCHEMA, 14000);
   const qa = await claudeJson<{ approved: boolean; issues: string[]; lp: LpContent }>(site, 'Editor / QA', `Revisão da LP "${p.keyword}" · tarefa #${task.id}`,
     [await skillText('editor-qa'), '\n# Tarefa', `Revise a LP abaixo (em ${lang}, em partes no JSON) pelo checklist. Se algo falhar, devolva a versão corrigida completa em lp; se estiver tudo certo, devolva a original. Responda só com o JSON pedido.`,
@@ -455,6 +467,10 @@ async function writeLp(site: AgentSite, task: Task): Promise<string> {
     `${brief}\n<lp>\n${JSON.stringify(draft)}\n</lp>`, EDITOR_SCHEMA, 16000);
 
   const content = qa.lp?.sections?.length ? qa.lp : draft;
+  // 0.18.78: imagem do corpo a critério do Redator (o Editor pode ajustar ou tirar); vazio = sem imagem
+  const image = (qa.lp?.sections?.length ? qa.lp.image : draft.image) ?? draft.image;
+  const imagePrompt = image?.prompt?.trim() || null;
+  const imageAlt = imagePrompt ? (image?.alt?.trim() || st.title).slice(0, 200) : null;
   let html = renderLp(content, cta.color, sanitizeHtml);
   const wc = lpWords(html);
   // 0.18.52: botão do "algo a mais" no modelo e cor do site (no modelo "link", o link simples de antes)
@@ -462,10 +478,10 @@ async function writeLp(site: AgentSite, task: Task): Promise<string> {
   // 0.18.63: refinamentos do layout (o applyCta tira os <style> anteriores, então este entra depois)
   html = `<style>${lpCss()}</style>\n${html}`;
   await q(`UPDATE arb_lp_drafts SET status = 'rejected' WHERE task_id = $1 AND status = 'review'`, [task.id]);
-  await q(`INSERT INTO arb_lp_drafts (task_id, site_id, topic_id, keyword, title, slug, meta_description, promise, extra_url, extra_label, category_id, angles, image_prompt, html, qa)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+  await q(`INSERT INTO arb_lp_drafts (task_id, site_id, topic_id, keyword, title, slug, meta_description, promise, extra_url, extra_label, category_id, angles, image_prompt, html, qa, image_alt)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
     [task.id, site.id, p.topicId ?? null, p.keyword, st.title.slice(0, 200), slug, st.metaDescription.slice(0, 300), st.promise, extraUrl, st.extraLabel.slice(0, 80),
-      cat?.id ?? null, JSON.stringify(st.angles ?? []), st.imagePrompt, html, JSON.stringify({ approved: qa.approved, issues: qa.issues ?? [], words: wc })]);
+      cat?.id ?? null, JSON.stringify(st.angles ?? []), imagePrompt, html, JSON.stringify({ approved: qa.approved, issues: qa.issues ?? [], words: wc, image: !!imagePrompt }), imageAlt]);
 
   if (autoPublishOn(params)) {
     await q(`UPDATE arb_tasks SET status = 'review', updated_at = now() WHERE id = $1`, [task.id]);
@@ -507,29 +523,34 @@ export async function publishLp(taskId: string, userId: string | null): Promise<
     await agentEvent(t.site_id, 'content', 'error', `Não consegui publicar a LP da tarefa #${taskId}: ${msg}`);
   };
   const site = (await activeSites()).find((s) => s.id === t.site_id);
-  const d = await one<{ id: string; title: string; slug: string; keyword: string; meta_description: string; html: string; image_prompt: string | null; topic_id: string | null }>(
-    `SELECT id::text, title, slug, keyword, meta_description, html, image_prompt, topic_id::text FROM arb_lp_drafts WHERE task_id = $1 AND status = 'review' ORDER BY id DESC LIMIT 1`, [taskId]);
+  const d = await one<{ id: string; title: string; slug: string; keyword: string; meta_description: string; html: string; image_prompt: string | null; image_alt: string | null; topic_id: string | null }>(
+    `SELECT id::text, title, slug, keyword, meta_description, html, image_prompt, image_alt, topic_id::text FROM arb_lp_drafts WHERE task_id = $1 AND status = 'review' ORDER BY id DESC LIMIT 1`, [taskId]);
   if (!site || !d) { const m = !site ? 'o site não está em operação' : 'LP não encontrada'; await back(m); throw new HttpError(409, 'not_ready', m); }
   const hold = holdText(site.risk_holds);
   if (hold) { await back(`site travado pelo Guardião de risco: ${hold}`); throw new HttpError(409, 'risk_hold', `Site travado pelo Guardião de risco: ${hold}.`); }
 
   let post: WpItem;
   let media: number | undefined;
+  let html = d.html;
   try {
+    // 0.18.78: sem imagem destacada (a LP é página). Só a imagem do corpo, quando o Redator a pediu: gerada em memória,
+    // enviada à Mídia do WordPress e posta logo depois da introdução. Sem provedor de imagem no site, a LP sai sem ela.
     if (d.image_prompt && site.image_provider && site.image_api_key_enc) {
       try {
-        const img = await generateImage(site, `${d.image_prompt}\nPhotorealistic, natural light, no text, no letters, no logos, no watermarks. Wide 16:9.`, '16:9', `Imagem destacada da LP "${d.title}"`, 'Publicador WordPress');
-        const m = await wp<{ id: number }>(site, 'media', { method: 'POST', raw: { data: img, type: 'image/png', filename: `${d.slug}.png` } });
-        await wp(site, `media/${m.id}`, { method: 'POST', body: { alt_text: d.title } }).catch(() => {});
+        const alt = d.image_alt?.trim() || d.title;
+        const img = await generateImage(site, `${d.image_prompt}\nPhotorealistic, natural light, no text, no letters, no logos, no watermarks. Wide 16:9.`, '16:9', `Imagem do conteúdo da LP "${d.title}"`, 'Publicador WordPress');
+        const m = await wp<{ id: number; source_url?: string; media_details?: { width?: number; height?: number } }>(site, 'media', { method: 'POST', raw: { data: img, type: 'image/png', filename: `${d.slug}.png` } });
         media = m.id;
+        if (!m.source_url) throw new Error('o WordPress não devolveu o endereço da imagem');
+        await wp(site, `media/${m.id}`, { method: 'POST', body: { alt_text: alt } }).catch(() => {});
+        html = insertLpImage(d.html, { src: m.source_url, alt, width: m.media_details?.width, height: m.media_details?.height });
       } catch (e) {
-        await agentEvent(site.id, 'content', 'warn', `LP "${d.title}" publicada sem imagem destacada: ${errText(e)}`);
+        if (media) { await wp(site, `media/${media}?force=true`, { method: 'DELETE' }).catch(() => {}); media = undefined; }
+        await agentEvent(site.id, 'content', 'warn', `LP "${d.title}" publicada sem a imagem do conteúdo: ${errText(e)}`);
       }
     }
     // 0.18.63: página (não post): fica fora do blog, dos feeds e das categorias, como uma landing page
-    post = await wp<WpItem>(site, 'pages', { method: 'POST', body: {
-      title: d.title, slug: d.slug, content: d.html, status: 'publish', ...(media ? { featured_media: media } : {}),
-    } });
+    post = await wp<WpItem>(site, 'pages', { method: 'POST', body: { title: d.title, slug: d.slug, content: html, status: 'publish' } });
   } catch (e) {
     // imagem já enviada fica órfã na Mídia do WordPress: apaga (a próxima tentativa gera outra)
     if (media) await wp(site, `media/${media}?force=true`, { method: 'DELETE' }).catch(() => {});
@@ -537,6 +558,8 @@ export async function publishLp(taskId: string, userId: string | null): Promise<
     throw new HttpError(502, 'wp_failed', `Não consegui publicar no WordPress: ${m}`);
   }
 
+  // as variantes copiam o HTML do rascunho: grava a versão com a imagem do corpo antes de abrir o teste
+  if (html !== d.html) await q(`UPDATE arb_lp_drafts SET html = $2 WHERE id = $1`, [d.id, html]);
   // 0.18.63: teste de uma semana da LP, com uma variante por gatilho; páginas e blocos das variantes saem no job agency.content
   let lpTestId: string | null = null, variants = 0, testError: string | null = null;
   try {
@@ -548,7 +571,8 @@ export async function publishLp(taskId: string, userId: string | null): Promise<
     testError = e instanceof HttpError || e instanceof SyncError ? e.message : errText(e);
   }
 
-  await q(`UPDATE arb_lp_drafts SET status = 'published', wp_post_id = $2, wp_url = $3 WHERE id = $1`, [d.id, post.id, post.link]);
+  // o HTML com a imagem do corpo fica no rascunho: as páginas das variantes copiam este HTML
+  await q(`UPDATE arb_lp_drafts SET status = 'published', wp_post_id = $2, wp_url = $3, html = $4 WHERE id = $1`, [d.id, post.id, post.link, html]);
   if (d.topic_id) await q(`UPDATE arb_topics SET status = 'written' WHERE id = $1`, [d.topic_id]);
   const result: LpPublishResult = { url: post.link, wpPageId: post.id, lpTestId, variants, testError };
   await q(`UPDATE arb_tasks SET status = 'done', result = $2, error = NULL, updated_at = now(), finished_at = now() WHERE id = $1`, [taskId, JSON.stringify(result)]);
@@ -772,10 +796,8 @@ async function prepareVariants(site: AgentSite): Promise<string> {
       if (!url || !pageId) {
         if (!v.html) throw new Error('o texto da LP não foi encontrado');
         const baseSlug = v.base_path.replace(/^\/+|\/+$/g, '').split('/').pop() || `lp-${v.test_id}`;
-        const base = v.base_page_id ? await wp<{ featured_media?: number }>(site, `pages/${v.base_page_id}?_fields=featured_media`).catch(() => null) : null;
-        const page = await wp<WpItem>(site, 'pages', { method: 'POST', body: {
-          title: v.title, slug: variantSlug(baseSlug, v.seq), content: v.html, status: 'publish', ...(base?.featured_media ? { featured_media: base.featured_media } : {}),
-        } });
+        // 0.18.78: sem imagem destacada; a imagem do corpo, se houver, já está no HTML da LP
+        const page = await wp<WpItem>(site, 'pages', { method: 'POST', body: { title: v.title, slug: variantSlug(baseSlug, v.seq), content: v.html, status: 'publish' } });
         const lp = lpOf(page.link, site.hostname);
         url = lp.url; path = lp.path; pageId = page.id;
         await q(`UPDATE arb_lp_variants SET lp_url = $2, lp_path = $3, wp_page_id = $4, updated_at = now() WHERE id = $1`, [v.id, url, path, pageId]);

@@ -184,8 +184,29 @@ O Redator escreve a LP em partes e o Pluto monta o layout. Partes:
 - Escaneável no celular: frases e parágrafos curtos, listas, nada de paredes de texto.
 - Palavras-chave de alto valor usadas de forma natural; sem repetição artificial.
 - Não citar números (salários, estatísticas) sem fonte confiável.
+## Imagem
+- A LP é uma página do WordPress: não tem imagem destacada.
+- Imagem no corpo (logo depois da introdução) só quando enriquece o conteúdo: mostra algo concreto e útil do tema
+  (o ambiente de trabalho, o equipamento, a rotina do cargo). Imagem decorativa ou genérica não entra; na dúvida, sem imagem.
+- Quando houver: cena fotográfica realista, sem texto, letras, logos ou pessoas famosas, com texto alternativo no idioma
+  do site. O Pluto gera a imagem em memória e a envia ao WordPress.
 ${COMMON}`,
     previousBases: [`# Redação de LP e artigos
+## Formato da LP (página do WordPress, layout moderno)
+O Redator escreve a LP em partes e o Pluto monta o layout. Partes:
+1. Introdução curta que confirma a promessa do anúncio logo de cara (o título com a palavra-chave é o H1 da página).
+2. Lista de vantagens/destaques (4 a 6 itens com emoji, título curto e uma frase), em cartões.
+3. Seções úteis (o que faz, salário, requisitos, como começar, perspectivas), com parágrafos curtos e dados verificáveis.
+4. Passo a passo numerado (quando o tema tiver).
+5. Perguntas frequentes (4 a 6), em sanfona.
+6. Fechamento que prepara o clique no "algo a mais" (o Pluto põe o botão).
+## Regras
+- Escrever nativamente no idioma do site (inglês ou espanhol), sem tradução literal.
+- Conteúdo original e útil: nada de texto genérico em massa (política de "scaled content abuse" do Google).
+- Escaneável no celular: frases e parágrafos curtos, listas, nada de paredes de texto.
+- Palavras-chave de alto valor usadas de forma natural; sem repetição artificial.
+- Não citar números (salários, estatísticas) sem fonte confiável.
+${COMMON}`, `# Redação de LP e artigos
 ## Estrutura da LP (guia de uma página)
 1. Título com a palavra-chave principal e a promessa do anúncio.
 2. Introdução curta que confirma a promessa.
@@ -217,6 +238,27 @@ ${COMMON}`,
 ## Quando publicar
 - Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
   do Redator): logo após a LP, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta →
+  elemento próprio → quiz de 2 → elemento customizado → quiz de 3), e os blocos são ligados na Publeno pela API
+  (no envio manual, uma pessoa copia e ativa os blocos no painel no mesmo dia). LP escrita fora da janela espera o próximo início.
+## Como publicar
+- REST API do site com o usuário "pluto-agent" e a Application Password do cadastro.
+- LP publicada como PÁGINA (não post): fora do blog, dos feeds e das categorias. Título de SEO; sem imagem destacada.
+  Quando o Redator pede uma imagem para enriquecer o conteúdo, ela é gerada em memória, enviada à Mídia do WordPress
+  e entra no corpo da LP, logo depois da introdução.
+- Teste de LP: uma página por variante (mesmo conteúdo, caminho próprio "/v{n}-{slug}/"), cada uma com o seu bloco
+  rewarded; no Elemento próprio, o botão swp-run-rewarded vai na página da variante.
+- As variantes 2 em diante levam noindex e canonical para a LP original (pelo plugin "Sepe noindex/canonical pages";
+  sem ele, pelo Rank Math ou Yoast do site; conferidos no HTML público). No fim do teste, as variantes sem campanha ativa voltam a rascunho e os blocos delas são arquivados;
+  a LP original continua no ar. Teste reiniciado republica as variantes.
+- Links internos para o "algo a mais" (ex.: categoria de vagas da área).
+## Regras
+- Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
+- Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
+${COMMON}`,
+    previousBases: [`# Publicação no WordPress
+## Quando publicar
+- Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
+  do Redator): logo após a LP, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta →
   elemento próprio → quiz de 2 → elemento customizado → quiz de 3), e uma pessoa ainda precisa copiar e ativar os
   blocos no painel da Publeno no mesmo dia. LP escrita fora da janela espera o próximo início.
 ## Como publicar
@@ -232,8 +274,7 @@ ${COMMON}`,
 ## Regras
 - Não alterar tema, plugins, blocos de anúncio nem páginas institucionais.
 - Os blocos de anúncio, key-values, rewarded e CMP vêm dos scripts da Publeno via GTM: não inserir nada disso.
-${COMMON}`,
-    previousBases: [`# Publicação no WordPress
+${COMMON}`, `# Publicação no WordPress
 ## Quando publicar
 - Publicação automática, depois do Editor/QA, só entre 08:00 e 21:00 (fuso do Pluto; parâmetros publishFrom/publishTo
   do Redator): logo após a LP, o Pluto gera as variantes e os blocos rewarded na ordem padrão (quiz de 1 pergunta →
