@@ -45,6 +45,14 @@ export const variantLabel = (trigger: Trigger, questions: number | null) =>
 /** Slug da variante no WordPress (a 1ª é a própria LP). */
 export const variantSlug = (slug: string, seq: number) => (seq === 1 ? slug : `v${seq}-${slug}`.slice(0, 90));
 
+/**
+ * 0.18.82 · Página antiga do teste de LP (modelo de 5 páginas, até a 0.18.80): nem a LP original (seq 1) nem a primeira
+ * página do Elemento próprio. Ela não recebe campanha nova, volta a rascunho quando fica sem campanha ativa e o bloco dela
+ * vira versão do A/B da LP original (ciclo 1). Use com a variante no alias "v".
+ */
+export const LEGACY_VARIANT_SQL = `(v.seq > 1 AND NOT (v.trigger = 'element_custom_user' AND v.seq = (SELECT min(w.seq) FROM arb_lp_variants w
+  WHERE w.test_id = v.test_id AND w.trigger = 'element_custom_user')))`;
+
 /** Dia da semana (0 = domingo) de uma data ISO. */
 export const weekday = (iso: string) => new Date(`${iso}T12:00:00Z`).getUTCDay();
 

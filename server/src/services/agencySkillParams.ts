@@ -157,6 +157,7 @@ const rewardedQuiz = z.object({
     armsPerLp: int(2, 8),
     /** 0.18.81 · versões do A/B no teste de LP de uma semana (ciclo 1) */
     lpArms: int(2, 8),
+    lpAbDays: int(3, 28),
   }).partial().strict(),
   /** 0.18.81 · página só do Elemento próprio no teste de LP */
   lpOwnElementPage: z.boolean(),
@@ -238,7 +239,7 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'variantSequence', type: '[…]', description: 'Ignorado desde 0.18.81: o teste de LP usa o A/B da Publeno na própria LP (quiz × card e versões) em vez de uma página por gatilho.' },
     { key: 'lpOwnElementPage', type: 'true | false', description: 'Teste de LP: true (padrão) = além da LP com o A/B da Publeno, uma segunda página só com o Elemento próprio (o A/B não troca esse gatilho), com campanha própria; false = só a LP.' },
 
-    { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct", "maxDays": 1-90, "minConfidence": 0.8-0.99, "publenoAb": "auto" | "manual", "lpArms": 2-8, "armsPerLp": 2-8 }', description: 'A/B do rewarded na Publeno. Teste de LP nova (sempre, com publenoSync "auto"): a LP ganha um experimento com lpArms versões (padrão 4: o bloco atual, o outro formato e uma versão da IA de cada formato); no fim da janela de 7 dias é aplicada a versão com chance de ser a melhor ≥ minConfidence (padrão 0.95), senão fica o bloco atual; LP aprovada abre o ciclo 2 com armsPerLp versões (padrão 8; variam copy, cores, estrutura do quiz, posição do card e ícone), encerrado quando uma versão chega à confiança depois de minDays dias (padrão 7) ou em maxDays (padrão 28). Testes de gatilho por nicho/site: publenoAb "manual" (padrão) = resultados lançados à mão; "auto" = o agente cria um teste por site sem gatilho decidido, roda as LPs no A/B com armsPerLp versões e decide o formato pelas travas (minDays, minSessionsPerArm, minLiftPct, maxPagesPerSessionDropPct) mais a confiança da Publeno.' },
+    { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct", "maxDays": 1-90, "minConfidence": 0.8-0.99, "publenoAb": "auto" | "manual", "lpArms": 2-8, "lpAbDays": 3-28, "armsPerLp": 2-8 }', description: 'A/B do rewarded na Publeno. Teste de LP nova (sempre, com publenoSync "auto"): a LP ganha um experimento com lpArms versões (padrão 4: o bloco atual, o outro formato e uma versão da IA de cada formato); após lpAbDays dias do início do experimento (padrão 10; segue mesmo com a LP já aprovada e encerra antes se ela for descartada) é aplicada a versão com chance de ser a melhor ≥ minConfidence (padrão 0.95), senão fica o bloco atual; LP aprovada (inclusive no modelo antigo, sem ciclo 1) abre, depois do ciclo 1, o ciclo 2 com armsPerLp versões (padrão 8; variam copy, cores, estrutura do quiz, posição do card e ícone), encerrado quando uma versão chega à confiança depois de minDays dias (padrão 7) ou em maxDays (padrão 28). Testes de gatilho por nicho/site: publenoAb "manual" (padrão) = resultados lançados à mão; "auto" = o agente cria um teste por site sem gatilho decidido, roda as LPs no A/B com armsPerLp versões e decide o formato pelas travas (minDays, minSessionsPerArm, minLiftPct, maxPagesPerSessionDropPct) mais a confiança da Publeno.' },
 
 
   ],

@@ -32,6 +32,7 @@ import { agentEvent, notify } from './agencyAgents.js';
 import { pushBlock, publenoSyncMode } from './publenoRewarded.js';
 import { checkBlock, lpOf, parseConfig, toPublenoValues, TRIGGER_LABEL, type BlockConfig, type Trigger } from './rewardedBlock.js';
 import { generateBlock, generateVariants } from './rewardedBlockAi.js';
+import { LEGACY_VARIANT_SQL } from './lpTests.js';
 import { AB_TRIGGERS, evaluateTest, recordDecision, testDefaults, type ArmResult, type TestRow } from './rewardedTests.js';
 import { publenoDomainId, publenoTool, publenoWriteTool } from './sync/publenoMcp.js';
 
@@ -324,14 +325,33 @@ async function aggregate(testId: string, triggers: Trigger[]) {
  * estrutura, posição, ícone) divididas entre os formatos, até armsPerLp. O bloco do outro formato, se estiver ligado na
  * Publeno, é desligado (dois blocos na mesma página misturariam as versões).
  */
-async function prepareLp(site: { id: string; hostname: string }, triggers: Trigger[], ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number): Promise<RunArm[]> {
+async function prepareLp(site: { id: string; hostname: string }, triggers: Trigger[], ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number,
+  lpTestId: string | null = null): Promise<RunArm[]> {
   const lp = lpOf(ctrl.lp_url, site.hostname);
   const ctrlCfg = parseConfig(ctrl.config);
   const arms: RunArm[] = [{ name: `Atual · ${fmtName(ctrl.trigger)}`, trigger: ctrl.trigger, dims: [], hypothesis: 'Controle: o bloco ligado hoje.', config: ctrlCfg }];
   const others = triggers.filter((t) => AB_TRIGGERS.includes(t) && t !== ctrl.trigger);
   const bases: { trigger: Trigger; config: BlockConfig }[] = [{ trigger: ctrl.trigger, config: ctrlCfg }];
+  // 0.18.82 · teste de LP do modelo antigo (5 páginas): os blocos das páginas antigas (quiz de 2 e 3 perguntas, card)
+  // entram como versões, sem gastar IA; o card antigo também serve de base do outro formato
+  if (lpTestId) {
+    const old = await q<{ seq: number; trigger: Trigger; quiz_questions: number | null; config: unknown }>(`
+      SELECT v.seq, v.trigger, v.quiz_questions, b.config FROM arb_lp_variants v JOIN arb_rewarded_blocks b ON b.id = v.block_id
+       WHERE v.test_id = $1 AND ${LEGACY_VARIANT_SQL} AND v.trigger = ANY($2::text[]) ORDER BY v.seq`, [lpTestId, [...AB_TRIGGERS]]);
+    for (const o of old) {
+      if (arms.length >= armsPerLp) break;
+      const cfg = parseConfig(o.config);
+      if (cfg.trigger !== o.trigger || checkBlock(cfg).errors.length) continue;
+      const same = o.trigger === ctrl.trigger;
+      const label = o.trigger === 'quiz' ? (o.quiz_questions ? `Quiz de ${o.quiz_questions}p` : 'Quiz') : fmtName(o.trigger);
+      arms.push({ name: `${label} · página ${o.seq} antiga`, trigger: o.trigger, dims: same ? ['estrutura', 'copy'] : ['formato'],
+        hypothesis: `Bloco da página ${o.seq} do teste no modelo antigo, agora testado na LP original.`, config: cfg });
+      if (!same && !bases.some((b) => b.trigger === o.trigger)) bases.push({ trigger: o.trigger, config: cfg });
+    }
+  }
   for (const t of others) {
     if (arms.length >= armsPerLp) break;
+    if (bases.some((b) => b.trigger === t)) continue;
     const b = await one<{ id: string; config: unknown; publeno_state: string | null }>(
       `SELECT id::text, config, publeno_state FROM arb_rewarded_blocks WHERE site_id = $1 AND lp_path = $2 AND trigger = $3 AND status <> 'archived'`, [site.id, ctrl.lp_path, t]);
     let cfg = b ? parseConfig(b.config) : null;
@@ -441,13 +461,14 @@ async function lpTestsSetup(site: Site, budget: { left: number }) {
     SELECT b.id::text, b.lp_url, b.lp_path, b.trigger, b.config, t.id::text, 2, t.title
       FROM arb_lp_tests t JOIN arb_rewarded_blocks b ON b.site_id = t.site_id AND b.lp_path = t.lp_path
      WHERE t.site_id = $1 AND t.status = 'approved' AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL AND b.trigger = ANY($2::text[])
-       AND EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 1 AND r.status NOT IN ('preparing', 'running'))
+       -- 0.18.83 · LP aprovada no modelo antigo (sem ciclo 1) também abre o ciclo 2
+       AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 1 AND r.status IN ('preparing', 'running'))
        AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 2) AND ${live}
      ORDER BY 7, 6 LIMIT 5`, [site.id, [...AB_TRIGGERS]]);
   for (const c of cands) {
     if (budget.left <= 0) return;
     try {
-      const runArms = await prepareLp(site, [...AB_TRIGGERS], c, c.cycle === 1 ? lpArms : armsPerLp);
+      const runArms = await prepareLp(site, [...AB_TRIGGERS], c, c.cycle === 1 ? lpArms : armsPerLp, c.cycle === 1 ? c.lp_test_id : null);
       await q(`INSERT INTO arb_rewarded_test_runs (lp_test_id, cycle, site_id, lp_path, lp_url, control_block_id, arms) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
         [c.lp_test_id, c.cycle, site.id, c.lp_path, c.lp_url, c.id, JSON.stringify(runArms)]);
       budget.left--;
@@ -460,12 +481,16 @@ async function lpTestsSetup(site: Site, budget: { left: number }) {
 
 /** Fim do experimento de uma LP nova: ciclo 1 com o fim do teste de uma semana; ciclo 2 com vencedora confiante após minDays, ou em maxDays. */
 async function lpRunDue(run: RunRow, d: Awaited<ReturnType<typeof testDefaults>>): Promise<boolean> {
+  const days = run.started_at ? Math.floor((Date.now() - Date.parse(run.started_at)) / 86_400_000) : 0;
   if (run.cycle === 1) {
+    // 0.18.83 · ciclo 1 dura lpAbDays (padrão 10) do início do experimento, mesmo com a LP já aprovada; LP descartada,
+    // expirada ou cancelada encerra antes; experimento que não saiu do preparo desiste quando o teste da LP acaba
     const t = await one<{ status: string }>(`SELECT status FROM arb_lp_tests WHERE id = $1`, [run.lp_test_id]);
-    return !t || t.status !== 'testing';
+    if (!t || ['discarded', 'expired', 'cancelled'].includes(t.status)) return true;
+    if (!run.started_at) return t.status !== 'testing';
+    return days >= d.lpAbDays;
   }
   if (!run.started_at) return false;
-  const days = Math.floor((Date.now() - Date.parse(run.started_at)) / 86_400_000);
   if (days >= d.maxDays) return true;
   const best = Math.max(0, ...Object.values(run.results ?? {}).map((x) => x.probBest ?? 0));
   return days >= d.minDays && best >= d.minConfidence;

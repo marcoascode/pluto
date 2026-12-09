@@ -34,7 +34,7 @@ import { MAX_SYNC_ATTEMPTS, publenoSyncMode, syncSiteBlocks } from './publenoRew
 import { syncSiteAbRuns } from './rewardedAbTests.js';
 import { applyCta, ctaButton, normCta, type CtaStyle } from './lpCta.js';
 import { insertLpImage, lpCss, lpWords, renderLp, type LpContent } from './lpLayout.js';
-import { createLpTest, variantLabel, variantSlug } from './lpTests.js';
+import { createLpTest, LEGACY_VARIANT_SQL, variantLabel, variantSlug } from './lpTests.js';
 import type { OrchestratorParams } from './agencyOrchestrator.js';
 import { ctx as googleAdsCtx, gaql } from './sync/googleAds.js';
 import { requestJson, SyncError } from './sync/http.js';
@@ -735,7 +735,7 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
   // 3 · limpeza no fim do teste
   const done = await q<V & { test_status: string }>(`
     SELECT ${cols}, t.status AS test_status FROM arb_lp_variants v JOIN arb_lp_tests t ON t.id = v.test_id
-     WHERE v.site_id = $1 AND t.status IN ('approved', 'discarded', 'expired', 'cancelled') AND v.seq > 1
+     WHERE v.site_id = $1 AND (t.status IN ('approved', 'discarded', 'expired', 'cancelled') OR (t.status = 'testing' AND ${LEGACY_VARIANT_SQL})) AND v.seq > 1
        AND v.wp_page_id IS NOT NULL AND v.retired_at IS NULL
        AND NOT EXISTS (
          WITH orig AS (SELECT tk.result->>'metaCampaignId' AS ext FROM arb_tasks tk WHERE tk.kind = 'new_test' AND tk.payload->>'variantId' = v.id::text AND tk.result ? 'metaCampaignId')
@@ -747,6 +747,7 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
                           AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.external_id = tk.result->>'metaCampaignId'))
      ORDER BY v.test_id, v.seq LIMIT 10`, [site.id]);
   const byTest = new Map<string, string[]>();
+  const legacy = new Set(done.filter((v) => v.test_status === 'testing').map((v) => v.title));
   for (const v of done) {
     try {
       await wp(site, `pages/${v.wp_page_id}`, { method: 'POST', body: { status: 'draft' } });
@@ -761,6 +762,10 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
     byTest.set(v.title, [...(byTest.get(v.title) ?? []), new URL(v.lp_url).pathname]);
   }
   for (const [title, paths] of byTest) {
+    if (legacy.has(title)) {
+      await agentEvent(site.id, 'content', 'action', `Teste da LP "${title}" passou para o modelo novo: ${paths.length} página(s) antiga(s) sem campanha ativa voltaram a rascunho no WordPress (${paths.join(', ')}). Os blocos delas viram versões do A/B da LP original e foram arquivados no Pluto${auto ? ' (e são desligados na Publeno em seguida)' : ''}. Seguem no teste a LP original e a página do Elemento próprio.`);
+      continue;
+    }
     await agentEvent(site.id, 'content', 'action', `Teste da LP "${title}" encerrado: ${paths.length} variante(s) sem campanha ativa voltaram a rascunho no WordPress (${paths.join(', ')}) e os blocos delas foram arquivados no Pluto${auto ? ' (e são desligados na Publeno em seguida)' : ''}. A LP original segue no ar.${auto ? '' : ' Se quiser, desative esses blocos no painel da Publeno.'}`);
   }
   if (byTest.size) notes.push(`${[...byTest.values()].flat().length} variante(s) arquivada(s)`);
@@ -775,6 +780,9 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
  */
 async function prepareVariants(site: AgentSite): Promise<string> {
   const auto = (await publenoSyncMode()) === 'auto';
+  // 0.18.82 · páginas antigas (modelo de 5 páginas) que ainda não receberam campanha ficam de fora do teste
+  await q(`UPDATE arb_lp_variants v SET status = 'skipped', error = 'Página do modelo antigo: o bloco virou versão do A/B da LP original.', updated_at = now()
+             FROM arb_lp_tests t WHERE t.id = v.test_id AND v.site_id = $1 AND t.status = 'testing' AND v.status IN ('pending', 'created', 'failed') AND ${LEGACY_VARIANT_SQL}`, [site.id]);
   const rows = await q<VariantRow>(`
     SELECT v.id::text, v.test_id::text, v.seq, v.trigger, v.quiz_questions, v.lp_url, v.lp_path, v.wp_page_id::text, v.block_id::text, v.attempts,
            t.lp_url AS base_url, t.lp_path AS base_path, t.wp_page_id::text AS base_page_id, t.title, l.html, l.extra_url

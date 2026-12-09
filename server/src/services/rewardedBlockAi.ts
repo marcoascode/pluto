@@ -26,7 +26,7 @@ export interface RewardedSkillParams {
   ownElement?: { placement?: (typeof OWN_PLACEMENTS)[number] };
   /** 0.18.77 · envio dos blocos à Publeno pela API (ausente = "auto") */
   publenoSync?: 'auto' | 'manual';
-  test?: { arms?: Trigger[]; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number; maxDays?: number; minConfidence?: number; publenoAb?: 'auto' | 'manual'; armsPerLp?: number; lpArms?: number };
+  test?: { arms?: Trigger[]; minDays?: number; minSessionsPerArm?: number; minLiftPct?: number; maxPagesPerSessionDropPct?: number; maxDays?: number; minConfidence?: number; publenoAb?: 'auto' | 'manual'; armsPerLp?: number; lpArms?: number; lpAbDays?: number };
   /** 0.18.81 · página só do Elemento próprio no teste de LP (o A/B da Publeno não troca esse gatilho) */
   lpOwnElementPage?: boolean;
 }

@@ -398,7 +398,7 @@ ${COMMON}`],
       variantSequence: ['quiz:1', 'element_custom_user', 'quiz:2', 'element_custom', 'quiz:3'],
       lpOwnElementPage: true,
       test: { arms: ['quiz', 'element_custom', 'element_custom_user'], minDays: 7, minSessionsPerArm: 3000, minLiftPct: 10, maxPagesPerSessionDropPct: 15,
-        maxDays: 28, minConfidence: 0.95, publenoAb: 'manual', lpArms: 4, armsPerLp: 8 },
+        maxDays: 28, minConfidence: 0.95, publenoAb: 'manual', lpArms: 4, lpAbDays: 10, armsPerLp: 8 },
     },
     // 0.18.63: menos texto no quiz (2 alternativas por pergunta); 0.18.81: testes de 7 dias e o A/B da Publeno
     previousParams: {
