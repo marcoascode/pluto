@@ -705,15 +705,17 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
                 );
               })}</Stack>
               {(t.ab ?? []).map((r) => <LpAbRun key={r.id} r={r} />)}
+              {!abLive(t) && t.abError && <Typography variant="caption" component="div" color="warning.main" sx={{ mt: 0.75, overflowWrap: 'anywhere' }}>
+                A/B do rewarded não saiu ({new Date(t.abError.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}): {t.abError.message}</Typography>}
             </Box>
           );
         })}</Stack>
       )}
       <ConfirmDialog open={!!abFor} title="Gerar o A/B do rewarded na Publeno?" confirmLabel="Gerar e iniciar" busy={ab.isPending}
-        onClose={() => setAbFor(null)} onConfirm={() => { if (abFor) genAb(abFor); setAbFor(null); }}>
+        onClose={() => setAbFor(null)} onConfirm={() => { if (abFor) { onMsg(`Gerando o A/B de "${abFor.title}": a IA prepara as versões e o experimento é criado na Publeno. Pode levar alguns minutos; não feche esta página.`); genAb(abFor); } setAbFor(null); }}>
         As versões de "{abFor?.title ?? ''}" são geradas com a IA (formato, copy, modelo do card, saída e vídeo) e o experimento já começa a dividir o tráfego da LP na Publeno.
         Se a LP usa o Botão do meu site, o quiz ou o card dela é ligado no lugar (o A/B da Publeno só testa esses dois), e o botão no texto da LP deixa de abrir o anúncio.
-        Pode levar até um minuto.
+        Pode levar alguns minutos.
       </ConfirmDialog>
       <ConfirmDialog open={!!cancel} title="Encerrar o teste da LP?" confirmLabel="Encerrar teste" busy={act.isPending}
         onClose={() => setCancel(null)} onConfirm={() => { if (cancel) run(cancel, 'cancel'); setCancel(null); }}>

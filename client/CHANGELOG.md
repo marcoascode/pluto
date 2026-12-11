@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.93
+- **Agência · "Gerar teste A/B na Publeno" com tempo para terminar e o motivo à vista.**
+  - A tela desistia de esperar em 20 s (e o servidor web em 60 s), antes de a IA preparar as versões e o experimento ser criado: o resultado, ou o motivo da falha, se perdia. Agora a espera vai até 10 min, com aviso de "gerando" ao clicar, e um segundo clique na mesma LP durante a geração é recusado.
+  - **Motivo na LP:** em LPs e rewarded, a LP sem A/B no ar mostra o último aviso de A/B do rewarded que não saiu (do agente ou do botão, nas últimas 48 h). A falha do botão também vai para a Atividade.
+  - **Deploy:** o `client/nginx.conf` ganhou a rota `/api/agency/lp-tests/:id/rewarded-ab` entre as de 600 s (rebuild da imagem do client).
+
 ## 0.18.92
 - **Agência · A/B do rewarded também nas LPs com o Botão do meu site, botão "Gerar teste A/B na Publeno" e o "Agora não" dos modelos do card.**
   - **Por que 3 LPs do ciclo ficaram sem A/B:** o bloco ligado nelas era o Botão do meu site (LPs do modelo antigo), e o A/B da Publeno só testa Quiz e Card da Publeno, com o bloco testado ligado. Agora, nessas LPs, o quiz ou o card da própria LP (o que existir válido, senão um novo da IA, no gatilho padrão da Skill) é ligado na Publeno, o Botão do meu site é desligado (para a página não ter dois rewarded) e o A/B é criado com esse bloco como controle. Aviso na Atividade a cada troca; o botão que está no texto da LP deixa de abrir o anúncio.
