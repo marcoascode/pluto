@@ -10,8 +10,10 @@
  *   sorteio em PHP — evita ORDER BY RAND() a cada pageview.
  * - Mantém o id #widget-artigos-sugeridos usado pelo script da página
  *   que força display:block no widget.
- * - Observação: com cache de página inteira, o sorteio só muda quando
- *   o cache da página é regenerado.
+ * - O PHP envia $show_count cards no trilho + $extra_count de reserva num
+ *   <template>; um JS inline re-sorteia os cards a cada visita, então a
+ *   variação funciona mesmo com cache de página inteira. Sem JS, ficam
+ *   os cards sorteados pelo PHP.
  */
 call_user_func(function () {
 
@@ -19,6 +21,7 @@ call_user_func(function () {
     $category_slug = 'united-states';
     $pool_size     = 60;   // quantas vagas recentes entram no sorteio
     $show_count    = 8;    // quantos cards aparecem no carrossel
+    $extra_count   = 12;   // cards reserva enviados num <template> para o sorteio no navegador
     $cache_minutes = 15;   // validade do cache do "pool" de IDs
     $sec_per_card  = 4;    // velocidade: segundos por card (menor = mais rápido)
 
@@ -51,7 +54,7 @@ call_user_func(function () {
         return;
     }
     shuffle($pool);
-    $ids = array_slice($pool, 0, $show_count);
+    $ids = array_slice($pool, 0, $show_count + $extra_count);
 
     // 2) Busca só os posts sorteados
     $jobs = get_posts(array(
@@ -92,13 +95,16 @@ call_user_func(function () {
     };
 
     // 4) Monta os cards
+    // Os primeiros $show_count vão para o trilho; o restante fica de reserva
+    // no <template> para o JS sortear no navegador.
     $cards_html = '';
-    foreach ($jobs as $job) {
+    $extra_html = '';
+    foreach ($jobs as $i => $job) {
         $title  = get_the_title($job);
         $link   = get_permalink($job);
         $resumo = wp_trim_words(wp_strip_all_tags(strip_shortcodes($job->post_content)), 12, '...');
 
-        $cards_html .= '<a class="clean-vaga-card" href="' . esc_url($link) . '">'
+        $card = '<a class="clean-vaga-card" href="' . esc_url($link) . '">'
             . '<div class="clean-vaga-header">'
             .   '<div class="clean-vaga-icon">' . $get_icon($title) . '</div>'
             .   '<div class="clean-vaga-title">' . esc_html($title) . '</div>'
@@ -107,7 +113,14 @@ call_user_func(function () {
             . '<div class="clean-vaga-cta">Aplicar ahora &rarr;</div>'
             . '<div class="clean-vaga-status">Contratando ahora</div>'
             . '</a>';
+
+        if ($i < $show_count) {
+            $cards_html .= $card;
+        } else {
+            $extra_html .= $card;
+        }
     }
+    $visible_count = min(count($jobs), $show_count);
 
     // Cópia para o loop infinito (oculta de leitores de tela / teclado)
     $cards_clone = str_replace(
@@ -117,7 +130,7 @@ call_user_func(function () {
     );
 
     $total_vagas = number_format_i18n((int) $category->count);
-    $duration    = max(18, count($jobs) * $sec_per_card);
+    $duration    = max(18, $visible_count * $sec_per_card);
 
     // 5) CSS impresso só uma vez por página
     if (!defined('CDM_JOBS_CAROUSEL_CSS')) {
@@ -155,7 +168,7 @@ call_user_func(function () {
         <?php
     }
     ?>
-    <div id="widget-artigos-sugeridos" class="clean-vagas-wrap">
+    <div id="widget-artigos-sugeridos" class="clean-vagas-wrap" data-show="<?php echo (int) $show_count; ?>">
       <span class="clean-vagas-badge">🔥 Contratación inmediata</span>
       <p class="clean-vagas-title">Vacantes siendo llenadas ahora mismo</p>
       <p class="clean-vagas-sub">Más de <span><?php echo esc_html($total_vagas); ?> posiciones abiertas</span> en EE.UU.</p>
@@ -164,6 +177,55 @@ call_user_func(function () {
           <?php echo $cards_html . $cards_clone; ?>
         </div>
       </div>
+      <?php if ($extra_html !== '') : ?>
+        <template class="clean-vagas-extra"><?php echo $extra_html; ?></template>
+      <?php endif; ?>
     </div>
+    <script>
+    /* Sorteia os cards no navegador a cada visita (funciona mesmo com cache de página).
+       Junta os cards visíveis + reserva do <template>, embaralha, mantém N e refaz a cópia do loop.
+       Sem JS, o carrossel continua com os cards sorteados pelo PHP. */
+    (function () {
+      var wraps = document.querySelectorAll('.clean-vagas-wrap:not([data-shuffled])');
+      for (var w = 0; w < wraps.length; w++) {
+        var wrap = wraps[w];
+        wrap.setAttribute('data-shuffled', '1');
+        var track = wrap.querySelector('.clean-track');
+        if (!track) continue;
+
+        var cards = [];
+        var originals = track.querySelectorAll('.clean-vaga-card:not([aria-hidden="true"])');
+        for (var i = 0; i < originals.length; i++) cards.push(originals[i]);
+
+        var tpl = wrap.querySelector('template.clean-vagas-extra');
+        if (tpl && tpl.content) {
+          var extras = tpl.content.querySelectorAll('.clean-vaga-card');
+          for (var j = 0; j < extras.length; j++) cards.push(extras[j]);
+        }
+
+        // Fisher–Yates
+        for (var k = cards.length - 1; k > 0; k--) {
+          var r = Math.floor(Math.random() * (k + 1));
+          var tmp = cards[k]; cards[k] = cards[r]; cards[r] = tmp;
+        }
+
+        var show = parseInt(wrap.getAttribute('data-show'), 10) || originals.length;
+        cards = cards.slice(0, show);
+
+        var frag = document.createDocumentFragment();
+        for (var a = 0; a < cards.length; a++) frag.appendChild(cards[a]);
+        for (var b = 0; b < cards.length; b++) {
+          var clone = cards[b].cloneNode(true);
+          clone.setAttribute('aria-hidden', 'true');
+          clone.setAttribute('tabindex', '-1');
+          frag.appendChild(clone);
+        }
+
+        track.textContent = '';
+        track.appendChild(frag);
+        if (tpl) tpl.parentNode.removeChild(tpl);
+      }
+    })();
+    </script>
     <?php
 });
