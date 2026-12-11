@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.91
+- **Agência · todo LP do ciclo ganha o A/B do rewarded na Publeno, e as campanhas esperam por ele.** Antes, o experimento de formato só era criado para LPs novas na primeira semana (teste em andamento) ou aprovadas; LP mantida do ciclo anterior ou existente escolhida para o ciclo ficava sem A/B, e as campanhas podiam abrir antes de o experimento existir.
+  - **A/B por LP do ciclo de LPs:** o Gerador de conteúdo prepara, para cada LP do ciclo aberto com o bloco ativo e ligado na Publeno, um experimento de formato (Quiz × Card da Publeno × Botão do meu site, com versões de copy, modelo do card e vídeo). LP que nunca teve experimento recebe o de `lpArms` versões; as demais, `armsPerLp`. Um por LP por ciclo (inclusive quando a preparação falha, com aviso na Atividade e nova tentativa).
+  - **Fim do experimento:** junto com o ciclo de LPs, ou antes, quando uma versão passa da confiança mínima depois de `minDays` dias.
+  - **Campanhas do ciclo:** só abrem com o A/B do ciclo criado e fora do preparo; se a Publeno não aceitar o experimento, abrem 24 h depois de o bloco ligar, para não travar o ciclo.
+  - **Atividade:** evento do Gerador de conteúdo a cada A/B preparado, com as versões, e aviso do Orquestrador para LP esperando o A/B.
+  - **Migration 067:** coluna `lp_cycle_id` em `arb_rewarded_test_runs`.
+
 ## 0.18.90
 - **Agência · rewarded com os 21 modelos do Card da Publeno, torneio de modelos por site e teste do tempo máximo do vídeo**, seguindo a atualização da Publeno.
   - **Nomes novos dos gatilhos:** "Card da Publeno" (antes Elemento Customizado) e "Botão do meu site" (antes Elemento próprio), como na tela nova da Publeno. Os valores da API não mudaram.
