@@ -34,6 +34,8 @@ export interface RewardedSkillParams {
   /** 0.18.90 · modelos do Card da Publeno (torneio por site) e tempo máximo do vídeo (rewardedCardThemes.ts) */
   cardThemes?: CardThemeParams;
   video?: VideoParams;
+  /** 0.18.92 · "Agora não" dos modelos do card: show = o dos cards novos (padrão true); test = versão "só o X" no A/B (padrão true) */
+  laterButton?: { show?: boolean; test?: boolean };
 }
 
 const LANG: Record<string, string> = { en: 'English', es: 'Spanish (Español)', pt: 'Brazilian Portuguese' };
@@ -293,6 +295,7 @@ export async function generateBlock(siteId: string, lp: { url: string; rawPath: 
       message_loading: s('message_loading', 200), title: s('title', 200), description: s('description', 600), text_button: s('text_button', 80),
       icon_type: icon ? 'emoji' : '', icon, message_view_ad: s('message_view_ad', 200),
       show_modal_close_button: p.showCloseButton === false ? '0' : '1',
+      show_later_button: p.laterButton?.show === false ? '0' : '1',
       button_size: p.card?.buttonSize ?? 'normal', button_shape: p.card?.buttonShape ?? 'rounded',
       element_custom_background: c.cardBackground ?? '', color_button: c.button ?? '', color_text_button: c.buttonText ?? '',
       color_title: c.title ?? '', color_description: c.description ?? '', color_ad_message: c.adMessage ?? '',

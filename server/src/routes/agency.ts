@@ -36,6 +36,7 @@
  *  POST   /agency/tasks/:tid/rewrite            0.18.45 · descarta a LP escrita e devolve à fila do Redator (com observações)
  *  POST   /agency/sites/:id/topics/request      0.18.48 · pede uma pesquisa de pauta agora ({ needed: 1 a 5 }), sem esperar o Orquestrador
  *  POST   /agency/agents/run                    0.18.39 · roda agora o Orquestrador, o Otimizador ou o Gestor de mídia
+ *  POST   /agency/lp-tests/:tid/rewarded-ab    0.18.92 · gera e inicia o A/B do rewarded da LP na Publeno (SuperAdmin)
  *  POST   /agency/lp-tests/:tid/restart        0.18.63 · reinicia um teste de LP expirado (terminou sem gasto)
  *  POST   /agency/lp-tests/:tid/cancel         0.18.63 · cancela um teste de LP em andamento (sem campanhas novas)
  *  POST   /agency/tasks/:tid/publish            0.18.43 · aprova os anúncios escolhidos de um Novo teste e publica na Meta
@@ -52,7 +53,7 @@ import { checklist, IMAGE_PROVIDERS, runChecks, type CheckKey, type SiteRow } fr
 import { publishLp } from '../services/agencyContent.js';
 import { publishTask } from '../services/agencyMediaBuyer.js';
 import { lpTestNumbers } from '../services/lpTests.js';
-import { lpTestRuns } from '../services/rewardedAbTests.js';
+import { createLpAbNow, lpTestRuns } from '../services/rewardedAbTests.js';
 import { graphGet } from '../services/metaGraph.js';
 import { ensureSkills } from '../services/agencySkills.js';
 import { activateStrategy } from '../services/agencyStrategies.js';
@@ -572,18 +573,26 @@ agencyRouter.get('/sites/:id/activity', async (req, res) => {
   const lpTests = await q<{ id: string; status: string; startedOn: string | null; endsOn: string | null; result: unknown; numbers?: unknown; ab?: unknown }>(`
     SELECT t.id::text, t.keyword, t.title, t.lp_url AS "lpUrl", t.status, t.test_days AS "testDays", t.started_on::text AS "startedOn", t.ends_on::text AS "endsOn",
            t.result, t.decided_at AS "decidedAt", t.created_at AS "createdAt",
+           EXISTS (SELECT 1 FROM arb_lp_cycles c WHERE c.site_id = t.site_id AND c.status IN ('generating', 'running', 'awaiting_decision') AND t.id = ANY(c.lp_test_ids)) AS "inCycle",
            COALESCE((SELECT json_agg(json_build_object('id', v.id::text, 'seq', v.seq, 'trigger', v.trigger, 'quizQuestions', v.quiz_questions, 'lpUrl', v.lp_url,
                     'status', v.status, 'error', v.error, 'blockId', v.block_id::text, 'blockStatus', b.status, 'taskId', v.task_id::text, 'taskStatus', k.status,
                     'metaCampaignId', k.result->>'metaCampaignId', 'launchedOn', v.launched_on::text, 'campaigns', v.campaigns,
                     'seoStatus', v.seo_status, 'seoNote', v.seo_note, 'retiredAt', v.retired_at) ORDER BY v.seq)
                 FROM arb_lp_variants v LEFT JOIN arb_rewarded_blocks b ON b.id = v.block_id LEFT JOIN arb_tasks k ON k.id = v.task_id WHERE v.test_id = t.id), '[]') AS variants
       FROM arb_lp_tests t WHERE t.site_id = $1
-     ORDER BY (t.status = 'testing') DESC, t.created_at DESC LIMIT 20`, [sid]);
+     ORDER BY EXISTS (SELECT 1 FROM arb_lp_cycles c WHERE c.site_id = t.site_id AND c.status IN ('generating', 'running', 'awaiting_decision') AND t.id = ANY(c.lp_test_ids)) DESC,
+              (t.status = 'testing') DESC, t.created_at DESC LIMIT 20`, [sid]);
   for (const t of lpTests) {
     t.ab = await lpTestRuns(t.id); // 0.18.81 · A/B da Publeno na LP (ciclo 1: teste de 7 dias; ciclo 2: LP aprovada)
     if (t.status === 'testing' && t.startedOn) t.numbers = await lpTestNumbers(site.domain_id, t.id, t.startedOn, addDays(today(), -1)).catch(() => null);
   }
   res.json({ tasks, events, actions, jobs, lpTests });
+});
+
+/** 0.18.92 · Gera e inicia já o A/B do rewarded de uma LP na Publeno, quando o agente não o criou. */
+agencyRouter.post('/lp-tests/:tid/rewarded-ab', superAdminOnly, async (req, res) => {
+  const tid = parse(id, req.params.tid);
+  res.json(await createLpAbNow(tid));
 });
 
 /** 0.18.63 · Reinicia um teste de LP expirado (terminou sem gasto) ou cancela um em andamento. */

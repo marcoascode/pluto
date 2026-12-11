@@ -1060,7 +1060,7 @@ export interface ArbCardConfig extends ArbBlockCommon, ArbBlockModal {
   message_loading: string; title: string; description: string; text_button: string; icon_type: '' | 'emoji'; icon: string; message_view_ad: string;
   show_modal_close_button: ArbFlag; button_size: 'normal' | 'large' | 'full'; button_shape: 'rounded' | 'square'; button_border: ArbFlag; button_border_color: string;
   element_custom_background: string; color_button: string; color_text_button: string; color_title: string; color_description: string; color_ad_message: string;
-  card_theme: ArbCardTheme; color_accent: string; color_backdrop: string; kicker: string; highlight_word: string;
+  card_theme: ArbCardTheme; /** 0.18.92 */ show_later_button: ArbFlag; color_accent: string; color_backdrop: string; kicker: string; highlight_word: string;
   chat_messages: string[]; step_labels: string[]; question_options: string[];
 }
 export interface ArbOwnConfig extends ArbBlockCommon {
@@ -1173,4 +1173,6 @@ export interface ArbLpTest {
   id: string; keyword: string; title: string; lpUrl: string; status: 'testing' | 'approved' | 'discarded' | 'expired' | 'cancelled'; testDays: number;
   startedOn: string | null; endsOn: string | null; result: ArbLpTestNumbers | null; numbers?: ArbLpTestNumbers | null; decidedAt: string | null; createdAt: string; variants: ArbLpVariant[];
   ab?: ArbLpAbRun[];
+  /** 0.18.92 · LP do ciclo de LPs aberto */
+  inCycle?: boolean;
 }

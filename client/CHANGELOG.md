@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.92
+- **Agência · A/B do rewarded também nas LPs com o Botão do meu site, botão "Gerar teste A/B na Publeno" e o "Agora não" dos modelos do card.**
+  - **Por que 3 LPs do ciclo ficaram sem A/B:** o bloco ligado nelas era o Botão do meu site (LPs do modelo antigo), e o A/B da Publeno só testa Quiz e Card da Publeno, com o bloco testado ligado. Agora, nessas LPs, o quiz ou o card da própria LP (o que existir válido, senão um novo da IA, no gatilho padrão da Skill) é ligado na Publeno, o Botão do meu site é desligado (para a página não ter dois rewarded) e o A/B é criado com esse bloco como controle. Aviso na Atividade a cada troca; o botão que está no texto da LP deixa de abrir o anúncio.
+  - **Botão "Gerar teste A/B na Publeno"** (SuperAdmin) em cada LP de **LPs e rewarded** sem A/B no ar: gera as versões e inicia já o experimento na Publeno, com a resposta na tela (experimento e versões, ou o motivo de não ter sido possível). LP do ciclo de LPs aberto fica ligada ao ciclo; fora dele, o experimento termina como o ciclo 2. As LPs do ciclo aberto aparecem primeiro na lista, com a marca "no ciclo de LPs".
+  - **"Agora não" dos modelos do card** (atualização da Publeno, Janela e rodapé): campo novo no editor do bloco (só com modelo), enviado à Publeno e incluído em "Copiar para a Publeno". Aviso quando o "Agora não" e o X ficam desligados juntos (o visitante só sai vendo o anúncio).
+  - **Versão de saída no A/B:** nos experimentos com 4 versões ou mais e card com modelo, uma versão do card com só o X no lugar do "Agora não" (ou com o "Agora não", quando o card está sem ele). O Pluto nunca cria versão sem nenhuma saída.
+  - **Parâmetro novo da Skill do Configurador do rewarded:** `laterButton` (`show`: o "Agora não" nos cards novos, padrão true; `test`: a versão de saída no A/B, padrão true).
+
 ## 0.18.91
 - **Agência · todo LP do ciclo ganha o A/B do rewarded na Publeno, e as campanhas esperam por ele.** Antes, o experimento de formato só era criado para LPs novas na primeira semana (teste em andamento) ou aprovadas; LP mantida do ciclo anterior ou existente escolhida para o ciclo ficava sem A/B, e as campanhas podiam abrir antes de o experimento existir.
   - **A/B por LP do ciclo de LPs:** o Gerador de conteúdo prepara, para cada LP do ciclo aberto com o bloco ativo e ligado na Publeno, um experimento de formato (Quiz × Card da Publeno × Botão do meu site, com versões de copy, modelo do card e vídeo). LP que nunca teve experimento recebe o de `lpArms` versões; as demais, `armsPerLp`. Um por LP por ciclo (inclusive quando a preparação falha, com aviso na Atividade e nova tentativa).
