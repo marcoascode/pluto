@@ -30,7 +30,7 @@
 import { one, q, tx } from '../db.js';
 import { HttpError } from '../lib/http.js';
 import { agentEvent, notify } from './agencyAgents.js';
-import { pushBlock, publenoSyncMode } from './publenoRewarded.js';
+import { pushBlock, publenoSyncMode, relinkBlock } from './publenoRewarded.js';
 import { CARD_THEME_INFO, checkBlock, lpOf, parseConfig, themeLabel, toPublenoValues, TRIGGER_LABEL, videoLabel, type BlockConfig, type CardConfig, type CardTheme, type ThemeField, type Trigger } from './rewardedBlock.js';
 import { generateBlock, generateThemeArms, generateVariants, rewardedSkill } from './rewardedBlockAi.js';
 import { siteThemeDecision, themeSettings } from './rewardedCardThemes.js';
@@ -569,8 +569,8 @@ async function cycleLpsSetup(site: Site, budget: { left: number }) {
     SELECT DISTINCT ON (t.id) t.id::text AS lp_test_id, t.title, t.lp_path, t.lp_url, c.id::text AS cycle_id, c.seq AS cycle_seq
       FROM arb_lp_cycles c JOIN arb_lp_tests t ON t.id = ANY(c.lp_test_ids)
      WHERE c.site_id = $1 AND c.status IN ('generating', 'running') AND t.status <> 'cancelled'
-       AND EXISTS (SELECT 1 FROM arb_rewarded_blocks b WHERE b.site_id = t.site_id AND b.lp_path = t.lp_path
-                    AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL)
+       -- 0.18.94 · bloco ativo no Pluto basta: sem vínculo com a Publeno, abControlFor refaz o vínculo pelo nome
+       AND EXISTS (SELECT 1 FROM arb_rewarded_blocks b WHERE b.site_id = t.site_id AND b.lp_path = t.lp_path AND b.status = 'active')
        AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.site_id = c.site_id AND r.lp_path = t.lp_path
                         AND (r.lp_cycle_id = c.id OR r.created_at >= c.created_at OR r.status IN ('preparing', 'running')))
      ORDER BY t.id LIMIT 8`, [site.id]);
@@ -612,12 +612,25 @@ async function prepareCycleLp(site: Site, c: CycleLp): Promise<{ id: string; arm
  */
 async function abControlFor(site: Site, lp: { lp_path: string; lp_url: string; title: string }): Promise<Ctrl> {
   const SEL = `SELECT id::text, lp_url, lp_path, trigger, config FROM arb_rewarded_blocks`;
+  // 0.18.94 · bloco ativo no Pluto sem vínculo (ou com o estado desatualizado): procura na Publeno pelo nome e refaz o vínculo
+  const loose = await q<{ id: string; trigger: Trigger; publeno_config_id: string | null; publeno_state: string | null }>(`
+    SELECT id::text, trigger, publeno_config_id::text, publeno_state FROM arb_rewarded_blocks
+     WHERE site_id = $1 AND lp_path = $2 AND status = 'active' AND (publeno_config_id IS NULL OR publeno_state IS DISTINCT FROM 'on')`, [site.id, lp.lp_path]);
+  const why: string[] = [];
+  for (const b of loose) {
+    try {
+      const r = await relinkBlock(b.id);
+      if (r.idConfig == null) why.push(`${fmtName(b.trigger)}: ${r.reason}`);
+      else if (!r.on) why.push(`${fmtName(b.trigger)}: o bloco ${r.idConfig} está desligado na Publeno`);
+      else await agentEvent(site.id, 'content', 'info', `LP "${lp.title}": o bloco ${fmtName(b.trigger).toLowerCase()} estava ativo no Pluto sem vínculo com a Publeno; vínculo refeito com o bloco ${r.idConfig} (ligado lá).`);
+    } catch (e) { why.push(`${fmtName(b.trigger)}: ${errText(e)}`); }
+  }
   const on = await q<Ctrl>(`${SEL} WHERE site_id = $1 AND lp_path = $2 AND status = 'active' AND publeno_state = 'on' AND publeno_config_id IS NOT NULL
     ORDER BY activated_at DESC NULLS LAST`, [site.id, lp.lp_path]);
   const ab = on.find((b) => AB_TRIGGERS.includes(b.trigger));
   if (ab) return ab;
   const own = on.find((b) => b.trigger === 'element_custom_user');
-  if (!own) throw new Error('a LP não tem bloco rewarded ativo e ligado na Publeno');
+  if (!own) throw new Error(`a LP não tem bloco rewarded ativo e ligado na Publeno${why.length ? ` (${why.join('; ')})` : loose.length ? '' : ' (nenhum bloco desta página está ativo no Pluto)'}`);
   const sp = (await rewardedSkill()).params;
   const pref: Trigger = sp.defaultTrigger && AB_TRIGGERS.includes(sp.defaultTrigger) ? sp.defaultTrigger : 'quiz';
   const others = await q<Ctrl>(`${SEL} WHERE site_id = $1 AND lp_path = $2 AND status <> 'archived' AND trigger = ANY($3::text[])
