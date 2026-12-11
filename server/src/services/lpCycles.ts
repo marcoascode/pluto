@@ -5,9 +5,10 @@
  *  - source "new": o Orquestrador pede as pautas de uma vez à Pesquisa de palavras-chave; as LPs publicadas depois da
  *    abertura do ciclo (com o teste e o bloco rewarded de sempre) entram no ciclo, na ordem, até completar;
  *  - source "keep": as mesmas LPs do ciclo anterior;  source "existing": LPs existentes escolhidas por um SuperAdmin.
- * Cada LP do ciclo recebe, UMA vez por ciclo, as campanhas da estratégia ativa do Gestor de mídia (campaignSpecs): uma
- * campanha ou o par CBO + ABO, com os eventos do pixel alternados entre as LPs (conversionRotation). A campanha só abre
- * com o bloco rewarded da página principal da LP ativo na Publeno.
+ * Cada LP do ciclo recebe, UMA vez por ciclo, o par CBO + ABO (campaignSpecs; 0.18.89: sempre o par, qualquer que seja
+ * a estratégia ativa do Gestor de mídia), com os eventos do pixel alternados entre as LPs (conversionRotation). A
+ * campanha só abre com o bloco rewarded da página principal da LP ativo na Publeno. LP do ciclo que só tem campanha
+ * única (antes da 0.18.89) recebe o par na rodada seguinte.
  * O ciclo começa no dia seguinte à abertura (as campanhas começam às 00:00 do horário do site). Passado o último dia,
  * onCycleEnd decide: "ask" (padrão) espera um SuperAdmin escolher na tela das Skills (manter, escolher existentes ou
  * criar novas) e nada novo abre até lá; "keep" ou "new" decidem sozinhos. As campanhas do ciclo anterior seguem com o
@@ -46,21 +47,32 @@ export interface CampaignSpec { role: 'single' | 'cbo' | 'abo'; payload: Record<
  * Campanhas de uma LP pela estratégia do Gestor de mídia. No par CBO + ABO, os eventos se alternam pela posição da LP
  * no ciclo: com [AdImpression, LinkClick], a LP 1 tem CBO+AdImpression e ABO+LinkClick, a LP 2 CBO+LinkClick e
  * ABO+AdImpression, e assim por diante (4 LPs = as 4 combinações 2 vezes cada).
+ *
+ * 0.18.89 · forcePair (ciclo de LPs): o ciclo sempre abre o par CBO + ABO, mesmo com a estratégia "1 campanha por LP"
+ * ativa no Gestor de mídia; aí a estrutura é a da base do par (5 conjuntos × 5 anúncios, R$ 30 na CBO, mínimo da Meta
+ * por conjunto na ABO), sem herdar adSetsPerCampaign/adsPerAdSet da campanha única.
+ * Copies: o Copywriter escreve 2 × conjuntos copies por criativo (padrão 10); a CBO usa as primeiras (copyOffset 0) e a
+ * ABO as seguintes (copyOffset = conjuntos). Cada imagem testa 10 copies diferentes nas 2 campanhas.
  */
-export function campaignSpecs(mb: Partial<MediaBuyerParams>, siteBudgetBrl: number, lpIndex: number): CampaignSpec[] {
-  if (mb.campaignPlan !== 'cbo-abo-pair') return [{ role: 'single', payload: { dailyBudgetBrl: siteBudgetBrl }, label: `${brl(siteBudgetBrl)}/dia` }];
-  const ev = mb.conversionRotation?.length ? mb.conversionRotation : DEFAULT_ROTATION;
+export function campaignSpecs(mb: Partial<MediaBuyerParams>, siteBudgetBrl: number, lpIndex: number, forcePair = false): CampaignSpec[] {
+  const pairSkill = mb.campaignPlan === 'cbo-abo-pair';
+  if (!pairSkill && !forcePair) return [{ role: 'single', payload: { dailyBudgetBrl: siteBudgetBrl }, label: `${brl(siteBudgetBrl)}/dia` }];
+  const src: Partial<MediaBuyerParams> = pairSkill ? mb : {};
+  const ev = src.conversionRotation?.length ? src.conversionRotation : DEFAULT_ROTATION;
   const cboEvent = ev[lpIndex % ev.length], aboEvent = ev[(lpIndex + 1) % ev.length];
-  const adSets = mb.adSetsPerCampaign ?? 5, adsPerAdSet = mb.adsPerAdSet ?? 5;
-  const cbo = mb.cboBudgetBrl ?? 30, abo = mb.aboAdSetBudgetBrl ?? null;
-  const common = { adSets, adsPerAdSet, copyPerAd: true };
+  const adSets = src.adSetsPerCampaign ?? PAIR_DEFAULTS.adSets, adsPerAdSet = src.adsPerAdSet ?? PAIR_DEFAULTS.adsPerAdSet;
+  const cbo = src.cboBudgetBrl ?? PAIR_DEFAULTS.cboBudgetBrl, abo = src.aboAdSetBudgetBrl ?? null;
+  const common = { adSets, adsPerAdSet, copyPerAd: true, copyCount: adSets * 2 };
   return [
-    { role: 'cbo', payload: { ...common, budgetLevel: 'campaign', dailyBudgetBrl: cbo, optimizationEvent: cboEvent, pairRole: 'cbo' },
-      label: `CBO + ${cboEvent}, ${brl(cbo)}/dia na campanha` },
-    { role: 'abo', payload: { ...common, budgetLevel: 'adset', dailyBudgetBrl: abo ?? 0, adsetBudgetBrl: abo, optimizationEvent: aboEvent, pairRole: 'abo' },
-      label: `ABO + ${aboEvent}, ${abo == null ? 'orçamento mínimo da Meta' : brl(abo) + '/dia'} por conjunto` },
+    { role: 'cbo', payload: { ...common, copyOffset: 0, budgetLevel: 'campaign', dailyBudgetBrl: cbo, optimizationEvent: cboEvent, pairRole: 'cbo' },
+      label: `CBO + ${cboEvent}, ${adSets} conjuntos × ${adsPerAdSet} anúncios, ${brl(cbo)}/dia na campanha` },
+    { role: 'abo', payload: { ...common, copyOffset: adSets, budgetLevel: 'adset', dailyBudgetBrl: abo ?? 0, adsetBudgetBrl: abo, optimizationEvent: aboEvent, pairRole: 'abo' },
+      label: `ABO + ${aboEvent}, ${adSets} conjuntos × ${adsPerAdSet} anúncios, ${abo == null ? 'orçamento mínimo da Meta' : brl(abo) + '/dia'} por conjunto` },
   ];
 }
+
+/** 0.18.89 · estrutura do par CBO + ABO quando a estratégia ativa do Gestor de mídia não é a do par (ciclo de LPs). */
+export const PAIR_DEFAULTS = { adSets: 5, adsPerAdSet: 5, cboBudgetBrl: 30 };
 
 /**
  * Abre as tarefas "Novo teste" das campanhas de uma LP (a ABO do par aponta para a CBO: pairOf). Devolve os IDs das
@@ -157,7 +169,8 @@ async function openCycleCampaigns(site: AgentSite, c: CycleRow, ctx: CycleCtx): 
   const day = today();
   const tests = await q<{ id: string; title: string; lp_url: string; lp_path: string; started_on: string | null; has_tasks: boolean; variant_id: string | null; ready: boolean }>(`
     SELECT t.id::text, t.title, t.lp_url, t.lp_path, t.started_on::text,
-           EXISTS (SELECT 1 FROM arb_tasks k WHERE k.site_id = t.site_id AND k.kind = 'new_test' AND k.payload->>'cycleId' = $2::text AND k.payload->>'lpTestId' = t.id::text) AS has_tasks,
+           EXISTS (SELECT 1 FROM arb_tasks k WHERE k.site_id = t.site_id AND k.kind = 'new_test' AND k.payload->>'cycleId' = $2::text AND k.payload->>'lpTestId' = t.id::text
+                     AND k.payload->>'pairRole' = 'cbo') AS has_tasks,
            v.id::text AS variant_id,
            (b.status = 'active' AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.status = 'preparing')) AS ready
       FROM arb_lp_tests t
@@ -173,7 +186,7 @@ async function openCycleCampaigns(site: AgentSite, c: CycleRow, ctx: CycleCtx): 
     if (t.has_tasks) continue;
     if (!t.ready) { waiting.push(t.title); continue; }
     const i = order.get(t.id)!;
-    const specs = campaignSpecs(ctx.mb, site.test_budget_brl, i);
+    const specs = campaignSpecs(ctx.mb, site.test_budget_brl, i, true);
     const common = {
       lpPath: t.lp_path, lpUrl: t.lp_url, adAccountId: site.meta_ad_account_id, pageId: site.meta_page_id, pixelId: site.meta_pixel_id,
       start, endDate: null, countries: site.target_geos, languages: site.languages, specialAdCategories: ctx.specialAdCategories, minRoiPct: site.min_roi_pct,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.89
+- **Agência · par CBO + ABO entregue por inteiro no ciclo de LPs: 2 campanhas, 10 conjuntos e 50 anúncios por LP, com 10 copies por imagem**.
+  - **Causa da falha:** o ciclo "4 LPs a cada 12 dias" seguia a estratégia ativa do Gestor de mídia. Com "1 campanha por LP" ativa, cada LP recebia só 1 campanha (CBO, 1 conjunto e 5 criativos).
+  - **Ciclo sempre com o par:** cada LP do ciclo recebe a CBO e a ABO, qualquer que seja a estratégia ativa do Gestor de mídia. Sem a estratégia do par ativa, vale a estrutura padrão dela: 5 conjuntos × 5 anúncios, R$ 30/dia na CBO e o mínimo da Meta por conjunto na ABO. 4 LPs = 8 campanhas.
+  - **LPs do ciclo que já receberam a campanha única** recebem o par na rodada seguinte do Orquestrador; a campanha única antiga continua ativa e pode ser pausada à mão.
+  - **10 copies por imagem:** a IA escreve 10 copies (título, descrição e CTA) por criativo. A CBO usa as 5 primeiras, uma por conjunto, e a ABO as 5 seguintes; nenhuma copy se repete entre os 50 anúncios da LP. Na revisão, as copies aparecem como "CBO CJn" e "ABO CJn".
+  - **Bases das estratégias de fábrica** ("4 LPs a cada 12 dias" e "2 campanhas por LP") atualizadas com essa estrutura; quem não editou a base ganha uma versão nova, com diretrizes e parâmetros mantidos.
+
 ## 0.18.88
 - **Agência · Skills por estratégia: cada agente com várias Skills salvas, lista suspensa e "Criar Skill"**, mais três estratégias novas (ciclo de 4 LPs a cada 12 dias, par de campanhas CBO + ABO e otimização por ROI).
   - **Skills como conjuntos de dados:** cada Skill de um agente tem diretrizes da empresa, base padrão, parâmetros e histórico de versões próprios. A tela Skills ganhou a lista suspensa por agente, **Usar esta Skill** (troca a que o agente segue), **Criar Skill** (campos em branco), Renomear e Apagar (só Skills criadas e fora de uso). A Skill antiga de cada agente virou a estratégia padrão, com o histórico preservado.
