@@ -30,8 +30,9 @@
 import { one, q, tx } from '../db.js';
 import { agentEvent, notify } from './agencyAgents.js';
 import { pushBlock, publenoSyncMode } from './publenoRewarded.js';
-import { checkBlock, lpOf, parseConfig, toPublenoValues, TRIGGER_LABEL, type BlockConfig, type Trigger } from './rewardedBlock.js';
-import { generateBlock, generateVariants } from './rewardedBlockAi.js';
+import { CARD_THEME_INFO, checkBlock, lpOf, parseConfig, themeLabel, toPublenoValues, TRIGGER_LABEL, videoLabel, type BlockConfig, type CardTheme, type ThemeField, type Trigger } from './rewardedBlock.js';
+import { generateBlock, generateThemeArms, generateVariants, rewardedSkill } from './rewardedBlockAi.js';
+import { siteThemeDecision, themeSettings } from './rewardedCardThemes.js';
 import { LEGACY_VARIANT_SQL } from './lpTests.js';
 import { AB_TRIGGERS, evaluateTest, recordDecision, testDefaults, type ArmResult, type TestRow } from './rewardedTests.js';
 import { publenoDomainId, publenoTool, publenoWriteTool } from './sync/publenoMcp.js';
@@ -53,7 +54,7 @@ export async function abTestsMode(): Promise<'auto' | 'manual'> {
 }
 
 /* ---------------- versões: campos que o tipo rewarded_copy aceita (list_ab_test_types, conferido em 12/2026) ---------------- */
-const AB_FIELDS: { name: string; when?: 'quiz' | '!quiz' | 'element_custom' }[] = [
+const AB_FIELDS: { name: string; when?: 'quiz' | '!quiz' | 'element_custom'; theme?: ThemeField | 'any' }[] = [
   { name: 'trigger' }, { name: 'message_loading' }, { name: 'message_view_ad' }, { name: 'color_button' }, { name: 'color_text_button' }, { name: 'show_modal_close_button' },
   { name: 'quiz_manual', when: 'quiz' }, { name: 'quiz_destination_mode', when: 'quiz' }, { name: 'quiz_destination_link', when: 'quiz' },
   { name: 'quiz_url_search', when: 'quiz' }, { name: 'quiz_url_replace', when: 'quiz' }, { name: 'message_congratulation', when: 'quiz' },
@@ -62,6 +63,11 @@ const AB_FIELDS: { name: string; when?: 'quiz' | '!quiz' | 'element_custom' }[] 
   { name: 'color_title', when: '!quiz' }, { name: 'color_description', when: '!quiz' },
   { name: 'element_custom', when: 'element_custom' }, { name: 'element_custom_offset', when: 'element_custom' },
   { name: 'element_custom_lock_scroll', when: 'element_custom' }, { name: 'element_custom_background', when: 'element_custom' },
+  // 0.18.90 · modelo do card (os campos de cada modelo só valem nele) e tempo máximo do vídeo (qualquer formato)
+  { name: 'video_max_duration' }, { name: 'card_theme', when: 'element_custom' }, { name: 'color_accent', when: 'element_custom', theme: 'any' },
+  { name: 'kicker', when: 'element_custom', theme: 'kicker' }, { name: 'highlight_word', when: 'element_custom', theme: 'highlight_word' },
+  { name: 'chat_messages', when: 'element_custom', theme: 'chat_messages' }, { name: 'step_labels', when: 'element_custom', theme: 'step_labels' },
+  { name: 'question_options', when: 'element_custom', theme: 'question_options' }, { name: 'color_backdrop', when: 'element_custom', theme: 'color_backdrop' },
 ];
 
 /** Campos do A/B de uma configuração, como texto (o quiz vai como JSON). */
@@ -73,6 +79,7 @@ export function abValues(config: unknown, lpUrl: string): Record<string, string>
     if (f.when === 'quiz' && cfg.trigger !== 'quiz') continue;
     if (f.when === '!quiz' && cfg.trigger === 'quiz') continue;
     if (f.when === 'element_custom' && cfg.trigger !== 'element_custom') continue;
+    if (f.theme && cfg.trigger === 'element_custom' && (f.theme === 'any' ? !cfg.card_theme : !CARD_THEME_INFO[cfg.card_theme].fields.includes(f.theme))) continue;
     const x = v[f.name];
     if (x === undefined) continue;
     out[f.name] = typeof x === 'string' ? x : JSON.stringify(x);
@@ -325,7 +332,7 @@ async function aggregate(testId: string, triggers: Trigger[]) {
  * estrutura, posição, ícone) divididas entre os formatos, até armsPerLp. O bloco do outro formato, se estiver ligado na
  * Publeno, é desligado (dois blocos na mesma página misturariam as versões).
  */
-async function prepareLp(site: { id: string; hostname: string }, triggers: Trigger[], ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number,
+async function prepareLp(site: { id: string; hostname: string; niche: string }, triggers: Trigger[], ctrl: { id: string; lp_url: string; lp_path: string; trigger: Trigger; config: unknown }, armsPerLp: number,
   lpTestId: string | null = null): Promise<RunArm[]> {
   const lp = lpOf(ctrl.lp_url, site.hostname);
   const ctrlCfg = parseConfig(ctrl.config);
@@ -363,12 +370,32 @@ async function prepareLp(site: { id: string; hostname: string }, triggers: Trigg
     arms.push({ name: `${fmtName(t)} · formato`, trigger: t, dims: ['formato'], hypothesis: `O ${fmtName(t).toLowerCase()} pode render mais por sessão que o ${fmtName(ctrl.trigger).toLowerCase()}.`, config: cfg });
     bases.push({ trigger: t, config: cfg });
   }
+  // 0.18.90 · tempo máximo do vídeo: com 6 versões ou mais, até 2 versões do controle em que só o vídeo muda (sem IA)
+  const ts = themeSettings((await rewardedSkill()).params, site.niche);
+  if (armsPerLp >= 6) {
+    for (const d of ts.videoTest.filter((x) => x !== ctrlCfg.video_max_duration).slice(0, 2)) {
+      if (arms.length >= armsPerLp - 1) break;
+      arms.push({ name: `${fmtName(ctrl.trigger)} · vídeo ${videoLabel(d)}`, trigger: ctrl.trigger, dims: ['video'],
+        hypothesis: d === '0' ? 'Sem limite de duração entram vídeos mais longos e mais caros.' : `Vídeo de até ${d} s: mais gente assiste até o fim e libera o conteúdo.`,
+        config: { ...ctrlCfg, video_max_duration: d } as BlockConfig });
+    }
+  }
+  // 0.18.90 · torneio de modelos do card do site (sem vencedor e modo "tournament"): as vagas do card trocam o modelo
+  const tournament = ts.mode === 'tournament' && !(await siteThemeDecision(site.id)) && ts.candidates.length > 0;
   // vagas restantes divididas entre os formatos (o do controle primeiro)
   const free = armsPerLp - arms.length;
   const share = bases.map((_, i) => Math.floor(free / bases.length) + (i < free % bases.length ? 1 : 0));
   for (const [i, base] of bases.entries()) {
     if (share[i] <= 0) continue;
-    const vs = await generateVariants(site.id, lp, base.config, share[i], null);
+    let left = share[i];
+    if (tournament && base.config.trigger === 'element_custom') {
+      const themes = (await themeQueue(site.id, ts.candidates)).filter((t) => t !== (base.config as { card_theme: CardTheme }).card_theme).slice(0, left);
+      const vs = await generateThemeArms(site.id, lp, base.config, themes, null);
+      for (const v of vs) arms.push({ name: `${fmtName(base.trigger)} · ${v.name}`.slice(0, 120), trigger: base.trigger, dims: v.dims, hypothesis: v.hypothesis, config: v.config });
+      left -= vs.length;
+    }
+    if (left <= 0) continue;
+    const vs = await generateVariants(site.id, lp, base.config, left, null);
     for (const v of vs) arms.push({ name: `${fmtName(base.trigger)} · ${v.name}`.slice(0, 120), trigger: base.trigger, dims: v.dims, hypothesis: v.hypothesis, config: v.config });
   }
   // nomes únicos (a Publeno liga as versões pelo nome) e nenhuma versão igual ao controle ou a outra
@@ -387,6 +414,77 @@ async function prepareLp(site: { id: string; hostname: string }, triggers: Trigg
   }
   if (out.length < 2) throw new Error('não sobrou nenhuma versão diferente do controle');
   return out;
+}
+
+/* ---------------- 0.18.90 · torneio de modelos do card por site ---------------- */
+/** Candidatos na ordem do torneio: os menos testados no site primeiro (número de versões nos experimentos), depois a lista. */
+async function themeQueue(siteId: string, candidates: CardTheme[]): Promise<CardTheme[]> {
+  const rows = await q<{ theme: string; n: number }>(`
+    SELECT COALESCE(a->'config'->>'card_theme', '') AS theme, count(*)::int AS n
+      FROM arb_rewarded_test_runs r, jsonb_array_elements(r.arms) a
+     WHERE r.site_id = $1 AND r.status <> 'failed' AND a->>'trigger' = 'element_custom' GROUP BY 1`, [siteId]);
+  const used = new Map(rows.map((r) => [r.theme, r.n]));
+  return [...candidates].sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0) || candidates.indexOf(a) - candidates.indexOf(b));
+}
+
+export interface ThemeStanding { theme: CardTheme; label: string; sessions: number; revenueUsd: number; pageViews: number; rpmSessions: number | null; lps: number }
+/** Números de cada modelo do card no site: soma das versões de card de todos os experimentos (fora os que falharam). */
+export async function themeStandings(siteId: string): Promise<{ standings: ThemeStanding[]; since: string | null }> {
+  const runs = await q<{ arms: RunArm[]; results: Record<string, ArmResult>; started_at: string | null }>(
+    `SELECT arms, results, started_at FROM arb_rewarded_test_runs WHERE site_id = $1 AND status <> 'failed'`, [siteId]);
+  const by = new Map<CardTheme, ThemeStanding>();
+  let since: string | null = null;
+  for (const r of runs) {
+    const seen = new Set<CardTheme>();
+    (r.arms ?? []).forEach((a, i) => {
+      if (a.trigger !== 'element_custom') return;
+      const t = ((a.config as { card_theme?: CardTheme }).card_theme ?? '') as CardTheme;
+      const x = r.results?.[String(i)];
+      const cur = by.get(t) ?? { theme: t, label: themeLabel(t), sessions: 0, revenueUsd: 0, pageViews: 0, rpmSessions: null, lps: 0 };
+      if (x) { cur.sessions += x.sessions; cur.revenueUsd += x.revenueUsd; cur.pageViews += x.pageViews; }
+      if (!seen.has(t)) { cur.lps++; seen.add(t); }
+      by.set(t, cur);
+    });
+    if (seen.size > 1 && r.started_at && (!since || r.started_at < since)) since = r.started_at;
+  }
+  const standings = [...by.values()].map((x) => ({ ...x, revenueUsd: Number(x.revenueUsd.toFixed(4)), rpmSessions: x.sessions > 0 ? (x.revenueUsd / x.sessions) * 1000 : null }))
+    .sort((a, b) => (b.rpmSessions ?? -1) - (a.rpmSessions ?? -1));
+  return { standings, since };
+}
+
+/**
+ * Decide o modelo do card do site com as travas do teste de gatilho (test.minDays, minSessionsPerArm, minLiftPct):
+ * todos os modelos testados com sessões suficientes e o líder com a vantagem mínima sobre o segundo → vencedor. Sem
+ * vencedor em 2 × test.maxDays: inconclusivo (fica o modelo base). Devolve uma nota para o resumo do job.
+ */
+async function decideCardTheme(site: Site): Promise<string> {
+  const p = (await rewardedSkill()).params;
+  const ts = themeSettings(p, site.niche);
+  if (ts.mode !== 'tournament' || await siteThemeDecision(site.id)) return '';
+  const { standings, since } = await themeStandings(site.id);
+  if (!since || standings.length < 2) return '';
+  const d = await testDefaults();
+  const days = Math.floor((Date.now() - Date.parse(since)) / 86_400_000);
+  const allSampled = standings.every((x) => x.sessions >= d.minSessionsPerArm);
+  const [lead, second] = standings;
+  const lift = lead.rpmSessions != null && second?.rpmSessions ? ((lead.rpmSessions - second.rpmSessions) / second.rpmSessions) * 100 : null;
+  const table = standings.map((x) => `${x.label}: ${x.sessions} sessões, US$ ${x.rpmSessions?.toFixed(2) ?? '—'}/mil`).join('; ');
+  let status: 'decided' | 'inconclusive', theme: CardTheme, note: string;
+  if (days >= d.minDays && allSampled && lift != null && lift >= d.minLiftPct && !ts.blocked.includes(lead.theme)) {
+    status = 'decided'; theme = lead.theme;
+    note = `[automático] ${lead.label} venceu com ${lift.toFixed(1)}% a mais de receita por mil sessões que ${second.label}, depois de ${days} dias. ${table}.`;
+  } else if (days >= 2 * d.maxDays) {
+    status = 'inconclusive'; theme = ts.base;
+    note = `[automático] Sem modelo vencedor em ${days} dias (${!allSampled ? `algum modelo abaixo de ${d.minSessionsPerArm} sessões` : `vantagem de ${lift?.toFixed(1) ?? '—'}%, mínimo ${d.minLiftPct}%`}): fica ${themeLabel(ts.base)}. ${table}.`;
+  } else return '';
+  const ins = await one(`INSERT INTO arb_card_theme_decisions (site_id, status, card_theme, results, note) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (site_id) DO NOTHING RETURNING site_id`,
+    [site.id, status, theme, JSON.stringify(standings), note.slice(0, 2000)]);
+  if (!ins) return '';
+  await agentEvent(site.id, 'content', 'action', `Torneio de modelos do Card da Publeno em ${site.hostname}: ${note.replace('[automático] ', '')} Os cards novos do site usam ${themeLabel(theme)}; os experimentos seguintes variam a copy dentro dele.`);
+  await notify(site.id, 'content', 'info', `Modelo do card ${status === 'decided' ? 'decidido' : 'sem vencedor'} (${site.hostname})`,
+    `${status === 'decided' ? `${themeLabel(theme)} venceu o torneio de modelos do Card da Publeno` : 'O torneio de modelos do Card da Publeno terminou sem vencedor'}. Veja em Testes de gatilho do rewarded.`,
+    { link: '/agencia/testes-rewarded', dedupeKey: `card-theme:${site.id}`, everyHours: 24 * 365, userId: site.created_by });
+  return status === 'decided' ? `modelo do card decidido: ${themeLabel(theme)}` : 'torneio de modelos do card sem vencedor';
 }
 
 const ELIGIBLE_SQL = `
@@ -551,6 +649,10 @@ export async function syncSiteAbRuns(site: Site): Promise<string> {
     await agentEvent(site.id, 'content', 'action', `A/B do rewarded encerrado nas LPs ${closedLp.join(', ')}: aplicada a versão com chance de ser a melhor de pelo menos ${Math.round(d.minConfidence * 100)}%, quando houve (senão fica o bloco atual). LP aprovada abre o ciclo 2, com até ${d.armsPerLp} versões.`);
     notes.push(`${closedLp.length} A/B de LP encerrado(s)`);
   }
+
+  // 0.18.90 · modelo do card do site (torneio)
+  const themeNote = await decideCardTheme(site).catch((e) => { console.error('[agency.content] modelo do card', errText(e)); return ''; });
+  if (themeNote) notes.push(themeNote);
 
   // decidir o formato dos testes de gatilho: travas do Pluto + confiança da Publeno; sem vencedor em max_days, inconclusivo
   const tests = d.publenoAb === 'auto'

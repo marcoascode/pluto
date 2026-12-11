@@ -30,7 +30,10 @@ import { conflict, HttpError, notFound, parse } from '../lib/http.js';
 import { blankConfig, blockConfigSchema, checkBlock, lpOf, normPath, ownElementHtml, parseConfig, pasteSheet, QUIZ_LIMITS, TRIGGERS, type Trigger } from '../services/rewardedBlock.js';
 import { generateBlock, modalDefaults } from '../services/rewardedBlockAi.js';
 import { AB_TRIGGERS, defaultTrigger, evaluateTest, recordDecision, testDefaults, type TestRow } from '../services/rewardedTests.js';
-import { abTestsMode, closeTestRuns, testRuns } from '../services/rewardedAbTests.js';
+import { abTestsMode, closeTestRuns, testRuns, themeStandings } from '../services/rewardedAbTests.js';
+import { rewardedSkill } from '../services/rewardedBlockAi.js';
+import { themeLabel } from '../services/rewardedBlock.js';
+import { themeSettings } from '../services/rewardedCardThemes.js';
 import { journeyArticles, publenoDomainId } from '../services/sync/publenoMcp.js';
 import { markActive, publenoSyncMode, pushBlock } from '../services/publenoRewarded.js';
 
@@ -297,8 +300,36 @@ rewardedRouter.get('/rewarded-tests', async (_req, res) => {
     SELECT r.niche, r.site_id::text AS "siteId", d.hostname, r.trigger, r.test_id::text AS "testId", u.name AS "decidedBy", r.decided_at AS "decidedAt"
       FROM arb_rewarded_defaults r LEFT JOIN arb_sites s ON s.id = r.site_id LEFT JOIN domains d ON d.id = s.domain_id LEFT JOIN users u ON u.id = r.decided_by
      ORDER BY r.niche, d.hostname NULLS FIRST`);
-  const sites = await q(`SELECT s.id::text, d.hostname, s.niche FROM arb_sites s JOIN domains d ON d.id = s.domain_id ORDER BY d.hostname`);
-  res.json({ tests: await Promise.all(tests.map(testView)), defaults, sites, skillDefaults: await testDefaults(), abMode: await abTestsMode() });
+  const sites = await q<{ id: string; hostname: string; niche: string }>(`SELECT s.id::text, d.hostname, s.niche FROM arb_sites s JOIN domains d ON d.id = s.domain_id ORDER BY d.hostname`);
+  res.json({ tests: await Promise.all(tests.map(testView)), defaults, sites, skillDefaults: await testDefaults(), abMode: await abTestsMode(), cardThemes: await cardThemeView(sites) });
+});
+
+/** 0.18.90 · Modelo do Card da Publeno por site: decisão do torneio (ou andamento) e os números de cada modelo. */
+async function cardThemeView(sites: { id: string; hostname: string; niche: string }[]) {
+  const p = (await rewardedSkill()).params;
+  const decisions = await q<{ site_id: string; status: string; card_theme: string; note: string; decided_at: string; decided_by: string | null }>(`
+    SELECT c.site_id::text, c.status, c.card_theme, c.note, c.decided_at, u.name AS decided_by FROM arb_card_theme_decisions c LEFT JOIN users u ON u.id = c.decided_by`);
+  const out = [];
+  for (const s of sites) {
+    const ts = themeSettings(p, s.niche);
+    const d = decisions.find((x) => x.site_id === s.id);
+    const { standings, since } = await themeStandings(s.id);
+    if (!d && !standings.length) continue;
+    out.push({
+      siteId: s.id, hostname: s.hostname, niche: s.niche, mode: ts.mode, base: ts.base, baseLabel: themeLabel(ts.base),
+      candidates: ts.candidates.map((t) => ({ theme: t, label: themeLabel(t) })), since,
+      decision: d ? { status: d.status, theme: d.card_theme, label: themeLabel(d.card_theme), note: d.note, decidedAt: d.decided_at, decidedBy: d.decided_by } : null,
+      standings,
+    });
+  }
+  return out;
+}
+
+/** 0.18.90 · Reabre o torneio de modelos do card de um site (apaga a decisão). */
+rewardedRouter.delete('/rewarded-card-themes/:siteId', superAdminOnly, async (req, res) => {
+  const sid = parse(id, req.params.siteId);
+  await q(`DELETE FROM arb_card_theme_decisions WHERE site_id = $1`, [sid]);
+  res.json({ ok: true });
 });
 
 const armsSchema = z.array(trigger).min(2, 'um teste compara pelo menos 2 gatilhos').max(3).refine((a) => new Set(a).size === a.length, 'gatilho repetido');

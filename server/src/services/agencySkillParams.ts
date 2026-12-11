@@ -9,6 +9,7 @@
  * Ao incluir um parâmetro novo num esquema, inclua também a linha dele em PARAM_DOCS (a tela mostra a lista).
  */
 import { z } from 'zod';
+import { CARD_THEMES, VIDEO_DURATIONS } from './rewardedBlock.js';
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'use HH:MM, ex.: "00:00"');
 /** evento do pixel (LinkClick, AdImpression, Purchase…) ou ID numérico de uma conversão personalizada */
@@ -141,6 +142,10 @@ const orchestrator = z.object({
 /** 0.18.35 · 0.18.36 · Configurador do rewarded: três gatilhos e travas do teste por nicho (limites do painel da Publeno). */
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'cor: use #RRGGBB, ex.: "#1A73E8"');
 const TRIGGER = z.enum(['quiz', 'element_custom', 'element_custom_user']);
+const THEME = z.enum(CARD_THEMES, { error: `modelo do card: ${CARD_THEMES.map((t) => `"${t}"`).join(', ')}` });
+const themeList = z.array(THEME).max(20).refine((a) => new Set(a).size === a.length, 'modelo repetido');
+const themesByNiche = z.object({ jobs: themeList, courses: themeList, games: themeList, other: themeList }).partial().strict();
+const VIDEO = z.enum(VIDEO_DURATIONS, { error: 'segundos: "0" (sem limite) ou de 5 em 5 até "120"' });
 const rewardedQuiz = z.object({
   defaultTrigger: TRIGGER,
   questions: int(1, 20),
@@ -184,6 +189,17 @@ const rewardedQuiz = z.object({
   }).partial().strict(),
   /** 0.18.81 · página só do Elemento próprio no teste de LP */
   lpOwnElementPage: z.boolean(),
+  /** 0.18.90 · modelos do Card da Publeno (torneio por site) e tempo máximo do vídeo premiado */
+  cardThemes: z.object({
+    mode: z.enum(['tournament', 'fixed'], { error: 'use "tournament" ou "fixed"' }),
+    theme: THEME,
+    candidates: themesByNiche,
+    blocked: themesByNiche,
+  }).partial().strict(),
+  video: z.object({
+    maxDuration: VIDEO,
+    test: z.array(VIDEO).max(4, 'máximo 4 durações').refine((a) => new Set(a).size === a.length, 'duração repetida'),
+  }).partial().strict(),
 }).partial().strict();
 
 /** 0.18.44 · Guardião de risco */
@@ -264,6 +280,8 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'ownElement', type: '{ "placement": "more_link" | "after_intro" | "end" }', description: 'Elemento próprio: onde o botão swp-run-rewarded vai na LP.' },
     { key: 'publenoSync', type: '"auto" | "manual"', description: 'Envio dos blocos à Publeno. "auto" (padrão): o Pluto liga na Publeno, pela API, os blocos das variantes das LPs em teste assim que ficam prontos, envia o bloco que um SuperAdmin ativa na tela e desliga (status Inativo, sem apagar) os blocos arquivados. "manual": nada é enviado; os blocos são copiados no painel pelo roteiro "Copiar para a Publeno" e confirmados à mão.' },
     { key: 'variantSequence', type: '[…]', description: 'Ignorado desde 0.18.81: o teste de LP usa o A/B da Publeno na própria LP (quiz × card e versões) em vez de uma página por gatilho.' },
+    { key: 'cardThemes', type: '{ "mode": "tournament" | "fixed", "theme": modelo, "candidates": { "jobs"|"courses"|"games"|"other": [modelos] }, "blocked": { …: [modelos] } }', description: 'Modelos do Card da Publeno: "" (Card de sempre), stories, editorial, preview (Prévia do artigo), lock (Cadeado), chat (Conversa), ticket (Passe de leitura), steps (Passo a passo), question (Pergunta rápida), gift (Presente), sheet (Folha de baixo), toc (Sumário), reveal (Revelação da imagem), retro, flip (Carta que vira), brutal, envelope, battery (Bateria), vinyl (Toca-discos), glass (Vidro fosco), minimal. "tournament" (padrão): enquanto o site não tem modelo decidido, as versões de card do A/B de cada LP trocam o modelo (os menos testados no site primeiro, com os textos do modelo escritos pela IA no idioma do site); somando todas as LPs do site, o modelo com sessões suficientes (test.minSessionsPerArm) e vantagem mínima (test.minLiftPct) depois de test.minDays dias vira o modelo dos cards novos do site; sem vencedor em 2 × test.maxDays dias fica theme. "fixed": sempre theme, sem torneio. theme padrão "" (Card de sempre). Candidatos padrão: jobs [steps, preview, toc, editorial], courses [toc, steps, preview, editorial], games [stories, flip, retro, reveal], other [toc, preview, editorial, lock]. Bloqueados padrão (parecem prêmio, promessa ou interface falsa): jobs [gift, ticket, retro, brutal, battery], courses e other [gift, ticket], games []. O vencedor de cada site aparece em Testes de gatilho do rewarded, onde um SuperAdmin pode reabrir o torneio.' },
+    { key: 'video', type: '{ "maxDuration": "0"-"120", "test": ["30", "15"] }', description: 'Tempo máximo do vídeo premiado (cartão "Anúncio" da Publeno, qualquer gatilho; display segue com os 7 s do Google). maxDuration = o dos blocos novos (padrão "0", sem limite). test = durações que entram como versões no A/B da LP (só o vídeo muda; até 2 por experimento com 6 versões ou mais, ou seja, no ciclo 2 e nos testes de gatilho). Padrão ["30", "15"]; [] desliga.' },
     { key: 'lpOwnElementPage', type: 'true | false', description: 'Teste de LP: true (padrão) = além da LP com o A/B da Publeno, uma segunda página só com o Elemento próprio (o A/B não troca esse gatilho), com campanha própria; false = só a LP.' },
 
     { key: 'test', type: '{ "arms": [2-3 gatilhos], "minDays", "minSessionsPerArm", "minLiftPct", "maxPagesPerSessionDropPct", "maxDays": 1-90, "minConfidence": 0.8-0.99, "publenoAb": "auto" | "manual", "lpArms": 2-8, "lpAbDays": 3-28, "armsPerLp": 2-8 }', description: 'A/B do rewarded na Publeno. Teste de LP nova (sempre, com publenoSync "auto"): a LP ganha um experimento com lpArms versões (padrão 4: o bloco atual, o outro formato e uma versão da IA de cada formato); após lpAbDays dias do início do experimento (padrão 10; segue mesmo com a LP já aprovada e encerra antes se ela for descartada) é aplicada a versão com chance de ser a melhor ≥ minConfidence (padrão 0.95), senão fica o bloco atual; LP aprovada (inclusive no modelo antigo, sem ciclo 1) abre, depois do ciclo 1, o ciclo 2 com armsPerLp versões (padrão 8; variam copy, cores, estrutura do quiz, posição do card e ícone), encerrado quando uma versão chega à confiança depois de minDays dias (padrão 7) ou em maxDays (padrão 28). Testes de gatilho por nicho/site: publenoAb "manual" (padrão) = resultados lançados à mão; "auto" = o agente cria um teste por site sem gatilho decidido, roda as LPs no A/B com armsPerLp versões e decide o formato pelas travas (minDays, minSessionsPerArm, minLiftPct, maxPagesPerSessionDropPct) mais a confiança da Publeno.' },
