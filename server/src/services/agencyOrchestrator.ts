@@ -29,9 +29,11 @@ import { config } from '../config.js';
 import { one, q } from '../db.js';
 import { addDays, today } from '../lib/dates.js';
 import { checklist } from './agencyChecks.js';
-import { activeSites, agentEvent, aiSpendThisMonth, brl, ddmm, skillParams, syncedMetaAccount, type AgentSite, holdText } from './agencyAgents.js';
+import { activeSites, agentEvent, aiSpendThisMonth, COPY_ACTIONS_SQL, ddmm, skillParams, syncedMetaAccount, type AgentSite, holdText } from './agencyAgents.js';
 import { decideLpTests, LEGACY_VARIANT_SQL, variantLabel, weekday } from './lpTests.js';
 import type { JobResult } from './sync/index.js';
+import type { MediaBuyerParams } from './agencyMediaBuyer.js';
+import { campaignSpecs, CYCLE_DEFAULTS, insertCampaignTasks, runLpCycle } from './lpCycles.js';
 
 export interface OrchestratorParams {
   /** 0.18.63 · LPs novas por dia útil */
@@ -44,6 +46,8 @@ export interface OrchestratorParams {
   maxNewTestsPerDay: number;
   /** até a 0.18.62: tamanho do portfólio; ignorado desde o teste de LP de uma semana */
   targetActiveTests?: number;
+  /** 0.18.88 · produção de LPs: diária (padrão) ou em ciclos (lpCycles.ts) */
+  lpMode?: 'daily' | 'cycle'; lpsPerCycle?: number; cycleDays?: number; onCycleEnd?: 'ask' | 'keep' | 'new';
 }
 export const ORCHESTRATOR_DEFAULTS: OrchestratorParams = { lpsPerWorkday: 1, testDays: 7, workDays: [1, 2, 3, 4, 5], maxNewTestsPerDay: 10 };
 const WEEKDAY = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
@@ -59,12 +63,14 @@ export async function runAgencyOrchestrator(): Promise<JobResult> {
   const { params, version, invalid } = await skillParams<OrchestratorParams>('orchestrator');
   const p: OrchestratorParams = { ...ORCHESTRATOR_DEFAULTS, ...params };
   if (invalid.length) await agentEvent(null, 'orchestrator', 'warn', `Parâmetros da Skill Orquestrador (v${version}) inválidos, usando os padrões: ${invalid.join('; ')}`, { dedupeKey: 'params', everyHours: 24 });
+  // 0.18.88 · campanhas por LP: estratégia ativa do Gestor de mídia (uma campanha ou o par CBO + ABO)
+  const mb = (await skillParams<MediaBuyerParams>('media-buyer')).params;
 
   const notes: string[] = [];
   let failed = 0;
   for (const site of sites) {
     try {
-      notes.push(`${site.hostname}: ${await orchestrateSite(site, p)}`);
+      notes.push(`${site.hostname}: ${await orchestrateSite(site, p, mb)}`);
     } catch (e) {
       failed++;
       const msg = (e as Error).message;
@@ -75,7 +81,7 @@ export async function runAgencyOrchestrator(): Promise<JobResult> {
   return { status: failed === sites.length ? 'failed' : 'success', message: notes.join(' · ').slice(0, 500) };
 }
 
-async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<string> {
+async function orchestrateSite(site: AgentSite, p: OrchestratorParams, mb: Partial<MediaBuyerParams>): Promise<string> {
   const day = today();
   if (!site.operation_start_date) {
     await agentEvent(site.id, 'orchestrator', 'warn', 'Site em operação sem data de início: defina a data no cadastro.', { dedupeKey: 'no-start', everyHours: 24 });
@@ -117,11 +123,18 @@ async function orchestrateSite(site: AgentSite, p: OrchestratorParams): Promise<
     return [...notes, 'teto de IA atingido'].join('; ');
   }
 
+  // 0.18.88 · estratégia de ciclos: lpsPerCycle LPs de uma vez a cada cycleDays dias (lpCycles.ts), sem a cadência diária
+  if (p.lpMode === 'cycle') {
+    const cfg = { lpsPerCycle: p.lpsPerCycle ?? CYCLE_DEFAULTS.lpsPerCycle, cycleDays: p.cycleDays ?? CYCLE_DEFAULTS.cycleDays, onCycleEnd: p.onCycleEnd ?? CYCLE_DEFAULTS.onCycleEnd };
+    notes.push(await runLpCycle(site, { cfg, mb, specialAdCategories: nicheSpecialCategories(site.niche) }));
+    return notes.filter(Boolean).join('; ');
+  }
+
   // 3 · cadência (0.18.66): na véspera de um dia de campanha. Padrão: trabalha de domingo a quinta, campanhas de segunda a sexta
   const next = addDays(day, 1);
   if (!p.workDays.includes(weekday(next))) return [...notes, `${WEEKDAY[weekday(day)]}: amanhã (${WEEKDAY[weekday(next)]}) não começa campanha, nada aberto`].join('; ');
   notes.push(await requestLps(site, p, day));
-  notes.push(await openCampaigns(site, p, day));
+  notes.push(await openCampaigns(site, p, day, mb));
   return notes.filter(Boolean).join('; ');
 }
 
@@ -152,7 +165,7 @@ interface VariantRow { id: string; seq: number; trigger: 'quiz' | 'element_custo
  * 3b · campanhas das LPs em teste, para começar amanhã (0.18.81): a 1ª de cada página com o bloco ativo, e uma nova para
  * a página cuja campanha o Otimizador encerrou (sem outra campanha ativa dela). No máximo uma campanha nova por LP por dia.
  */
-async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string): Promise<string> {
+async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string, mb: Partial<MediaBuyerParams>): Promise<string> {
   const tests = await q<TestRow>(`
     SELECT t.id::text, t.title, t.lp_url, t.started_on::text, t.ends_on::text,
            (SELECT count(*) FROM arb_lp_variants v WHERE v.test_id = t.id AND v.launched_on = $2::date)::int AS today_opened
@@ -186,7 +199,7 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
              AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.status = 'ENABLED'
                               AND c.external_id IN (SELECT ext FROM camp WHERE vid = v.id
                                                     UNION SELECT x.budget_object_id FROM arb_optimizer_actions x
-                                                     WHERE x.action IN ('scale_duplicate', 'scale_winner') AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM camp WHERE vid = v.id)))
+                                                     WHERE x.action IN ${COPY_ACTIONS_SQL} AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM camp WHERE vid = v.id)))
              AND NOT EXISTS (SELECT 1 FROM arb_tasks tk WHERE tk.id = v.task_id AND tk.status IN ('pending', 'in_progress', 'review'))))
        ORDER BY (v.status = 'launched'), v.seq LIMIT 1`, [t.id]);
     if (!v) {
@@ -206,16 +219,16 @@ async function openCampaigns(site: AgentSite, p: OrchestratorParams, day: string
       specialAdCategories: nicheSpecialCategories(site.niche), minRoiPct: site.min_roi_pct,
       lpTestId: t.id, variantId: v.id, variantSeq: v.seq, variantLabel: label, testDay, testDays: p.testDays,
     };
-    const ins = await one<{ id: string }>(`
-      INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'media-buyer', 'new_test', $2, $3, $4)
-      ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING RETURNING id::text`,
-      [site.id, `Novo teste: ${site.hostname}${v.lp_path || '/'} · dia ${testDay} · ${label}`, JSON.stringify(payload), `lpv:${v.id}${v.campaigns > 0 ? `:${v.campaigns + 1}` : ''}`]);
+    // 0.18.88: uma campanha, ou o par CBO + ABO (eventos alternados pela LP: o ID do teste decide a vez)
+    const specs = campaignSpecs(mb, site.test_budget_brl, Number(t.id));
+    const made = await insertCampaignTasks(site.id, payload, specs, `Novo teste: ${site.hostname}${v.lp_path || '/'} · dia ${testDay} · ${label}`, `lpv:${v.id}${v.campaigns > 0 ? `:${v.campaigns + 1}` : ''}`);
+    const ins = made.ids.length ? { id: made.ids[0] } : null;
     if (!ins) continue;
     await q(`UPDATE arb_lp_variants SET status = 'launched', task_id = $2, launched_on = $3::date, campaigns = campaigns + 1, updated_at = now() WHERE id = $1`, [v.id, ins.id, day]);
     if (!t.started_on) await q(`UPDATE arb_lp_tests SET started_on = $2::date, ends_on = $3::date, updated_at = now() WHERE id = $1`, [t.id, startedOn, endsOn]);
     budget--; n++;
     await agentEvent(site.id, 'orchestrator', 'action',
-      `${v.relaunch ? `Campanha nova (a anterior foi encerrada pelo Otimizador)` : 'Campanha'} do dia ${testDay}/${p.testDays} da LP "${t.title}": página ${v.seq} (${label}, ${v.lp_path}), orçamento ${brl(site.test_budget_brl)}/dia, início em ${ddmm(start.date)} às ${start.time}${payload.specialAdCategories.length ? ', categoria especial Emprego' : ''}. Teste até ${ddmm(endsOn)}. Tarefa #${ins.id} para o Gestor de mídia.`,
+      `${v.relaunch ? `Campanha nova (a anterior foi encerrada pelo Otimizador)` : 'Campanha'} do dia ${testDay}/${p.testDays} da LP "${t.title}": página ${v.seq} (${label}, ${v.lp_path}), ${made.labels.join(' e ')}, início em ${ddmm(start.date)} às ${start.time}${payload.specialAdCategories.length ? ', categoria especial Emprego' : ''}. Teste até ${ddmm(endsOn)}. Tarefa(s) #${made.ids.join(', #')} para o Gestor de mídia.`,
       { data: { taskId: ins.id, ...payload } });
   }
   if (waiting.length) {

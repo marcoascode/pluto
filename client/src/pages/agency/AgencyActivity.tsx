@@ -226,8 +226,15 @@ function AdReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; ca
               {d.imageUrl && <Box component="img" src={d.imageUrl} alt="" sx={{ width: '100%', aspectRatio: '1 / 1', objectFit: 'cover', borderRadius: 0.5, display: 'block' }} />}
               <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>A{d.seq} · {d.angle}</Typography>
               <Typography variant="caption" component="div" sx={{ whiteSpace: 'pre-wrap', maxHeight: 120, overflowY: 'auto' }}>{d.primaryText}</Typography>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>{d.headline}</Typography>
-              <Typography variant="caption" component="div" color="text.secondary">{d.description} · botão {CTA_LABEL[d.cta] ?? d.cta}</Typography>
+              {d.copyVariants?.length ? d.copyVariants.map((c, j) => (
+                <Box key={j} sx={{ mt: 0.5 }}>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}><Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>CJ{j + 1} · </Box>{c.headline}</Typography>
+                  <Typography variant="caption" component="div" color="text.secondary">{c.description} · botão {CTA_LABEL[c.cta] ?? c.cta}</Typography>
+                </Box>
+              )) : <>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{d.headline}</Typography>
+                <Typography variant="caption" component="div" color="text.secondary">{d.description} · botão {CTA_LABEL[d.cta] ?? d.cta}</Typography>
+              </>}
               {review && canAct && <Button size="small" sx={{ mt: 0.5 }} color={on ? 'inherit' : 'success'} onClick={() => toggle(d.id)}>{on ? 'Tirar' : 'Incluir'}</Button>}
             </Box>
           );
@@ -237,7 +244,7 @@ function AdReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; ca
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
           <Button size="small" variant="contained" disabled={!chosen.size || publish.isPending || regen.isPending}
             onClick={() => publish.mutate({ id: t.id, approvedIds: [...chosen] }, {
-              onSuccess: (r) => onMsg(`Campanha ${r.metaCampaignId} criada na Meta com ${r.adIds.length} anúncio(s). Início ${r.startTime}.`),
+              onSuccess: (r) => onMsg(`Campanha ${r.metaCampaignId} criada na Meta com ${r.adIds.length} anúncio(s). Início ${r.startTime}.${t.payload?.pairRole === 'cbo' ? ' A campanha ABO do par sai em seguida, com os mesmos anúncios (acompanhe nesta tela).' : ''}`),
               onError: (e) => onMsg(errMsg(e, 'Não foi possível publicar.')),
             })}>
             {publish.isPending ? 'Publicando…' : `Publicar ${chosen.size} anúncio(s) na Meta`}

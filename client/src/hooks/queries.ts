@@ -151,4 +151,6 @@ export function useAgencyRewardedTests() { return useQuery({ queryKey: qk.agency
 /** 0.18.39 · Atividade dos agentes: atualiza a cada minuto (o Orquestrador roda a cada 15 min, o Otimizador a cada hora). */
 export function useAgencyNotifications(unread: boolean, enabled = true) { return useQuery({ queryKey: qk.agencyNotifications(unread), queryFn: () => agencyApi.notifications(unread), enabled, staleTime: 0, refetchInterval: 60_000 }); }
 export function useAgencyActivity(siteId: string) { return useQuery({ queryKey: qk.agencyActivity(siteId), queryFn: () => agencyApi.activity(siteId), enabled: !!siteId, staleTime: 0, refetchInterval: 60_000 }); }
-export function useAgencySkillVersions(key: string | null) { return useQuery({ queryKey: qk.agencySkillVersions(key ?? ''), queryFn: () => agencyApi.skillVersions(key!), enabled: !!key, staleTime: 0 }); }
+export function useAgencySkillVersions(key: string | null, sid: string | null) { return useQuery({ queryKey: qk.agencySkillVersions(`${key ?? ''}:${sid ?? ''}`), queryFn: () => agencyApi.skillVersions(key!, sid!), enabled: !!key && !!sid, staleTime: 0 }); }
+/** 0.18.88 · ciclos de LP (estratégia "4 LPs a cada 12 dias" do Orquestrador) */
+export function useAgencyLpCycles(enabled: boolean) { return useQuery({ queryKey: qk.agencyLpCycles, queryFn: agencyApi.lpCycles, enabled, staleTime: 0 }); }

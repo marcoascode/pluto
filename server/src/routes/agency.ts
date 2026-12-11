@@ -11,10 +11,16 @@
  *  PUT    /agency/sites/:id/status              setup | active | paused ("active" só com o checklist completo)
  *  POST   /agency/sites/:id/check               testa as conexões (WordPress, Meta, Google Ads, provedor de imagem, Claude)
  *  DELETE /agency/sites/:id                     remove o cadastro (não mexe no domínio)
- *  GET    /agency/skills                        Skills dos agentes com a versão atual
- *  GET    /agency/skills/:key/versions          histórico de versões de uma Skill
- *  POST   /agency/skills/:key/versions          salva uma versão nova
- *  POST   /agency/skills/:key/restore           restaura uma versão antiga (vira a versão mais nova)
+ *  GET    /agency/skills                        Skills dos agentes: estratégias (0.18.88) com a versão atual de cada uma e a ativa
+ *  POST   /agency/skills/:key/strategies        0.18.88 · "Criar Skill": estratégia nova do agente (versão 1)
+ *  PUT    /agency/skills/:key/strategies/:sid   0.18.88 · renomeia / muda a descrição
+ *  DELETE /agency/skills/:key/strategies/:sid   0.18.88 · apaga uma estratégia criada na tela (não a ativa)
+ *  GET    /agency/skills/:key/strategies/:sid/versions  histórico de versões de uma estratégia
+ *  POST   /agency/skills/:key/strategies/:sid/versions  salva uma versão nova
+ *  POST   /agency/skills/:key/strategies/:sid/restore   restaura uma versão antiga (vira a versão mais nova)
+ *  POST   /agency/skills/:key/strategies/:sid/activate  0.18.88 · usa a estratégia no agente ({ lpCycle } no Orquestrador, { campaigns } no Gestor de mídia)
+ *  GET    /agency/lp-cycles                     0.18.88 · ciclos de LP por site e LPs existentes
+ *  POST   /agency/lp-cycles/:cid/decide         0.18.88 · próximo ciclo: { choice: keep | new | existing, lpTestIds }
  *  POST   /agency/skills/:key/params/validate   0.18.33 · confere os Parâmetros (JSON) sem salvar → { errors }
  *  GET    /agency/costs?from&to                 0.18.31 · despesas de API por site (Claude), dia a dia e no mês contra o teto
  *  GET    /agency/costs/calls?siteId&from&to&limit&offset  0.18.37 · detalhamento: cada chamada de API dos agentes (paginado)
@@ -49,6 +55,10 @@ import { lpTestNumbers } from '../services/lpTests.js';
 import { lpTestRuns } from '../services/rewardedAbTests.js';
 import { graphGet } from '../services/metaGraph.js';
 import { ensureSkills } from '../services/agencySkills.js';
+import { activateStrategy } from '../services/agencyStrategies.js';
+import { CYCLE_DEFAULTS, cycleOverview, decideCycle } from '../services/lpCycles.js';
+import { skillParams } from '../services/agencyAgents.js';
+import type { OrchestratorParams } from '../services/agencyOrchestrator.js';
 import { adminClient } from '../services/agencyCosts.js';
 import { PARAM_DOCS, validateSkillParams } from '../services/agencySkillParams.js';
 import { requestRun } from '../services/sync/index.js';
@@ -272,6 +282,8 @@ agencyRouter.delete('/sites/:id', superAdminOnly, async (req, res) => {
 });
 
 /* ---------------- Skills ---------------- */
+/* 0.18.88 · Cada Skill (agente) tem estratégias: conjuntos de dados (base, diretrizes, parâmetros) com histórico próprio.
+   A estratégia ativa é a que os agentes leem; trocar de estratégia não apaga nada. */
 const skillKey = z.string().regex(/^[a-z0-9-]{2,40}$/, 'skill inválida');
 const VERSION_SQL = `
   SELECT v.version, v.base, v.guidelines, v.params, v.note, v.created_at AS "createdAt", u.name AS "createdBy"
@@ -279,19 +291,30 @@ const VERSION_SQL = `
 
 agencyRouter.get('/skills', async (_req, res) => {
   await ensureSkills();
-  const skills = await q(`
-    SELECT s.key, s.name, s.description,
-           (SELECT count(*)::int FROM arb_skill_versions x WHERE x.skill_key = s.key) AS "versionCount",
-           (SELECT row_to_json(c) FROM (${VERSION_SQL} WHERE v.skill_key = s.key ORDER BY v.version DESC LIMIT 1) c) AS current
-      FROM arb_skills s ORDER BY s.sort, s.key`);
+  const skills = await q<{ key: string }>(`
+    SELECT s.key, s.name, s.description, s.active_strategy_id::text AS "activeStrategyId", s.activated_at AS "activatedAt", ua.name AS "activatedBy",
+           COALESCE((SELECT json_agg(x ORDER BY (x."seedKey" IS NOT DISTINCT FROM 'default') DESC, x."createdAt", x.id) FROM (
+             SELECT st.id::text AS id, st.name, st.description, st.seed_key AS "seedKey", st.created_at AS "createdAt",
+                    (SELECT count(*)::int FROM arb_skill_versions x WHERE x.strategy_id = st.id) AS "versionCount",
+                    (SELECT row_to_json(c) FROM (${VERSION_SQL} WHERE v.strategy_id = st.id ORDER BY v.version DESC LIMIT 1) c) AS current
+               FROM arb_skill_strategies st WHERE st.skill_key = s.key) x), '[]') AS strategies
+      FROM arb_skills s LEFT JOIN users ua ON ua.id = s.activated_by ORDER BY s.sort, s.key`);
   res.json({ skills: skills.map((k) => ({ ...k, paramsDoc: PARAM_DOCS[k.key] ?? null })) });
 });
 
-agencyRouter.get('/skills/:key/versions', async (req, res) => {
-  const key = parse(skillKey, req.params.key);
-  const versions = await q(`${VERSION_SQL} WHERE v.skill_key = $1 ORDER BY v.version DESC`, [key]);
-  if (!versions.length) throw notFound('Skill não encontrada.');
-  res.json({ versions });
+/** Estratégia do agente (404 se não for dele). */
+async function strategyOf(key: string, sid: string) {
+  const s = await one<{ id: string; name: string; seed_key: string | null; active: boolean }>(`
+    SELECT s.id::text, s.name, s.seed_key, (k.active_strategy_id = s.id) AS active FROM arb_skill_strategies s JOIN arb_skills k ON k.key = s.skill_key
+     WHERE s.id = $1 AND s.skill_key = $2`, [sid, key]);
+  if (!s) throw notFound('Estratégia não encontrada.');
+  return s;
+}
+
+agencyRouter.get('/skills/:key/strategies/:sid/versions', async (req, res) => {
+  const key = parse(skillKey, req.params.key), sid = String(parse(id, req.params.sid));
+  await strategyOf(key, sid);
+  res.json({ versions: await q(`${VERSION_SQL} WHERE v.strategy_id = $1 ORDER BY v.version DESC`, [sid]) });
 });
 
 /** 0.18.33: parâmetros fora do esquema da Skill → 422 com todos os problemas de uma vez. */
@@ -305,39 +328,111 @@ agencyRouter.post('/skills/:key/params/validate', async (req, res) => {
   res.json({ errors: validateSkillParams(key, (req.body ?? {}).params) });
 });
 
-/** Grava a versão nova com o número seguinte (trava a Skill para duas gravações simultâneas não colidirem). */
-async function addVersion(key: string, v: { base: string; guidelines: string; params: unknown; note: string | null }, userId: string) {
+/** Grava a versão nova da estratégia com o número seguinte (trava a estratégia para duas gravações simultâneas não colidirem). */
+async function addVersion(key: string, sid: string, v: { base: string; guidelines: string; params: unknown; note: string | null }, userId: string) {
   return tx(async (c) => {
-    const s = await one(`SELECT key FROM arb_skills WHERE key = $1 FOR UPDATE`, [key], c);
-    if (!s) throw notFound('Skill não encontrada.');
-    const n = await one<{ n: number }>(`SELECT COALESCE(max(version), 0)::int + 1 AS n FROM arb_skill_versions WHERE skill_key = $1`, [key], c);
-    await q(`INSERT INTO arb_skill_versions (skill_key, version, base, guidelines, params, note, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [key, n!.n, v.base, v.guidelines, JSON.stringify(v.params ?? {}), v.note, userId], c);
+    const s = await one(`SELECT id FROM arb_skill_strategies WHERE id = $1 AND skill_key = $2 FOR UPDATE`, [sid, key], c);
+    if (!s) throw notFound('Estratégia não encontrada.');
+    const n = await one<{ n: number }>(`SELECT COALESCE(max(version), 0)::int + 1 AS n FROM arb_skill_versions WHERE strategy_id = $1`, [sid], c);
+    await q(`INSERT INTO arb_skill_versions (skill_key, strategy_id, version, base, guidelines, params, note, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [key, sid, n!.n, v.base, v.guidelines, JSON.stringify(v.params ?? {}), v.note, userId], c);
     return n!.n;
   });
 }
 
-agencyRouter.post('/skills/:key/versions', superAdminOnly, async (req, res) => {
+const versionBody = z.object({
+  base: z.string().trim().min(1, 'a base não pode ficar vazia').max(60_000),
+  guidelines: z.string().max(60_000).default(''),
+  params: z.record(z.string(), z.unknown()).default({}),
+  note: z.string().trim().min(3, 'descreva o motivo da alteração').max(500),
+});
+const strategyMeta = { name: z.string().trim().min(2, 'dê um nome à Skill').max(80, 'nome: máximo 80 caracteres'), description: z.string().trim().max(300).default('') };
+
+/** 0.18.88 · "Criar Skill": estratégia nova do agente, com a versão 1. Não fica ativa sozinha. */
+agencyRouter.post('/skills/:key/strategies', superAdminOnly, async (req, res) => {
   const key = parse(skillKey, req.params.key);
-  const b = parse(z.object({
-    base: z.string().trim().min(1, 'a base não pode ficar vazia').max(60_000),
-    guidelines: z.string().max(60_000).default(''),
-    params: z.record(z.string(), z.unknown()).default({}),
-    note: z.string().trim().min(3, 'descreva o motivo da alteração').max(500),
-  }), req.body);
+  const b = parse(versionBody.extend({ ...strategyMeta, note: z.string().trim().max(500).optional() }), req.body);
   assertParams(key, b.params);
-  const version = await addVersion(key, { base: b.base, guidelines: b.guidelines.trim(), params: b.params, note: b.note }, req.user!.id);
+  if (!(await one(`SELECT 1 FROM arb_skills WHERE key = $1`, [key]))) throw notFound('Skill não encontrada.');
+  const sid = await tx(async (c) => {
+    if (await one(`SELECT 1 FROM arb_skill_strategies WHERE skill_key = $1 AND lower(name) = lower($2)`, [key, b.name], c)) throw conflict('strategy_name', 'Já existe uma Skill com este nome neste agente.');
+    const st = await one<{ id: string }>(`INSERT INTO arb_skill_strategies (skill_key, name, description, created_by) VALUES ($1, $2, $3, $4) RETURNING id::text`, [key, b.name, b.description, req.user!.id], c);
+    await q(`INSERT INTO arb_skill_versions (skill_key, strategy_id, version, base, guidelines, params, note, created_by) VALUES ($1, $2, 1, $3, $4, $5, $6, $7)`,
+      [key, st!.id, b.base, b.guidelines.trim(), JSON.stringify(b.params), b.note && b.note.length >= 3 ? b.note : 'Skill criada na tela de Skills', req.user!.id], c);
+    return st!.id;
+  });
+  res.status(201).json({ id: sid, version: 1 });
+});
+
+agencyRouter.put('/skills/:key/strategies/:sid', superAdminOnly, async (req, res) => {
+  const key = parse(skillKey, req.params.key), sid = String(parse(id, req.params.sid));
+  const b = parse(z.object(strategyMeta), req.body);
+  await strategyOf(key, sid);
+  if (await one(`SELECT 1 FROM arb_skill_strategies WHERE skill_key = $1 AND lower(name) = lower($2) AND id <> $3`, [key, b.name, sid])) throw conflict('strategy_name', 'Já existe uma Skill com este nome neste agente.');
+  await q(`UPDATE arb_skill_strategies SET name = $2, description = $3 WHERE id = $1`, [sid, b.name, b.description]);
+  res.json({ ok: true });
+});
+
+/** Apaga uma Skill criada na tela (nunca a ativa nem as de fábrica do Pluto). */
+agencyRouter.delete('/skills/:key/strategies/:sid', superAdminOnly, async (req, res) => {
+  const key = parse(skillKey, req.params.key), sid = String(parse(id, req.params.sid));
+  const s = await strategyOf(key, sid);
+  if (s.active) throw conflict('strategy_active', 'Esta é a Skill ativa do agente: ative outra antes de apagar.');
+  if (s.seed_key) throw conflict('strategy_seed', 'As Skills de fábrica do Pluto não podem ser apagadas.');
+  await q(`DELETE FROM arb_skill_strategies WHERE id = $1`, [sid]);
+  res.status(204).end();
+});
+
+agencyRouter.post('/skills/:key/strategies/:sid/versions', superAdminOnly, async (req, res) => {
+  const key = parse(skillKey, req.params.key), sid = String(parse(id, req.params.sid));
+  const b = parse(versionBody, req.body);
+  assertParams(key, b.params);
+  const version = await addVersion(key, sid, { base: b.base, guidelines: b.guidelines.trim(), params: b.params, note: b.note }, req.user!.id);
   res.status(201).json({ version });
 });
 
-agencyRouter.post('/skills/:key/restore', superAdminOnly, async (req, res) => {
-  const key = parse(skillKey, req.params.key);
+agencyRouter.post('/skills/:key/strategies/:sid/restore', superAdminOnly, async (req, res) => {
+  const key = parse(skillKey, req.params.key), sid = String(parse(id, req.params.sid));
   const b = parse(z.object({ version: z.number().int().positive() }), req.body);
-  const old = await one<{ base: string; guidelines: string; params: unknown }>(`SELECT base, guidelines, params FROM arb_skill_versions WHERE skill_key = $1 AND version = $2`, [key, b.version]);
+  const old = await one<{ base: string; guidelines: string; params: unknown }>(`SELECT base, guidelines, params FROM arb_skill_versions WHERE strategy_id = $1 AND version = $2`, [sid, b.version]);
   if (!old) throw notFound('Versão não encontrada.');
   assertParams(key, old.params);   // versão antiga salva antes da validação pode ter parâmetro que hoje é recusado
-  const version = await addVersion(key, { ...old, note: `Restaurada a partir da versão ${b.version}` }, req.user!.id);
+  const version = await addVersion(key, sid, { ...old, note: `Restaurada a partir da versão ${b.version}` }, req.user!.id);
   res.status(201).json({ version });
+});
+
+/** 0.18.88 · Usa esta estratégia no agente (com as opções da troca: ciclo de LPs do Orquestrador, campanhas do Gestor de mídia). */
+agencyRouter.post('/skills/:key/strategies/:sid/activate', superAdminOnly, async (req, res) => {
+  const key = parse(skillKey, req.params.key), sid = String(parse(id, req.params.sid));
+  const b = parse(z.object({
+    lpCycle: z.object({
+      start: z.enum(['now', 'later']),
+      sites: z.array(z.object({ siteId: id.transform(String), lpTestIds: z.array(id.transform(String)).max(10), openCampaigns: z.boolean().default(true) })).max(100).optional(),
+    }).optional(),
+    campaigns: z.enum(['keep', 'pause']).optional(),
+  }), req.body ?? {});
+  if (key === 'media-buyer' && !b.campaigns) throw new HttpError(422, 'invalid_input', 'Escolha se as campanhas atuais ficam ativas ou são pausadas.');
+  await strategyOf(key, sid);
+  res.json(await activateStrategy(key, sid, req.user!.id, b));
+});
+
+/* ---------------- 0.18.88 · ciclos de LP (estratégia "4 LPs a cada 12 dias") ---------------- */
+
+agencyRouter.get('/lp-cycles', async (_req, res) => {
+  res.json({ sites: await cycleOverview() });
+});
+
+agencyRouter.post('/lp-cycles/:cid/decide', superAdminOnly, async (req, res) => {
+  const cid = String(parse(id, req.params.cid));
+  const b = parse(z.discriminatedUnion('choice', [
+    z.object({ choice: z.literal('keep') }),
+    z.object({ choice: z.literal('new') }),
+    z.object({ choice: z.literal('existing'), lpTestIds: z.array(id.transform(String)).min(1, 'escolha pelo menos uma LP').max(10) }),
+  ]), req.body);
+  const { params } = await skillParams<OrchestratorParams>('orchestrator');
+  const cfg = { lpsPerCycle: params.lpsPerCycle ?? CYCLE_DEFAULTS.lpsPerCycle, cycleDays: params.cycleDays ?? CYCLE_DEFAULTS.cycleDays, onCycleEnd: params.onCycleEnd ?? CYCLE_DEFAULTS.onCycleEnd };
+  const next = await decideCycle(cid, b, req.user!.id, cfg);
+  res.json({ id: next.id, seq: next.seq, startsOn: next.starts_on, endsOn: next.ends_on });
 });
 
 /* ---------------- 0.18.31 · despesas de API ---------------- */
@@ -454,7 +549,7 @@ agencyRouter.get('/sites/:id/activity', async (req, res) => {
   const drafts = await q<{ taskId: string }>(`
     SELECT d.id::text, d.task_id::text AS "taskId", d.seq, d.angle, d.headline, d.primary_text AS "primaryText", d.description, d.cta,
            CASE WHEN d.image_hash IS NOT NULL THEN '/api/agency/sites/' || d.site_id || '/ad-drafts/' || d.id || '/image' END AS "imageUrl",
-           d.status, d.meta_ad_ids AS "metaAdIds"
+           d.status, d.meta_ad_ids AS "metaAdIds", d.copy_variants AS "copyVariants"
       FROM arb_ad_drafts d WHERE d.task_id = ANY($1::bigint[]) ORDER BY d.task_id, d.seq`, [tasks.map((t) => t.id)]);
   const lps = await q<{ taskId: string }>(`
     SELECT DISTINCT ON (l.task_id) l.id::text, l.task_id::text AS "taskId", l.keyword, l.title, l.slug, l.meta_description AS "metaDescription", l.promise,

@@ -21,7 +21,7 @@
  */
 import { one, q } from '../db.js';
 import { addDays, today } from '../lib/dates.js';
-import { agentEvent, brl, ddmm, notify, pct, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
+import { agentEvent, brl, COPY_ACTIONS_SQL, ddmm, notify, pct, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
 import { aggregate } from './metrics.js';
 import { TRIGGER_LABEL, type Trigger } from './rewardedBlock.js';
 import { rewardedSkill } from './rewardedBlockAi.js';
@@ -99,7 +99,7 @@ async function testCampaignIds(testId: string): Promise<string[]> {
        WHERE t.kind = 'new_test' AND t.payload->>'lpTestId' = $1::text AND t.result ? 'metaCampaignId'),
     copies AS (
       SELECT x.budget_object_id AS ext FROM arb_optimizer_actions x
-       WHERE x.action IN ('scale_duplicate', 'scale_winner') AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig))
+       WHERE x.action IN ${COPY_ACTIONS_SQL} AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig))
     SELECT c.id::text FROM campaigns c WHERE c.platform = 'meta' AND c.external_id IN (SELECT ext FROM orig UNION SELECT ext FROM copies)`, [testId]);
   return rows.map((r) => r.id);
 }
