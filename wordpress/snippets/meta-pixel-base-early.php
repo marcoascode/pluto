@@ -8,9 +8,9 @@
  * e eventos da página ficam sem pixel.
  *
  * O que faz: coloca o código-base oficial da Meta no <head> e só chama fbq('init').
- * - Não envia PageView: o PageView continua saindo pela tag do GTM, como hoje (sem duplicar).
- * - Quando a tag do GTM rodar, o código-base dela vê que o fbq já existe e não recarrega;
- *   o init repetido do mesmo pixel é ignorado pela Meta, e o PageView dela sai uma vez só.
+ * - Não envia PageView: o GTM-WGD5KDNJ não tem tag de PageView, e o PageView que aparece no
+ *   Gerenciador de Eventos vem de outra origem (provavelmente servidor); enviar daqui duplicaria.
+ * - A tag da Stape (ADimpression) reaproveita este fbq; o init repetido do mesmo pixel é ignorado.
  * - Respeita a mesma exceção do snippet de delay: nos posts da categoria 'united-states'
  *   (vagas importadas) não carrega nada.
  *
