@@ -10,7 +10,7 @@ import { agencyApi } from '@/lib/api/endpoints';
 import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, PageHead, PageSkeleton, Tag } from '@/components/ui/States';
-import type { ArbArmResult, ArbNiche, ArbRewardedTest, ArbRewardedTests, ArbSplitMethod, ArbTestRun, ArbTestStatus, ArbTrigger } from '@/types/api';
+import type { ArbArmResult, ArbCardThemeSite, ArbNiche, ArbRewardedTest, ArbRewardedTests, ArbSplitMethod, ArbTestRun, ArbTestStatus, ArbTrigger } from '@/types/api';
 import { errMsg, NICHE_LABEL, TRIGGER_LABEL, TRIGGER_SHORT, TRIGGERS } from './shared';
 
 /**
@@ -54,7 +54,7 @@ function TestsPage({ data }: { data: ArbRewardedTests }) {
   const past = data.tests.filter((t) => t.status === 'decided' || t.status === 'cancelled');
   return (
     <>
-      <PageHead title="Testes de gatilho do rewarded" sub="Quiz × card × elemento próprio, por nicho. Decide pela receita por mil sessões, com travas de amostra."
+      <PageHead title="Testes de gatilho do rewarded" sub="Quiz × Card da Publeno × Botão do meu site, por nicho. Decide pela receita por mil sessões, com travas de amostra."
         right={isSuperAdmin && <Button variant="contained" startIcon={<AddRoundedIcon />} onClick={() => setCreating(true)}>Novo teste</Button>} />
 
       <Alert severity="info" variant="outlined" sx={{ mb: 1.75 }}>
@@ -63,8 +63,8 @@ function TestsPage({ data }: { data: ArbRewardedTests }) {
         {data.abMode === 'auto'
           ? <>{' '}<b>Automático:</b> o agente cria um teste por site ainda sem gatilho decidido e roda cada LP com bloco ligado como experimento do A/B da Publeno
             com até {data.skillDefaults.armsPerLp} versões: o bloco atual (controle), o outro formato e versões da IA que variam copy, cores, estrutura do quiz,
-            posição do card e ícone. Os números chegam da Publeno a cada hora; o Pluto decide o formato pelas travas mais a confiança da Publeno e aplica em cada
-            LP a melhor versão do formato vencedor. Sem vencedor no prazo máximo, a LP só troca de versão se a Publeno tiver vencedor confiante nela. O elemento próprio fica fora do A/B.</>
+            posição do card e ícone. Enquanto o site não tem modelo de card decidido, as versões de card trocam o modelo (torneio de modelos, quadro abaixo). Os números chegam da Publeno a cada hora; o Pluto decide o formato pelas travas mais a confiança da Publeno e aplica em cada
+            LP a melhor versão do formato vencedor. Sem vencedor no prazo máximo, a LP só troca de versão se a Publeno tiver vencedor confiante nela. O Botão do meu site fica fora do A/B.</>
           : <>{' '}Com um teste em andamento, cada LP do escopo precisa de um bloco ativo de cada versão (veja a página Rewarded de cada site).</>}
       </Alert>
 
@@ -81,6 +81,8 @@ function TestsPage({ data }: { data: ArbRewardedTests }) {
               </TableRow>))}
             </TableBody></Table>}
       </CardContent></Card>
+
+      <CardThemesCard sites={data.cardThemes} canAct={isSuperAdmin} toast={setToast} />
 
       {!active.length && !past.length && <Typography color="text.secondary" sx={{ mb: 2 }}>Nenhum teste ainda.{isSuperAdmin ? ' Use “Novo teste”.' : ''}</Typography>}
       <Stack spacing={2}>
@@ -132,7 +134,7 @@ function CreateDialog({ data, onClose, toast }: { data: ArbRewardedTests; onClos
             <Typography variant="body2" color="text.secondary">Versões (2 ou 3)</Typography>
             <FormGroup row>{TRIGGERS.map((t) => <FormControlLabel key={t} disabled={abOnly && !AB_TRIGGERS.includes(t)}
               control={<Checkbox checked={arms.includes(t)} onChange={() => toggle(t)} />} label={TRIGGER_LABEL[t]} />)}</FormGroup>
-            {abOnly && arms.some((a) => !AB_TRIGGERS.includes(a)) && <Typography variant="caption" color="error">O A/B da Publeno não troca o Elemento próprio: desmarque-o.</Typography>}
+            {abOnly && arms.some((a) => !AB_TRIGGERS.includes(a)) && <Typography variant="caption" color="error">O A/B da Publeno não troca o Botão do meu site: desmarque-o.</Typography>}
           </Box>
           <TextField select size="small" fullWidth label="Como dividir o tráfego" value={split} onChange={(e) => setSplit(e.target.value as ArbSplitMethod)} helperText={SPLIT_HELP[split]}>
             {(Object.keys(SPLIT_LABEL) as ArbSplitMethod[]).map((s) => <MenuItem key={s} value={s}>{SPLIT_LABEL[s]}</MenuItem>)}</TextField>
@@ -353,5 +355,52 @@ function RunsTable({ runs }: { runs: ArbTestRun[] }) {
         })}</TableBody>
       </Table>
     </Box>
+  );
+}
+
+/**
+ * 0.18.90 · Torneio de modelos do Card da Publeno por site: os números de cada modelo (somando as versões de card de
+ * todas as LPs do site) e o vencedor, que vira o modelo dos cards novos. O SuperAdmin pode reabrir o torneio.
+ */
+function CardThemesCard({ sites, canAct, toast }: { sites: ArbCardThemeSite[]; canAct: boolean; toast: (m: string) => void }) {
+  const [reset, setReset] = useState<ArbCardThemeSite | null>(null);
+  const del = useAdminMutation(agencyApi.resetCardTheme, [qk.agencyRewardedTests]);
+  return (
+    <Card sx={{ mb: 2 }}><CardContent>
+      <Typography variant="h3" sx={{ mb: 0.5 }}>Modelo do Card da Publeno por site</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Torneio dentro do A/B das LPs: as versões de card trocam o modelo, e os números de todas as LPs do site são somados por modelo.
+        O vencedor (mesmas travas do teste de gatilho: dias, sessões por modelo e vantagem mínima) vira o modelo dos cards novos do site.
+      </Typography>
+      {!sites.length
+        ? <Typography color="text.secondary">Nenhum modelo em teste ainda: o torneio começa no próximo experimento de card de cada site (parâmetro cardThemes da Skill).</Typography>
+        : <Stack spacing={1.5}>{sites.map((s) => (
+          <Box key={s.siteId}>
+            <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+              <b>{s.hostname}</b><Typography variant="caption" color="text.secondary">{NICHE_LABEL[s.niche]}</Typography>
+              {s.mode === 'fixed' ? <Tag tone="na">Fixo: {s.baseLabel}</Tag>
+                : s.decision ? <Tag tone={s.decision.status === 'decided' ? 'pos' : 'warn'}>{s.decision.status === 'decided' ? `Vencedor: ${s.decision.label}` : `Sem vencedor · fica ${s.decision.label}`}</Tag>
+                : <Tag tone="accent">Torneio em andamento{s.since ? ` desde ${relTime(s.since)}` : ''}</Tag>}
+              {canAct && s.decision && <Button size="small" onClick={() => setReset(s)}>Reabrir torneio</Button>}
+            </Stack>
+            {s.decision && <Typography variant="caption" color="text.secondary" component="div">{s.decision.note.replace('[automático] ', '')} · {relTime(s.decision.decidedAt)}</Typography>}
+            {!s.decision && s.mode === 'tournament' && <Typography variant="caption" color="text.secondary" component="div">
+              Candidatos: {s.candidates.map((c) => c.label).join(', ') || 'nenhum'} · base: {s.baseLabel}</Typography>}
+            {s.standings.length > 0 && <Box sx={{ overflowX: 'auto' }}><Table size="small">
+              <TableHead><TableRow><TableCell>Modelo</TableCell><TableCell align="right">LPs</TableCell><TableCell align="right">Sessões</TableCell><TableCell align="right">US$ / mil sessões</TableCell></TableRow></TableHead>
+              <TableBody>{s.standings.map((x, i) => (
+                <TableRow key={x.theme || 'default'}>
+                  <TableCell>{x.label}{i === 0 && x.rpmSessions != null ? ' ★' : ''}</TableCell>
+                  <TableCell align="right">{x.lps}</TableCell>
+                  <TableCell align="right">{x.sessions.toLocaleString('pt-BR')}</TableCell>
+                  <TableCell align="right">{x.rpmSessions != null ? x.rpmSessions.toFixed(2) : '—'}</TableCell>
+                </TableRow>))}
+              </TableBody></Table></Box>}
+          </Box>))}</Stack>}
+      <ConfirmDialog open={!!reset} title="Reabrir o torneio de modelos" confirmLabel="Reabrir" danger={false} busy={del.isPending} onClose={() => setReset(null)}
+        onConfirm={() => reset && del.mutate(reset.siteId, { onSuccess: () => { toast(`Torneio de modelos reaberto em ${reset.hostname}.`); setReset(null); }, onError: (e) => toast(errMsg(e, 'Não consegui reabrir o torneio.')) })}>
+        Os próximos experimentos de card de {reset?.hostname} voltam a trocar o modelo, e os cards novos usam o modelo base até um novo vencedor. Os números já medidos continuam contando.
+      </ConfirmDialog>
+    </CardContent></Card>
   );
 }

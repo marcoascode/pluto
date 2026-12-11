@@ -1039,7 +1039,11 @@ export type ArbQuizStatus = 'draft' | 'review' | 'active' | 'archived';
 export type ArbFlag = '0' | '1';
 export interface ArbQuizAlternative { id: string; text: string; goto: string; url: string }
 export interface ArbQuizQuestion { id: string; question: string; alternatives: ArbQuizAlternative[] }
-interface ArbBlockCommon { config_name: string; status: ArbFlag; frequency: '0' | '1' | '5' | '10' | '30' | '60' }
+/** 0.18.90 · tempo máximo do vídeo premiado (s; "0" = sem limite) e modelos do Card da Publeno ("" = Card de sempre) */
+export type ArbVideoDuration = string;
+export type ArbCardTheme = '' | 'stories' | 'editorial' | 'preview' | 'lock' | 'chat' | 'ticket' | 'steps' | 'question' | 'gift' | 'sheet' | 'toc'
+  | 'reveal' | 'retro' | 'flip' | 'brutal' | 'envelope' | 'battery' | 'vinyl' | 'glass' | 'minimal';
+interface ArbBlockCommon { config_name: string; status: ArbFlag; frequency: '0' | '1' | '5' | '10' | '30' | '60'; video_max_duration: ArbVideoDuration }
 /** 0.18.46 · seção Modal do painel (quiz e card) */
 interface ArbBlockModal { show_policy_links: ArbFlag; privacy_link_text: string; terms_link_text: string; footer_text: string }
 export interface ArbQuizConfig extends ArbBlockCommon, ArbBlockModal {
@@ -1056,6 +1060,8 @@ export interface ArbCardConfig extends ArbBlockCommon, ArbBlockModal {
   message_loading: string; title: string; description: string; text_button: string; icon_type: '' | 'emoji'; icon: string; message_view_ad: string;
   show_modal_close_button: ArbFlag; button_size: 'normal' | 'large' | 'full'; button_shape: 'rounded' | 'square'; button_border: ArbFlag; button_border_color: string;
   element_custom_background: string; color_button: string; color_text_button: string; color_title: string; color_description: string; color_ad_message: string;
+  card_theme: ArbCardTheme; color_accent: string; color_backdrop: string; kicker: string; highlight_word: string;
+  chat_messages: string[]; step_labels: string[]; question_options: string[];
 }
 export interface ArbOwnConfig extends ArbBlockCommon {
   trigger: 'element_custom_user'; pluto_label: string; pluto_placement: 'more_link' | 'after_intro' | 'end'; pluto_href: string;
@@ -1115,6 +1121,15 @@ export interface ArbRewardedTests {
   skillDefaults: { arms: ArbTrigger[]; minDays: number; minSessionsPerArm: number; minLiftPct: number; maxPagesPerSessionDropPct: number; maxDays: number; minConfidence: number; publenoAb: 'auto' | 'manual'; armsPerLp: number };
   /** 0.18.79 · testes no A/B da Publeno rodam sozinhos ("auto") ou com resultados lançados à mão */
   abMode: 'auto' | 'manual';
+  /** 0.18.90 · torneio de modelos do Card da Publeno por site */
+  cardThemes: ArbCardThemeSite[];
+}
+export interface ArbCardThemeStanding { theme: ArbCardTheme; label: string; sessions: number; revenueUsd: number; pageViews: number; rpmSessions: number | null; lps: number }
+export interface ArbCardThemeSite {
+  siteId: string; hostname: string; niche: ArbNiche; mode: 'tournament' | 'fixed'; base: ArbCardTheme; baseLabel: string;
+  candidates: { theme: ArbCardTheme; label: string }[]; since: string | null;
+  decision: { status: 'decided' | 'inconclusive'; theme: ArbCardTheme; label: string; note: string; decidedAt: string; decidedBy: string | null } | null;
+  standings: ArbCardThemeStanding[];
 }
 
 /* ----- 0.18.39 · Atividade dos agentes (Orquestrador e Otimizador no agendador) ----- */

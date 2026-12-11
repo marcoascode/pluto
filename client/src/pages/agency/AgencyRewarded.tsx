@@ -15,7 +15,7 @@ import { qk } from '@/lib/api/keys';
 import { relTime } from '@/lib/format';
 import { ConfirmDialog, ErrorBox, Tag } from '@/components/ui/States';
 import type { ArbLpAbRun, ArbLpTest, ArbLpVariant, ArbBlockConfig, ArbCardConfig, ArbOwnConfig, ArbQuizConfig, ArbQuizQuestion, ArbQuizStatus, ArbRewardedBlock, ArbRewardedList, ArbTrigger } from '@/types/api';
-import { errMsg, TRIGGER_HELP, TRIGGER_LABEL, TRIGGER_SHORT, TRIGGERS } from './shared';
+import { CARD_THEMES, errMsg, TRIGGER_HELP, TRIGGER_LABEL, TRIGGER_SHORT, TRIGGERS, VIDEO_DURATIONS, videoLabel } from './shared';
 
 /**
  * 0.18.35 · 0.18.36 · Agência Autônoma → rewarded de cada LP (/agencia/sites/:id/rewarded): quiz, card (Elemento Customizado)
@@ -284,6 +284,9 @@ function BlockDialog({ block, siteId, limits, auto, onClose, toast }: { block: A
                 <MenuItem value="10">10 minutos</MenuItem><MenuItem value="30">30 minutos</MenuItem><MenuItem value="60">1 hora</MenuItem></TextField></Grid>
               {c.trigger !== 'element_custom_user' && <Grid size={{ xs: 6, sm: 2 }}><TextField {...tf} select label="Dispositivo" value={c.device} onChange={(e) => set({ device: e.target.value as ArbQuizConfig['device'] })}>
                 <MenuItem value="all">Todos</MenuItem><MenuItem value="desktop">Desktop</MenuItem><MenuItem value="smartphone">Mobile</MenuItem></TextField></Grid>}
+              <Grid size={{ xs: 6, sm: 3 }}><TextField {...tf} select label="Tempo máximo do vídeo" value={c.video_max_duration ?? '0'} onChange={(e) => set({ video_max_duration: e.target.value })}
+                helperText="Vídeo premiado; display segue com 7 s">
+                {VIDEO_DURATIONS.map((v) => <MenuItem key={v} value={v}>{videoLabel(v)}</MenuItem>)}</TextField></Grid>
             </Grid>
             {c.trigger === 'quiz' && <QuizEditor c={c} setC={(f) => setC((x) => f(x as ArbQuizConfig))} tf={tf} ro={ro} limits={limits} />}
             {c.trigger === 'element_custom' && <CardEditor c={c} set={(p) => set(p)} tf={tf} />}
@@ -444,9 +447,33 @@ function QuizEditor({ c, setC, tf, ro, limits }: { c: ArbQuizConfig; setC: (f: (
   );
 }
 
+/** 0.18.90 · campo de lista (uma linha por item) dos modelos do card */
+function LinesField({ tf, label, value, max, chars, onChange }: { tf: TF; label: string; value: string[]; max: number; chars: number; onChange: (v: string[]) => void }) {
+  return <TextField {...tf} multiline minRows={2} label={label} value={(value ?? []).join('\n')} onChange={(e) => onChange(e.target.value.split('\n').slice(0, max))}
+    helperText={`Um item por linha: até ${max}, com até ${chars} caracteres. Em branco = texto do modelo (em português).`} />;
+}
+
 function CardEditor({ c, set, tf }: { c: ArbCardConfig; set: (p: Partial<ArbCardConfig>) => void; tf: TF }) {
+  const theme = CARD_THEMES.find((t) => t.value === (c.card_theme ?? '')) ?? CARD_THEMES[0];
+  const uses = (f: (typeof theme.fields)[number]) => theme.fields.includes(f);
   return (
     <Stack spacing={2}>
+      <Typography variant="h3">Modelo do card</Typography>
+      <Grid container spacing={1.5}>
+        <Grid size={{ xs: 12, sm: 5 }}><TextField {...tf} select label="Modelo" value={c.card_theme ?? ''} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+          onChange={(e) => set({ card_theme: e.target.value as ArbCardConfig['card_theme'] })}
+          helperText={theme.risky ? 'Parece prêmio, promessa ou interface: evite em vagas e benefícios.' : 'O desenho do card enquanto o anúncio carrega.'}>
+          {CARD_THEMES.map((t) => <MenuItem key={t.value || 'default'} value={t.value}>{t.label}{t.risky ? ' ⚠' : ''}</MenuItem>)}</TextField></Grid>
+        {c.card_theme && <Grid size={{ xs: 6, sm: 3 }}><ColorField tf={tf} label="Cor de destaque" value={c.color_accent ?? ''} onChange={(v) => set({ color_accent: v })} /></Grid>}
+        {uses('color_backdrop') && <Grid size={{ xs: 6, sm: 3 }}><ColorField tf={tf} label="Cor do fundo" value={c.color_backdrop ?? ''} onChange={(v) => set({ color_backdrop: v })} /></Grid>}
+        {uses('kicker') && <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Sobretítulo" value={c.kicker ?? ''} onChange={(e) => set({ kicker: e.target.value })}
+          helperText={`${[...(c.kicker ?? '')].length}/40 · em branco = texto do modelo (em português)`} /></Grid>}
+        {uses('highlight_word') && <Grid size={{ xs: 12, sm: 6 }}><TextField {...tf} label="Palavra destacada" value={c.highlight_word ?? ''} onChange={(e) => set({ highlight_word: e.target.value })}
+          helperText="Uma palavra do título" /></Grid>}
+        {uses('chat_messages') && <Grid size={12}><LinesField tf={tf} label="Mensagens da conversa" value={c.chat_messages} max={2} chars={120} onChange={(v) => set({ chat_messages: v })} /></Grid>}
+        {uses('step_labels') && <Grid size={12}><LinesField tf={tf} label="Etapas" value={c.step_labels} max={3} chars={40} onChange={(v) => set({ step_labels: v })} /></Grid>}
+        {uses('question_options') && <Grid size={12}><LinesField tf={tf} label="Opções da pergunta" value={c.question_options} max={3} chars={60} onChange={(v) => set({ question_options: v })} /></Grid>}
+      </Grid>
       <Typography variant="h3">Onde o card aparece</Typography>
       <Grid container spacing={1.5}>
         <Grid size={{ xs: 12, sm: 5 }}><TextField {...tf} label="Elemento (seletor CSS)" value={c.element_custom} onChange={(e) => set({ element_custom: e.target.value })}
@@ -522,7 +549,8 @@ function StatusButtons({ status, auto, busy, hasErrors, go }: { status: ArbQuizS
 
 /** Campos que no painel da Publeno são seletores (escolher a opção, não colar texto). */
 const SELECT_KEYS = new Set(['trigger', 'quiz_wait_ad_ready', 'segmentation_pages', 'page_type', 'device', 'element_custom_lock_scroll', 'status', 'frequency',
-  'button_size', 'button_shape', 'button_border', 'show_modal_close_button', 'show_policy_links', 'quiz_lead', 'icon_type', 'quiz_destination_mode', 'pluto_placement']);
+  'button_size', 'button_shape', 'button_border', 'show_modal_close_button', 'show_policy_links', 'quiz_lead', 'icon_type', 'quiz_destination_mode', 'pluto_placement',
+  'card_theme', 'video_max_duration']);
 
 /**
  * 0.18.46 · Roteiro em cards, um por seção da tela Configurar Rewarded Video: cada campo com o valor e o botão de copiar
@@ -582,7 +610,7 @@ const LP_TEST_STATUS: Record<ArbLpTest['status'], { label: string; color: 'defau
   expired: { label: 'Expirada (sem gasto)', color: 'warning' }, cancelled: { label: 'Cancelada', color: 'default' },
 };
 const variantName = (v: ArbLpVariant) => (v.seq === 1 && v.trigger !== 'element_custom_user' ? 'LP (A/B do rewarded)'
-  : v.trigger === 'quiz' ? (v.quizQuestions ? `Quiz ${v.quizQuestions}p` : 'Quiz') : v.trigger === 'element_custom' ? 'Card' : 'Elemento próprio');
+  : v.trigger === 'quiz' ? (v.quizQuestions ? `Quiz ${v.quizQuestions}p` : 'Quiz') : v.trigger === 'element_custom' ? 'Card' : 'Botão do site');
 const AB_RUN_STATUS: Record<ArbLpAbRun['status'], { label: string; color: 'default' | 'info' | 'success' | 'error' | 'warning' }> = {
   preparing: { label: 'preparando', color: 'warning' }, running: { label: 'no ar', color: 'info' }, applied: { label: 'vencedora aplicada', color: 'success' },
   stopped: { label: 'encerrado', color: 'default' }, failed: { label: 'falhou', color: 'error' },
@@ -634,8 +662,8 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
       <Typography variant="h3" sx={{ mb: 0.5 }}>LPs em teste</Typography>
       <Typography variant="caption" component="div" sx={{ mb: 1 }}>
         Cada LP nova fica uma semana em teste com uma campanha por página: a própria LP, com o A/B da Publeno (bloco atual, o outro formato e versões de copy, cores e estrutura), e uma segunda página
-        só do Elemento próprio. Campanha nova para a mesma página só quando o Otimizador encerrou a anterior, num dia de campanha (domingo a quinta) dentro da janela. No fim, ROI da LP ≥ ROI mínimo do site → aprovada
-        (e abre o ciclo 2 do A/B, com mais versões); abaixo → descartada. A página do Elemento próprio recebe noindex e canonical para a LP original e volta a rascunho no fim do teste se não tiver campanha ativa.
+        só do Botão do meu site. Campanha nova para a mesma página só quando o Otimizador encerrou a anterior, num dia de campanha (domingo a quinta) dentro da janela. No fim, ROI da LP ≥ ROI mínimo do site → aprovada
+        (e abre o ciclo 2 do A/B, com mais versões); abaixo → descartada. A página do Botão do meu site recebe noindex e canonical para a LP original e volta a rascunho no fim do teste se não tiver campanha ativa.
       </Typography>
       {!tests.length ? <Typography variant="caption">Nenhuma LP em teste ainda: o teste abre quando uma LP nova é publicada.</Typography> : (
         <Stack spacing={1.25} divider={<Divider flexItem />}>{tests.map((t) => {

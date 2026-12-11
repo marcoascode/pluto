@@ -342,4 +342,6 @@ export const agencyApi = {
   setTestStatus: (a: { id: string; status: 'running' | 'cancelled' }) => api.put<T.ArbRewardedTest>(`/agency/rewarded-tests/${a.id}/status`, { status: a.status }),
   decideTest: (a: { id: string; winner: T.ArbTrigger; note: string; override?: boolean }) => { const { id, ...b } = a; return api.post<T.ArbRewardedTest>(`/agency/rewarded-tests/${id}/decide`, b); },
   deleteTest: (id: string) => api.del<void>(`/agency/rewarded-tests/${id}`),
+  /** 0.18.90 · reabre o torneio de modelos do card do site */
+  resetCardTheme: (siteId: string) => api.del<void>(`/agency/rewarded-card-themes/${siteId}`),
 };

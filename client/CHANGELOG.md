@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.90
+- **Agência · rewarded com os 21 modelos do Card da Publeno, torneio de modelos por site e teste do tempo máximo do vídeo**, seguindo a atualização da Publeno.
+  - **Nomes novos dos gatilhos:** "Card da Publeno" (antes Elemento Customizado) e "Botão do meu site" (antes Elemento próprio), como na tela nova da Publeno. Os valores da API não mudaram.
+  - **Modelo do card no editor do bloco:** lista com os 21 modelos (⚠ nos que parecem prêmio, promessa ou interface), cor de destaque e os campos próprios de cada modelo: sobretítulo, palavra destacada (Stories), mensagens (Conversa), etapas (Passo a passo), opções (Pergunta rápida) e cor do fundo (Passe de leitura). Há validação com os limites da Publeno e aviso quando um texto do modelo fica em branco, porque a Publeno preenche em português.
+  - **Tempo máximo do vídeo** nos três gatilhos, enviado à Publeno e incluído no roteiro "Copiar para a Publeno", junto com o modelo.
+  - **A IA escreve os textos do modelo** no idioma do site, a partir da LP (ex.: as etapas do Passo a passo e os tópicos do Sumário). Nas versões de copy, o modelo é mantido e os textos dele mudam junto.
+  - **Torneio de modelos por site:** enquanto o site não tem modelo decidido, as versões de card do A/B de cada LP trocam o modelo, entre os candidatos do nicho e com os menos testados primeiro. Os números de todas as LPs do site são somados por modelo. O vencedor (dias, sessões por modelo e vantagem mínima das travas do teste de gatilho) vira o modelo dos cards novos do site; sem vencedor em 2 × `maxDays`, fica o modelo base. Quadro novo **Modelo do Card da Publeno por site** em Testes de gatilho do rewarded, com os números de cada modelo e **Reabrir torneio** (SuperAdmin).
+  - **Versões de vídeo:** nos experimentos com 6 versões ou mais, até 2 versões do bloco atual com só o tempo máximo do vídeo trocado (padrão 30 s e 15 s), sem custo de IA.
+  - **Parâmetros novos da Skill do Configurador do rewarded:** `cardThemes` (`mode` tournament/fixed, `theme`, `candidates` e `blocked` por nicho) e `video` (`maxDuration`, `test`). Candidatos padrão: vagas [Passo a passo, Prévia do artigo, Sumário, Editorial], cursos [Sumário, Passo a passo, Prévia, Editorial], games [Stories, Carta que vira, Retrô, Revelação da imagem], outros [Sumário, Prévia, Editorial, Cadeado]. Bloqueados em vagas: Presente, Passe de leitura, Retrô, Brutalista e Bateria; em cursos e outros: Presente e Passe de leitura.
+  - **Migration 066:** tabela `arb_card_theme_decisions` (modelo decidido por site).
+  - **Ponto em aberto:** os blocos já ligados são reenviados uma vez à Publeno com os campos novos (modelo "Card de sempre" e vídeo sem limite, os mesmos padrões de lá).
+
 ## 0.18.89
 - **Agência · par CBO + ABO entregue por inteiro no ciclo de LPs: 2 campanhas, 10 conjuntos e 50 anúncios por LP, com 10 copies por imagem**.
   - **Causa da falha:** o ciclo "4 LPs a cada 12 dias" seguia a estratégia ativa do Gestor de mídia. Com "1 campanha por LP" ativa, cada LP recebia só 1 campanha (CBO, 1 conjunto e 5 criativos).
