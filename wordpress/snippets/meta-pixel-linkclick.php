@@ -10,7 +10,8 @@
  *
  * - Não instala o pixel: usa o fbq da página. Se o pixel ainda não carregou (GTM ou
  *   otimizador que adiam o JS até a 1ª interação), o clique fica na fila e é enviado
- *   assim que o fbq existir (espera até 60 s). Não cria um fbq próprio: isso faria o
+ *   assim que o fbq existir (espera até 10 min: o pixel só carrega
+ *   quando a pessoa rola a página, e no bloco rewarded ela pode demorar). Não cria um fbq próprio: isso faria o
  *   código-base do pixel no GTM achar que já está instalado e não carregar.
  * - Ouvinte em fase de captura: registra o clique mesmo quando o elemento
  *   interrompe a propagação. No máximo 1 evento por elemento a cada 800 ms.
@@ -53,7 +54,7 @@ add_action('wp_footer', function () {
     if (!timer) {
       tries = 0;
       timer = setInterval(function () {
-        if (flush() || ++tries > 120) { clearInterval(timer); timer = null; }
+        if (flush() || ++tries > 1200) { clearInterval(timer); timer = null; }
       }, 500);
     }
   }, true);
