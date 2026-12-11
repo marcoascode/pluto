@@ -18,7 +18,9 @@ export interface SkillSeed {
   strategies?: StrategySeed[];
 }
 /** 0.18.88 · Estratégia de fábrica: nasce com as diretrizes e os parâmetros da estratégia padrão, sobrepostos por params. */
-export interface StrategySeed { seedKey: string; name: string; description: string; base: string; params: Record<string, unknown> }
+export interface StrategySeed { seedKey: string; name: string; description: string; base: string; params: Record<string, unknown>;
+  /** 0.18.89 · bases anteriores desta estratégia: se a versão vigente ainda é uma delas, ganha uma versão com a base nova */
+  previousBases?: string[] }
 
 /** JSON com as chaves em ordem (o jsonb do Postgres reordena as chaves). */
 const canon = (v: unknown): string => (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
@@ -128,6 +130,50 @@ um ciclo de cycleDays dias (padrão 12). Nada de LP nova por dia.
 - O ciclo conta cycleDays dias a partir do dia seguinte à abertura (as campanhas começam às 00:00 do horário do site).
 - Ao ligar esta estratégia, escolhe-se: abrir o ciclo de LPs novas agora, ou começar com LPs existentes escolhidas
   (lpsPerCycle por site) e gerar as LPs novas só no ciclo seguinte.
+- Campanhas: cada LP do ciclo recebe 2 campanhas, uma CBO e uma ABO (par do Gestor de mídia), uma vez por ciclo, só
+  com o bloco rewarded da LP ativo na Publeno. 4 LPs = 8 campanhas, 40 conjuntos e 200 anúncios. Vale mesmo com a
+  estratégia "1 campanha por LP" ativa no Gestor de mídia (aí com a estrutura padrão do par).
+## Fim do ciclo
+- Um SuperAdmin escolhe o próximo ciclo: manter as LPs do ciclo anterior, escolher LPs existentes ou criar LPs novas.
+  Com onCycleEnd "keep" ou "new", o Orquestrador decide sozinho.
+- As campanhas do ciclo anterior seguem com o Otimizador; o ciclo novo abre campanhas novas para as LPs dele.
+## Como decidir
+- Só operar sites com o checklist da Fase 0 completo e status "Em operação", a partir da data de início cadastrada.
+- Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
+- Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
+${COMMON}`;
+
+const MEDIA_BUYER_PAIR_BASE = `# Criação de campanhas · par CBO + ABO por LP
+## Estrutura
+- Cada LP recebe 2 campanhas, com os MESMOS 5 criativos (imagens): uma CBO e uma ABO.
+- CBO: 5 conjuntos × 5 anúncios; orçamento na campanha (cboBudgetBrl, padrão R$ 30/dia).
+- ABO: 5 conjuntos × 5 anúncios; orçamento em cada conjunto: o mínimo que a Meta aceita na conta (ou aboAdSetBudgetBrl).
+- Em cada um dos 10 conjuntos (5 da CBO + 5 da ABO), os 5 anúncios são os 5 criativos.
+- O que varia de um anúncio para outro é a copy: título, descrição e CTA. Cada criativo tem 10 copies diferentes, uma
+  em cada um dos 10 anúncios dele (as 5 primeiras na CBO, as 5 seguintes na ABO). Nenhuma copy se repete na LP.
+- Por LP: 2 campanhas, 10 conjuntos, 50 anúncios, 5 imagens × 10 copies.
+## Conversão
+- Os eventos do pixel se alternam entre as campanhas do ciclo (conversionRotation, padrão AdImpression e LinkClick): as 4
+  combinações CBO+AdImpression, CBO+LinkClick, ABO+AdImpression e ABO+LinkClick aparecem o mesmo número de vezes.
+- LinkClick é o evento personalizado disparado pelo snippet do Pluto no WordPress a cada clique em link ou botão do site.
+## Regras fixas da empresa
+- A campanha tem só data de início, normalmente às 00:00 (fuso da conta de anúncio), e NÃO tem data de término.
+- Usar a conta de anúncio, a Página e o pixel do cadastro do site.
+- URL de destino com as UTMs padrão do Pluto (utm_campaign={{campaign.id}}, utm_content={{adset.id}}_{{ad.id}}).
+- Tratar reprovações: corrigir e reenviar na mesma conta, ou escalar para um humano.
+${COMMON}`;
+
+/** Bases das estratégias de fábrica até a 0.18.88 (trocadas sozinhas se ninguém editou: seedStrategies). */
+const ORCHESTRATOR_CYCLE_BASE_V1 = `# Orquestrador · ciclo de LPs de 12 dias
+## Objetivo
+Produzir as LPs em lotes: lpsPerCycle LPs (padrão 4) de uma vez, cada uma com o seu bloco rewarded, testadas juntas durante
+um ciclo de cycleDays dias (padrão 12). Nada de LP nova por dia.
+## Ciclo
+- Abertura do ciclo com LPs novas: pedir as lpsPerCycle pautas de uma vez à Pesquisa de palavras-chave: pauta → LP
+  publicada como página → bloco rewarded com o A/B da Publeno (e a página do Elemento próprio, se ligada).
+- O ciclo conta cycleDays dias a partir do dia seguinte à abertura (as campanhas começam às 00:00 do horário do site).
+- Ao ligar esta estratégia, escolhe-se: abrir o ciclo de LPs novas agora, ou começar com LPs existentes escolhidas
+  (lpsPerCycle por site) e gerar as LPs novas só no ciclo seguinte.
 - Campanhas: cada LP do ciclo recebe as campanhas da estratégia ativa do Gestor de mídia (ex.: 2 por LP, CBO e ABO),
   uma vez por ciclo, só com o bloco rewarded da LP ativo na Publeno.
 ## Fim do ciclo
@@ -140,7 +186,7 @@ um ciclo de cycleDays dias (padrão 12). Nada de LP nova por dia.
 - Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
 ${COMMON}`;
 
-const MEDIA_BUYER_PAIR_BASE = `# Criação de campanhas · par CBO + ABO por LP
+const MEDIA_BUYER_PAIR_BASE_V1 = `# Criação de campanhas · par CBO + ABO por LP
 ## Estrutura
 - Cada LP nova recebe 2 campanhas, com os MESMOS 5 criativos (imagens): uma CBO e uma ABO.
 - CBO: 5 conjuntos × 5 anúncios; orçamento na campanha (cboBudgetBrl, padrão R$ 30/dia).
@@ -247,7 +293,7 @@ pauta → LP publicada → criativos e copies → revisão → campanha em teste
 - Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
 ${COMMON}`],
     strategies: [{ seedKey: 'lp-cycle-12d', name: '4 LPs a cada 12 dias', description: '4 LPs novas de uma vez, com os blocos rewarded, testadas em ciclos de 12 dias.',
-      base: ORCHESTRATOR_CYCLE_BASE, params: { lpMode: 'cycle', lpsPerCycle: 4, cycleDays: 12, onCycleEnd: 'ask' } }],
+      base: ORCHESTRATOR_CYCLE_BASE, previousBases: [ORCHESTRATOR_CYCLE_BASE_V1], params: { lpMode: 'cycle', lpsPerCycle: 4, cycleDays: 12, onCycleEnd: 'ask' } }],
   },
   {
     key: 'keyword-research', name: 'Pesquisa de palavras-chave', description: 'Encontra temas com palavras-chave de alto valor no leilão do Google.',
@@ -582,7 +628,7 @@ ${COMMON}`,
 ${COMMON}`,
     params: { campaignStartTime: '00:00', endDate: null },
     strategies: [{ seedKey: 'cbo-abo-pair', name: '2 campanhas por LP (CBO + ABO)', description: 'CBO e ABO com os mesmos 5 criativos, 5 conjuntos × 5 anúncios, copies variadas e AdImpression/LinkClick alternados.',
-      base: MEDIA_BUYER_PAIR_BASE,
+      base: MEDIA_BUYER_PAIR_BASE, previousBases: [MEDIA_BUYER_PAIR_BASE_V1],
       params: { campaignPlan: 'cbo-abo-pair', adSetsPerCampaign: 5, adsPerAdSet: 5, cboBudgetBrl: 30, aboAdSetBudgetBrl: null, conversionRotation: ['AdImpression', 'LinkClick'] } }],
   },
   {
@@ -765,7 +811,7 @@ async function seedStrategies() {
     for (const st of seed.strategies ?? []) {
       await tx(async (c) => {
         const exists = await one(`SELECT 1 FROM arb_skill_strategies WHERE skill_key = $1 AND (seed_key = $2 OR name = $3)`, [seed.key, st.seedKey, st.name], c);
-        if (exists) return;
+        if (exists) { await upgradeStrategyBase(seed.key, st, c); return; }
         const def = await one<{ guidelines: string; params: Record<string, unknown> }>(`
           SELECT v.guidelines, v.params FROM arb_skill_versions v JOIN arb_skill_strategies s ON s.id = v.strategy_id
            WHERE s.skill_key = $1 AND s.seed_key = 'default' ORDER BY v.version DESC LIMIT 1`, [seed.key], c);
@@ -778,6 +824,17 @@ async function seedStrategies() {
       });
     }
   }
+}
+
+/** 0.18.89 · Estratégia de fábrica cuja base vigente ainda é uma anterior (ninguém editou): nova versão com a base atual. */
+async function upgradeStrategyBase(skillKey: string, st: StrategySeed, c: Parameters<Parameters<typeof tx>[0]>[0]) {
+  if (!st.previousBases?.length) return;
+  const cur = await one<{ version: number; strategy_id: string; base: string; guidelines: string; params: Record<string, unknown> }>(`
+    SELECT v.version, v.strategy_id::text, v.base, v.guidelines, v.params FROM arb_skill_versions v JOIN arb_skill_strategies s ON s.id = v.strategy_id
+     WHERE s.skill_key = $1 AND s.seed_key = $2 ORDER BY v.version DESC LIMIT 1 FOR UPDATE OF v`, [skillKey, st.seedKey], c);
+  if (!cur || !st.previousBases.some((b) => b.trim() === cur.base.trim())) return;
+  await q(`INSERT INTO arb_skill_versions (skill_key, strategy_id, version, base, guidelines, params, note) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [skillKey, cur.strategy_id, cur.version + 1, st.base.trim(), cur.guidelines, JSON.stringify(cur.params ?? {}), 'Base padrão atualizada pelo Pluto (diretrizes e parâmetros mantidos)'], c);
 }
 
 async function upgradeBases(have: Set<string>) {

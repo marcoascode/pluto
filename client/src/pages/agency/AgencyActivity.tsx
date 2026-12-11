@@ -202,6 +202,13 @@ function TaskTable({ tasks, siteId, isSuperAdmin, busy, onTask, onRerun, onMsg }
   );
 }
 
+/** 0.18.89 · par CBO + ABO: a copy j do criativo vai para o conjunto j da CBO e, a partir de adSets, para o da ABO. */
+const copyLabel = (t: ArbTask, j: number, total: number): string => {
+  const sets = Number(t.payload?.adSets) || 0;
+  if (!t.payload?.pairRole || !sets || total <= sets) return `CJ${j + 1}`;
+  return j < sets ? `CBO CJ${j + 1}` : `ABO CJ${j - sets + 1}`;
+};
+
 const CTA_LABEL: Record<string, string> = { LEARN_MORE: 'Saiba mais', SEE_DETAILS: 'Ver detalhes', APPLY_NOW: 'Candidate-se', SIGN_UP: 'Cadastre-se', GET_OFFER: 'Obter oferta', SEE_MORE: 'Ver mais' };
 
 /**
@@ -228,7 +235,7 @@ function AdReview({ t, siteId, canAct, onMsg }: { t: ArbTask; siteId: string; ca
               <Typography variant="caption" component="div" sx={{ whiteSpace: 'pre-wrap', maxHeight: 120, overflowY: 'auto' }}>{d.primaryText}</Typography>
               {d.copyVariants?.length ? d.copyVariants.map((c, j) => (
                 <Box key={j} sx={{ mt: 0.5 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}><Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>CJ{j + 1} · </Box>{c.headline}</Typography>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}><Box component="span" sx={{ color: 'text.secondary', fontWeight: 400 }}>{copyLabel(t, j, d.copyVariants!.length)} · </Box>{c.headline}</Typography>
                   <Typography variant="caption" component="div" color="text.secondary">{c.description} · botão {CTA_LABEL[c.cta] ?? c.cta}</Typography>
                 </Box>
               )) : <>
