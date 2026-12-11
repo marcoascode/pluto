@@ -28,9 +28,10 @@
  * Estes experimentos não mexem no gatilho padrão do site (isso é dos testes de gatilho).
  */
 import { one, q, tx } from '../db.js';
+import { HttpError } from '../lib/http.js';
 import { agentEvent, notify } from './agencyAgents.js';
 import { pushBlock, publenoSyncMode } from './publenoRewarded.js';
-import { CARD_THEME_INFO, checkBlock, lpOf, parseConfig, themeLabel, toPublenoValues, TRIGGER_LABEL, videoLabel, type BlockConfig, type CardTheme, type ThemeField, type Trigger } from './rewardedBlock.js';
+import { CARD_THEME_INFO, checkBlock, lpOf, parseConfig, themeLabel, toPublenoValues, TRIGGER_LABEL, videoLabel, type BlockConfig, type CardConfig, type CardTheme, type ThemeField, type Trigger } from './rewardedBlock.js';
 import { generateBlock, generateThemeArms, generateVariants, rewardedSkill } from './rewardedBlockAi.js';
 import { siteThemeDecision, themeSettings } from './rewardedCardThemes.js';
 import { LEGACY_VARIANT_SQL } from './lpTests.js';
@@ -68,6 +69,8 @@ const AB_FIELDS: { name: string; when?: 'quiz' | '!quiz' | 'element_custom'; the
   { name: 'kicker', when: 'element_custom', theme: 'kicker' }, { name: 'highlight_word', when: 'element_custom', theme: 'highlight_word' },
   { name: 'chat_messages', when: 'element_custom', theme: 'chat_messages' }, { name: 'step_labels', when: 'element_custom', theme: 'step_labels' },
   { name: 'question_options', when: 'element_custom', theme: 'question_options' }, { name: 'color_backdrop', when: 'element_custom', theme: 'color_backdrop' },
+  // 0.18.92 · "Agora não" (só nos modelos)
+  { name: 'show_later_button', when: 'element_custom', theme: 'any' },
 ];
 
 /** Campos do A/B de uma configuração, como texto (o quiz vai como JSON). */
@@ -371,7 +374,8 @@ async function prepareLp(site: { id: string; hostname: string; niche: string }, 
     bases.push({ trigger: t, config: cfg });
   }
   // 0.18.90 · tempo máximo do vídeo: com 6 versões ou mais, até 2 versões do controle em que só o vídeo muda (sem IA)
-  const ts = themeSettings((await rewardedSkill()).params, site.niche);
+  const sp = (await rewardedSkill()).params;
+  const ts = themeSettings(sp, site.niche);
   if (armsPerLp >= 6) {
     for (const d of ts.videoTest.filter((x) => x !== ctrlCfg.video_max_duration).slice(0, 2)) {
       if (arms.length >= armsPerLp - 1) break;
@@ -379,6 +383,17 @@ async function prepareLp(site: { id: string; hostname: string; niche: string }, 
         hypothesis: d === '0' ? 'Sem limite de duração entram vídeos mais longos e mais caros.' : `Vídeo de até ${d} s: mais gente assiste até o fim e libera o conteúdo.`,
         config: { ...ctrlCfg, video_max_duration: d } as BlockConfig });
     }
+  }
+  // 0.18.92 · saída do card: com 4 versões ou mais, uma versão do card (com modelo) trocando o "Agora não" pelo X. Nunca sem
+  // nenhuma saída: a versão sem "Agora não" sempre liga o X
+  const card = bases.find((b) => b.config.trigger === 'element_custom' && (b.config as CardConfig).card_theme)?.config as CardConfig | undefined;
+  if (card && sp.laterButton?.test !== false && armsPerLp >= 4 && arms.length < armsPerLp - 1) {
+    const noLater = card.show_later_button === '1';
+    arms.push(noLater
+      ? { name: 'Card · só o X (sem Agora não)', trigger: 'element_custom', dims: ['saida'], config: { ...card, show_later_button: '0', show_modal_close_button: '1' },
+          hypothesis: 'Sem o "Agora não" embaixo do botão (fica só o X no canto), menos gente fecha o card sem ver o anúncio.' }
+      : { name: 'Card · com Agora não', trigger: 'element_custom', dims: ['saida'], config: { ...card, show_later_button: '1' },
+          hypothesis: 'Com o "Agora não", o card parece menos agressivo e mais gente clica no botão.' });
   }
   // 0.18.90 · torneio de modelos do card do site (sem vencedor e modo "tournament"): as vagas do card trocam o modelo
   const tournament = ts.mode === 'tournament' && !(await siteThemeDecision(site.id)) && ts.candidates.length > 0;
@@ -549,33 +564,125 @@ async function triggerTestsSetup(site: Site, budget: { left: number }, notes: st
  * As campanhas do ciclo esperam este experimento sair do preparo (openCycleCampaigns).
  */
 async function cycleLpsSetup(site: Site, budget: { left: number }) {
-  const d = await testDefaults();
-  const lpArms = Math.min(8, Math.max(2, d.lpArms));
-  const armsPerLp = Math.min(8, Math.max(2, d.armsPerLp));
-  const cands = await q<Ctrl & { lp_test_id: string; cycle_id: string; cycle_seq: number; title: string; has_c1: boolean }>(`
-    SELECT DISTINCT ON (t.id) b.id::text, b.lp_url, b.lp_path, b.trigger, b.config, t.id::text AS lp_test_id, c.id::text AS cycle_id, c.seq AS cycle_seq, t.title,
-           EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 1) AS has_c1
+  // 0.18.92 · qualquer bloco ligado conta (o Botão do meu site também): abControlFor troca para quiz ou card
+  const cands = await q<CycleLp>(`
+    SELECT DISTINCT ON (t.id) t.id::text AS lp_test_id, t.title, t.lp_path, t.lp_url, c.id::text AS cycle_id, c.seq AS cycle_seq
       FROM arb_lp_cycles c JOIN arb_lp_tests t ON t.id = ANY(c.lp_test_ids)
-      JOIN arb_rewarded_blocks b ON b.site_id = t.site_id AND b.lp_path = t.lp_path
      WHERE c.site_id = $1 AND c.status IN ('generating', 'running') AND t.status <> 'cancelled'
-       AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL AND b.trigger = ANY($2::text[])
-       AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.site_id = c.site_id AND r.lp_path = b.lp_path
+       AND EXISTS (SELECT 1 FROM arb_rewarded_blocks b WHERE b.site_id = t.site_id AND b.lp_path = t.lp_path
+                    AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL)
+       AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.site_id = c.site_id AND r.lp_path = t.lp_path
                         AND (r.lp_cycle_id = c.id OR r.created_at >= c.created_at OR r.status IN ('preparing', 'running')))
-     ORDER BY t.id, b.activated_at DESC NULLS LAST LIMIT 8`, [site.id, [...AB_TRIGGERS]]);
+     ORDER BY t.id LIMIT 8`, [site.id]);
   for (const c of cands) {
     if (budget.left <= 0) return;
-    const cycle = c.has_c1 ? 2 : 1;
     try {
-      const runArms = await prepareLp(site, [...AB_TRIGGERS], c, cycle === 1 ? lpArms : armsPerLp, cycle === 1 ? c.lp_test_id : null);
-      const ins = await one(`INSERT INTO arb_rewarded_test_runs (lp_test_id, cycle, lp_cycle_id, site_id, lp_path, lp_url, control_block_id, arms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        ON CONFLICT DO NOTHING RETURNING id`, [c.lp_test_id, cycle, c.cycle_id, site.id, c.lp_path, c.lp_url, c.id, JSON.stringify(runArms)]);
-      if (!ins) continue;
+      const r = await prepareCycleLp(site, c);
+      if (!r) continue;
       budget.left--;
-      await agentEvent(site.id, 'content', 'action', `Ciclo de LPs ${c.cycle_seq}, LP "${c.title}": A/B do rewarded preparado com ${runArms.length} versões (${runArms.map((a) => a.name).join('; ')}). Ele entra no ar na Publeno em seguida, e as campanhas da LP abrem depois disso.`);
+      await agentEvent(site.id, 'content', 'action', `Ciclo de LPs ${c.cycle_seq}, LP "${c.title}": A/B do rewarded preparado com ${r.arms.length} versões (${r.arms.map((a) => a.name).join('; ')}). Ele entra no ar na Publeno em seguida, e as campanhas da LP abrem depois disso.`);
     } catch (e) {
-      await agentEvent(site.id, 'content', 'warn', `Ciclo de LPs ${c.cycle_seq}, LP "${c.title}": não consegui preparar o A/B do rewarded (${errText(e)}). Nova tentativa na próxima execução; as campanhas da LP esperam até 24 h do bloco ligado.`,
+      await agentEvent(site.id, 'content', 'warn', `Ciclo de LPs ${c.cycle_seq}, LP "${c.title}": não consegui preparar o A/B do rewarded (${errText(e)}). Nova tentativa na próxima execução (ou use "Gerar teste A/B na Publeno" na aba LPs e rewarded); as campanhas da LP esperam até 24 h do bloco ligado.`,
         { dedupeKey: `rw-ab-cycle:${c.cycle_id}:${c.lp_test_id}`, everyHours: 6 });
     }
+  }
+}
+
+type CycleLp = { lp_test_id: string; title: string; lp_path: string; lp_url: string; cycle_id: string | null; cycle_seq: number | null };
+
+/** Prepara (sem iniciar) o experimento de uma LP; null quando outro experimento da página entrou antes. */
+async function prepareCycleLp(site: Site, c: CycleLp): Promise<{ id: string; arms: RunArm[] } | null> {
+  const d = await testDefaults();
+  const hasC1 = !!(await one(`SELECT 1 FROM arb_rewarded_test_runs WHERE lp_test_id = $1 AND cycle = 1`, [c.lp_test_id]));
+  // fora de um ciclo de LPs, LP que já saiu do teste de uma semana vai no ciclo 2 (o ciclo 1 termina com essa semana)
+  const testing = !!(await one(`SELECT 1 FROM arb_lp_tests WHERE id = $1 AND status = 'testing'`, [c.lp_test_id]));
+  const cycle = hasC1 || (!c.cycle_id && !testing) ? 2 : 1;
+  const ctrl = await abControlFor(site, c);
+  const runArms = await prepareLp(site, [...AB_TRIGGERS], ctrl, Math.min(8, Math.max(2, cycle === 1 ? d.lpArms : d.armsPerLp)), cycle === 1 ? c.lp_test_id : null);
+  const ins = await one<{ id: string }>(`INSERT INTO arb_rewarded_test_runs (lp_test_id, cycle, lp_cycle_id, site_id, lp_path, lp_url, control_block_id, arms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    ON CONFLICT DO NOTHING RETURNING id::text`, [c.lp_test_id, cycle, c.cycle_id, site.id, ctrl.lp_path, ctrl.lp_url, ctrl.id, JSON.stringify(runArms)]);
+  return ins ? { id: ins.id, arms: runArms } : null;
+}
+
+/**
+ * 0.18.92 · Bloco de controle do A/B de uma LP. O A/B da Publeno só testa Quiz e Card da Publeno, com o bloco testado
+ * ligado. LP com o Botão do meu site ligado (as do modelo antigo): o quiz ou o card da LP (o que existir válido, senão um
+ * novo da IA, no gatilho padrão da Skill) passa a ser o bloco ligado da página, e o Botão do meu site é desligado na
+ * Publeno, para a página não ter dois rewarded. Sem bloco ligado na LP, erro com o motivo.
+ */
+async function abControlFor(site: Site, lp: { lp_path: string; lp_url: string; title: string }): Promise<Ctrl> {
+  const SEL = `SELECT id::text, lp_url, lp_path, trigger, config FROM arb_rewarded_blocks`;
+  const on = await q<Ctrl>(`${SEL} WHERE site_id = $1 AND lp_path = $2 AND status = 'active' AND publeno_state = 'on' AND publeno_config_id IS NOT NULL
+    ORDER BY activated_at DESC NULLS LAST`, [site.id, lp.lp_path]);
+  const ab = on.find((b) => AB_TRIGGERS.includes(b.trigger));
+  if (ab) return ab;
+  const own = on.find((b) => b.trigger === 'element_custom_user');
+  if (!own) throw new Error('a LP não tem bloco rewarded ativo e ligado na Publeno');
+  const sp = (await rewardedSkill()).params;
+  const pref: Trigger = sp.defaultTrigger && AB_TRIGGERS.includes(sp.defaultTrigger) ? sp.defaultTrigger : 'quiz';
+  const others = await q<Ctrl>(`${SEL} WHERE site_id = $1 AND lp_path = $2 AND status <> 'archived' AND trigger = ANY($3::text[])
+    ORDER BY (trigger = $4) DESC, updated_at DESC`, [site.id, lp.lp_path, [...AB_TRIGGERS], pref]);
+  let pick = others.find((b) => !checkBlock(parseConfig(b.config)).errors.length);
+  if (!pick) {
+    const g = await generateBlock(site.id, lpOf(lp.lp_url, site.hostname), pref, 'Bloco da LP para o A/B da Publeno: a LP usava o Botão do meu site, que o A/B não testa.', null);
+    const why = `A LP usava o Botão do meu site, que o A/B da Publeno não testa: este bloco vira o controle do A/B. ${g.rationale}`;
+    const same = others.find((b) => b.trigger === pref);
+    const r = same
+      ? await one<{ id: string }>(`UPDATE arb_rewarded_blocks SET config = $2, source = 'ai', ai_rationale = $3, publeno_sync_hash = NULL, updated_at = now() WHERE id = $1 RETURNING id::text`, [same.id, JSON.stringify(g.config), why])
+      : await one<{ id: string }>(`INSERT INTO arb_rewarded_blocks (site_id, lp_url, lp_path, trigger, config, status, source, ai_rationale)
+          VALUES ($1, $2, $3, $4, $5, 'review', 'ai', $6) RETURNING id::text`, [site.id, own.lp_url, lp.lp_path, pref, JSON.stringify(g.config), why]);
+    pick = { id: r!.id, lp_url: own.lp_url, lp_path: lp.lp_path, trigger: pref, config: g.config };
+  }
+  // liga o novo controle; só depois desliga o Botão do meu site (se isso falhar, desfaz para não ficar com dois)
+  await pushBlock(pick.id, true);
+  await q(`UPDATE arb_rewarded_blocks SET status = 'active', activated_at = now(), activated_by = NULL, updated_at = now() WHERE id = $1`, [pick.id]);
+  try {
+    await pushBlock(own.id, false);
+  } catch (e) {
+    await pushBlock(pick.id, false).catch(() => {});
+    await q(`UPDATE arb_rewarded_blocks SET status = 'review', updated_at = now() WHERE id = $1`, [pick.id]);
+    throw new Error(`não consegui desligar o Botão do meu site na Publeno para ligar o ${fmtName(pick.trigger).toLowerCase()}: ${errText(e)}`);
+  }
+  await q(`UPDATE arb_rewarded_blocks SET status = 'review', updated_at = now() WHERE id = $1 AND status = 'active'`, [own.id]);
+  await agentEvent(site.id, 'content', 'action', `LP "${lp.title}": o Botão do meu site foi desligado na Publeno e o ${fmtName(pick.trigger).toLowerCase()} da LP foi ligado no lugar, porque o A/B da Publeno só testa Quiz e Card da Publeno. O botão que está no texto da LP deixa de abrir o anúncio.`);
+  return (await one<Ctrl>(`${SEL} WHERE id = $1`, [pick.id]))!;
+}
+
+/**
+ * 0.18.92 · "Gerar teste A/B na Publeno" (aba LPs e rewarded): prepara e inicia já o experimento de uma LP, quando o agente
+ * não o criou. Vale para LP de ciclo de LPs aberto (fica ligado ao ciclo) ou fora dele (termina como o ciclo 2: vencedora
+ * confiante após minDays, ou maxDays).
+ */
+export async function createLpAbNow(lpTestId: string): Promise<{ experimentId: number | null; arms: string[]; warning: string | null }> {
+  if ((await publenoSyncMode()) !== 'auto') throw new HttpError(409, 'publeno_sync_manual', 'O envio dos blocos à Publeno está em "manual" (parâmetro publenoSync da Skill do rewarded): o A/B só é criado com o envio automático.');
+  const t = await one<{ id: string; title: string; lp_path: string; lp_url: string; status: string; site_id: string }>(
+    `SELECT id::text, title, lp_path, lp_url, status, site_id::text FROM arb_lp_tests WHERE id = $1`, [lpTestId]);
+  if (!t) throw new HttpError(404, 'not_found', 'Teste de LP não encontrado.');
+  if (t.status === 'cancelled') throw new HttpError(409, 'lp_test_cancelled', 'O teste desta LP foi cancelado.');
+  const live = await one<{ status: string; exp: string | null }>(`SELECT status, publeno_experiment_id::text AS exp FROM arb_rewarded_test_runs
+    WHERE site_id = $1 AND lp_path = $2 AND status IN ('preparing', 'running') LIMIT 1`, [t.site_id, t.lp_path]);
+  if (live) throw new HttpError(409, 'ab_live', live.exp ? `A LP já tem um A/B no ar na Publeno (experimento #${live.exp}).` : 'A LP já tem um A/B em preparo: ele entra no ar na próxima execução do Gerador de conteúdo.');
+  const site = await one<Site>(`SELECT s.id::text, d.hostname, s.niche, s.created_by::text FROM arb_sites s JOIN domains d ON d.id = s.domain_id WHERE s.id = $1`, [t.site_id]);
+  if (!site) throw new HttpError(404, 'not_found', 'Site da Agência não encontrado.');
+  const cyc = await one<{ id: string; seq: number }>(`SELECT id::text, seq FROM arb_lp_cycles WHERE site_id = $1 AND status IN ('generating', 'running') AND $2::bigint = ANY(lp_test_ids)`, [site.id, t.id]);
+  let prepared: { id: string; arms: RunArm[] } | null;
+  try {
+    prepared = await prepareCycleLp(site, { lp_test_id: t.id, title: t.title, lp_path: t.lp_path, lp_url: t.lp_url, cycle_id: cyc?.id ?? null, cycle_seq: cyc?.seq ?? null });
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(409, 'ab_prepare_failed', `Não consegui preparar o A/B: ${errText(e)}.`);
+  }
+  if (!prepared) throw new HttpError(409, 'ab_live', 'Outro A/B desta LP entrou em preparo agora: ele vai ao ar na próxima execução do Gerador de conteúdo.');
+  const arms = prepared.arms.map((a) => a.name);
+  await agentEvent(site.id, 'content', 'action', `${cyc ? `Ciclo de LPs ${cyc.seq}, ` : ''}LP "${t.title}": A/B do rewarded gerado à mão com ${arms.length} versões (${arms.join('; ')}).`);
+  const run = (await one<RunRow>(`${RUN_SQL} WHERE r.id = $1`, [prepared.id]))!;
+  try {
+    const id = await startRun(run, `LP ${run.lp_path} · ciclo ${run.cycle}`);
+    await agentEvent(site.id, 'content', 'action', `Experimento do rewarded iniciado no A/B da Publeno: ${run.lp_path} (#${id}, ${arms.length} versões).`);
+    return { experimentId: id, arms, warning: null };
+  } catch (e) {
+    await runFail(run, e, 'iniciar');
+    return { experimentId: null, arms, warning: `As versões foram preparadas, mas a Publeno recusou o início (${errText(e)}). O Gerador de conteúdo tenta de novo na próxima execução.` };
   }
 }
 

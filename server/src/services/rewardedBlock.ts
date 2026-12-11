@@ -150,6 +150,8 @@ export const cardConfigSchema = z.object({
   color_ad_message: hex.default(''),
   /** 0.18.90 · modelo do card e campos próprios de alguns modelos (vazio = texto do modelo) */
   card_theme: z.enum(CARD_THEMES).default(''),
+  /** 0.18.92 · "Agora não" embaixo do botão dos modelos (Janela e rodapé; padrão ligado, como na Publeno) */
+  show_later_button: flag.default('1'),
   color_accent: hex.default(''),
   color_backdrop: hex.default(''),
   kicker: z.string().max(200).default(''),
@@ -274,6 +276,9 @@ function checkCard(c: CardConfig, errors: string[], warnings: string[]) {
   lines('chat_messages', 'Mensagens da conversa'); lines('step_labels', 'Etapas'); lines('question_options', 'Opções da pergunta');
   if (uses('kicker') && !c.kicker.trim()) warnings.push(`Sobretítulo em branco: o modelo ${info.label} usa o texto dele, em português.`);
   if (uses('highlight_word') && c.highlight_word.trim() && !c.title.toLowerCase().includes(c.highlight_word.trim().toLowerCase())) warnings.push('A palavra destacada não está no título: o Stories destaca uma palavra do título.');
+  // 0.18.92 · sem "Agora não" e sem X, o visitante só sai do card vendo o anúncio
+  if (c.card_theme && c.show_later_button === '0' && c.show_modal_close_button === '0')
+    warnings.push('Sem o "Agora não" e sem o X: o visitante só sai do card vendo o anúncio. O anúncio premiado precisa ser opcional (risco para a conta no Google Ad Manager).');
   if (info.risky) warnings.push(`Modelo ${info.label}: ${info.risky}. Evite em vagas e benefícios.`);
 }
 
@@ -399,7 +404,7 @@ export function toPublenoValues(c: BlockConfig, lpRawPath: string, on: boolean):
     // 0.18.90 · modelo do card: os campos de texto vão sempre (vazio = o texto do modelo), uma linha por item
     const join = (a: string[]) => a.map((x) => x.trim()).filter(Boolean).join('\n');
     Object.assign(v, {
-      card_theme: c.card_theme, color_accent: c.color_accent, color_backdrop: c.color_backdrop, kicker: c.kicker.trim(), highlight_word: c.highlight_word.trim(),
+      card_theme: c.card_theme, show_later_button: c.show_later_button, color_accent: c.color_accent, color_backdrop: c.color_backdrop, kicker: c.kicker.trim(), highlight_word: c.highlight_word.trim(),
       chat_messages: join(c.chat_messages), step_labels: join(c.step_labels), question_options: join(c.question_options),
     });
   }
@@ -461,6 +466,7 @@ export function pasteSheet(c: BlockConfig, lpRawPath: string): SheetRow[] {
     const info = CARD_THEME_INFO[c.card_theme];
     add(mc, 'Modelo', 'card_theme', info.label);
     if (c.card_theme && c.color_accent) add(mc, 'Cor de Destaque', 'color_accent', c.color_accent);
+    if (c.card_theme) add('Janela e rodapé', 'Botão "Agora não"', 'show_later_button', c.show_later_button === '1' ? 'Ligado' : 'Desligado');
     if (info.fields.includes('kicker') && c.kicker.trim()) add(mc, 'Sobretítulo', 'kicker', c.kicker.trim());
     if (info.fields.includes('highlight_word') && c.highlight_word.trim()) add(mc, 'Palavra destacada', 'highlight_word', c.highlight_word.trim());
     if (info.fields.includes('chat_messages') && c.chat_messages.length) add(mc, 'Mensagens (uma por linha)', 'chat_messages', c.chat_messages.join('\n'));

@@ -295,6 +295,10 @@ function BlockDialog({ block, siteId, limits, auto, onClose, toast }: { block: A
               <Grid size={{ xs: 12, sm: 4 }}><TextField size="small" fullWidth label="Apenas Páginas" value={new URL(block.lpUrl).pathname} disabled /></Grid>
               <Grid size={{ xs: 6, sm: 4 }}><TextField {...tf} select label="Botão de fechar" value={c.show_modal_close_button} onChange={(e) => set({ show_modal_close_button: e.target.value as '0' | '1' })}
                 helperText="Mantenha visível: o visitante precisa poder recusar."><MenuItem value="1">Exibir</MenuItem><MenuItem value="0">Ocultar</MenuItem></TextField></Grid>
+              {c.trigger === 'element_custom' && c.card_theme && <Grid size={{ xs: 6, sm: 4 }}><TextField {...tf} select label="Botão “Agora não”" value={c.show_later_button}
+                onChange={(e) => set({ show_later_button: e.target.value as '0' | '1' })}
+                helperText={c.show_later_button === '0' && c.show_modal_close_button === '0' ? 'Sem X e sem “Agora não”, o visitante só sai vendo o anúncio.' : 'Embaixo do botão do modelo (Janela e rodapé).'}>
+                <MenuItem value="1">Exibir</MenuItem><MenuItem value="0">Ocultar</MenuItem></TextField></Grid>}
               <Grid size={{ xs: 6, sm: 4 }}><TextField {...tf} select label="Links de política e termos" value={c.show_policy_links} onChange={(e) => set({ show_policy_links: e.target.value as '0' | '1' })}>
                 <MenuItem value="1">Exibir</MenuItem><MenuItem value="0">Ocultar</MenuItem></TextField></Grid>
               {c.show_policy_links === '1' && <>
@@ -549,7 +553,7 @@ function StatusButtons({ status, auto, busy, hasErrors, go }: { status: ArbQuizS
 
 /** Campos que no painel da Publeno são seletores (escolher a opção, não colar texto). */
 const SELECT_KEYS = new Set(['trigger', 'quiz_wait_ad_ready', 'segmentation_pages', 'page_type', 'device', 'element_custom_lock_scroll', 'status', 'frequency',
-  'button_size', 'button_shape', 'button_border', 'show_modal_close_button', 'show_policy_links', 'quiz_lead', 'icon_type', 'quiz_destination_mode', 'pluto_placement',
+  'button_size', 'button_shape', 'button_border', 'show_modal_close_button', 'show_later_button', 'show_policy_links', 'quiz_lead', 'icon_type', 'quiz_destination_mode', 'pluto_placement',
   'card_theme', 'video_max_duration']);
 
 /**
@@ -653,6 +657,14 @@ const dm = (iso: string | null) => (iso ? iso.split('-').reverse().slice(0, 2).j
 export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: ArbLpTest[]; siteId: string; isSuperAdmin: boolean; onMsg: (m: string) => void }) {
   const act = useAdminMutation(agencyApi.lpTestAction, [qk.agencyActivity(siteId)]);
   const [cancel, setCancel] = useState<ArbLpTest | null>(null);
+  // 0.18.92 · A/B do rewarded gerado à mão quando o agente não criou
+  const ab = useAdminMutation(agencyApi.lpRewardedAb, [qk.agencyActivity(siteId)]);
+  const [abFor, setAbFor] = useState<ArbLpTest | null>(null);
+  const genAb = (t: ArbLpTest) => ab.mutate(t.id, {
+    onSuccess: (r) => onMsg(r.warning ?? `A/B da LP "${t.title}" no ar na Publeno (experimento #${r.experimentId}, ${r.arms.length} versões: ${r.arms.join('; ')}).`),
+    onError: (e) => onMsg(errMsg(e, 'Não foi possível gerar o A/B.')),
+  });
+  const abLive = (t: ArbLpTest) => (t.ab ?? []).some((r) => r.status === 'preparing' || r.status === 'running');
   const run = (t: ArbLpTest, action: 'restart' | 'cancel') => act.mutate({ id: t.id, action }, {
     onSuccess: () => onMsg(action === 'restart' ? `Teste da LP "${t.title}" reiniciado: a primeira campanha é criada no próximo dia de trabalho (domingo a quinta) com a página pronta e começa no dia seguinte.` : `Teste da LP "${t.title}" encerrado: nenhuma campanha nova será aberta para ela.`),
     onError: (e) => onMsg(errMsg(e, 'Não foi possível alterar o teste.')),
@@ -679,6 +691,9 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
                 </Typography>
                 {isSuperAdmin && t.status === 'expired' && <Button size="small" disabled={act.isPending} onClick={() => run(t, 'restart')}>Reiniciar teste</Button>}
                 {isSuperAdmin && t.status === 'testing' && <Button size="small" color="inherit" disabled={act.isPending} onClick={() => setCancel(t)}>Encerrar teste</Button>}
+                {t.inCycle && <Chip size="small" color="info" variant="outlined" label="no ciclo de LPs" />}
+                {isSuperAdmin && t.status !== 'cancelled' && !abLive(t) && <Button size="small" disabled={ab.isPending} onClick={() => setAbFor(t)}
+                  startIcon={ab.isPending && ab.variables === t.id ? <CircularProgress size={14} /> : undefined}>Gerar teste A/B na Publeno</Button>}
               </Stack>
               <Stack direction="row" spacing={0.75} useFlexGap sx={{ mt: 0.75, flexWrap: 'wrap' }}>{t.variants.map((v) => {
                 const st = variantState(v);
@@ -694,6 +709,12 @@ export function LpTestsCard({ tests, siteId, isSuperAdmin, onMsg }: { tests: Arb
           );
         })}</Stack>
       )}
+      <ConfirmDialog open={!!abFor} title="Gerar o A/B do rewarded na Publeno?" confirmLabel="Gerar e iniciar" busy={ab.isPending}
+        onClose={() => setAbFor(null)} onConfirm={() => { if (abFor) genAb(abFor); setAbFor(null); }}>
+        As versões de "{abFor?.title ?? ''}" são geradas com a IA (formato, copy, modelo do card, saída e vídeo) e o experimento já começa a dividir o tráfego da LP na Publeno.
+        Se a LP usa o Botão do meu site, o quiz ou o card dela é ligado no lugar (o A/B da Publeno só testa esses dois), e o botão no texto da LP deixa de abrir o anúncio.
+        Pode levar até um minuto.
+      </ConfirmDialog>
       <ConfirmDialog open={!!cancel} title="Encerrar o teste da LP?" confirmLabel="Encerrar teste" busy={act.isPending}
         onClose={() => setCancel(null)} onConfirm={() => { if (cancel) run(cancel, 'cancel'); setCancel(null); }}>
         "{cancel?.title ?? ''}" não recebe mais campanhas de teste. As campanhas que já existem seguem com o Otimizador.
