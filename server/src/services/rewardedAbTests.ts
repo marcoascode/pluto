@@ -104,13 +104,13 @@ const getAb = (id: number) => publenoTool<AbTest>('get_ab_test', { id_experiment
 /* ---------------- execuções (uma por teste × LP) ---------------- */
 export interface RunArm { name: string; trigger: Trigger; dims: string[]; hypothesis: string; config: BlockConfig }
 interface RunRow {
-  id: string; test_id: string | null; lp_test_id: string | null; cycle: number; site_id: string; lp_path: string; lp_url: string; control_block_id: string; arms: RunArm[];
+  id: string; test_id: string | null; lp_test_id: string | null; cycle: number; /** 0.18.91 · ciclo de LPs que abriu o experimento */ lp_cycle_id: string | null; site_id: string; lp_path: string; lp_url: string; control_block_id: string; arms: RunArm[];
   publeno_experiment_id: string | null; arm_ids: Record<string, number>; status: 'preparing' | 'running' | 'applied' | 'stopped' | 'failed';
   results: Record<string, ArmResult>; attempts: number; synced_at: string | null; started_at: string | null;
   hostname: string; publeno_domain_id: string | null; created_by: string | null;
 }
 const RUN_SQL = `
-  SELECT r.id::text, r.test_id::text, r.lp_test_id::text, r.cycle, r.site_id::text, r.lp_path, r.lp_url, r.control_block_id::text, r.arms, r.publeno_experiment_id::text,
+  SELECT r.id::text, r.test_id::text, r.lp_test_id::text, r.cycle, r.lp_cycle_id::text, r.site_id::text, r.lp_path, r.lp_url, r.control_block_id::text, r.arms, r.publeno_experiment_id::text,
          r.arm_ids, r.status, r.results, r.attempts, r.synced_at, r.started_at, d.hostname, d.publeno_domain_id::text, s.created_by::text
     FROM arb_rewarded_test_runs r JOIN arb_sites s ON s.id = r.site_id JOIN domains d ON d.id = s.domain_id`;
 
@@ -542,6 +542,44 @@ async function triggerTestsSetup(site: Site, budget: { left: number }, notes: st
 }
 
 /**
+ * 0.18.91 · A/B de cada LP do ciclo de LPs aberto (lpCycles.ts): LP nova, mantida do ciclo anterior ou existente escolhida,
+ * mesmo com o teste de uma semana já encerrado. Uma vez por ciclo de LPs: conta qualquer experimento da página aberto
+ * desde a abertura do ciclo (inclusive o ciclo 1 de uma LP nova e os que falharam, para não repetir a preparação sem fim).
+ * LP sem experimento de ciclo 1 ganha o de lpArms versões (com os blocos das páginas antigas); as demais, armsPerLp.
+ * As campanhas do ciclo esperam este experimento sair do preparo (openCycleCampaigns).
+ */
+async function cycleLpsSetup(site: Site, budget: { left: number }) {
+  const d = await testDefaults();
+  const lpArms = Math.min(8, Math.max(2, d.lpArms));
+  const armsPerLp = Math.min(8, Math.max(2, d.armsPerLp));
+  const cands = await q<Ctrl & { lp_test_id: string; cycle_id: string; cycle_seq: number; title: string; has_c1: boolean }>(`
+    SELECT DISTINCT ON (t.id) b.id::text, b.lp_url, b.lp_path, b.trigger, b.config, t.id::text AS lp_test_id, c.id::text AS cycle_id, c.seq AS cycle_seq, t.title,
+           EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.cycle = 1) AS has_c1
+      FROM arb_lp_cycles c JOIN arb_lp_tests t ON t.id = ANY(c.lp_test_ids)
+      JOIN arb_rewarded_blocks b ON b.site_id = t.site_id AND b.lp_path = t.lp_path
+     WHERE c.site_id = $1 AND c.status IN ('generating', 'running') AND t.status <> 'cancelled'
+       AND b.status = 'active' AND b.publeno_state = 'on' AND b.publeno_config_id IS NOT NULL AND b.trigger = ANY($2::text[])
+       AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.site_id = c.site_id AND r.lp_path = b.lp_path
+                        AND (r.lp_cycle_id = c.id OR r.created_at >= c.created_at OR r.status IN ('preparing', 'running')))
+     ORDER BY t.id, b.activated_at DESC NULLS LAST LIMIT 8`, [site.id, [...AB_TRIGGERS]]);
+  for (const c of cands) {
+    if (budget.left <= 0) return;
+    const cycle = c.has_c1 ? 2 : 1;
+    try {
+      const runArms = await prepareLp(site, [...AB_TRIGGERS], c, cycle === 1 ? lpArms : armsPerLp, cycle === 1 ? c.lp_test_id : null);
+      const ins = await one(`INSERT INTO arb_rewarded_test_runs (lp_test_id, cycle, lp_cycle_id, site_id, lp_path, lp_url, control_block_id, arms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT DO NOTHING RETURNING id`, [c.lp_test_id, cycle, c.cycle_id, site.id, c.lp_path, c.lp_url, c.id, JSON.stringify(runArms)]);
+      if (!ins) continue;
+      budget.left--;
+      await agentEvent(site.id, 'content', 'action', `Ciclo de LPs ${c.cycle_seq}, LP "${c.title}": A/B do rewarded preparado com ${runArms.length} versões (${runArms.map((a) => a.name).join('; ')}). Ele entra no ar na Publeno em seguida, e as campanhas da LP abrem depois disso.`);
+    } catch (e) {
+      await agentEvent(site.id, 'content', 'warn', `Ciclo de LPs ${c.cycle_seq}, LP "${c.title}": não consegui preparar o A/B do rewarded (${errText(e)}). Nova tentativa na próxima execução; as campanhas da LP esperam até 24 h do bloco ligado.`,
+        { dedupeKey: `rw-ab-cycle:${c.cycle_id}:${c.lp_test_id}`, everyHours: 6 });
+    }
+  }
+}
+
+/**
  * 0.18.81 · Experimentos das LPs novas: ciclo 1 (lpArms versões) quando o bloco da LP liga na Publeno durante o teste de
  * uma semana; ciclo 2 (armsPerLp versões) quando a LP é aprovada e o ciclo 1 terminou.
  */
@@ -580,6 +618,15 @@ async function lpTestsSetup(site: Site, budget: { left: number }) {
 /** Fim do experimento de uma LP nova: ciclo 1 com o fim do teste de uma semana; ciclo 2 com vencedora confiante após minDays, ou em maxDays. */
 async function lpRunDue(run: RunRow, d: Awaited<ReturnType<typeof testDefaults>>): Promise<boolean> {
   const days = run.started_at ? Math.floor((Date.now() - Date.parse(run.started_at)) / 86_400_000) : 0;
+  // 0.18.91 · experimento do ciclo de LPs: termina com o ciclo (fechado ou passado o último dia), ou antes, com
+  // vencedora confiante depois de minDays dias
+  if (run.lp_cycle_id) {
+    const c = await one<{ open: boolean }>(`SELECT (status IN ('generating', 'running') AND ends_on >= current_date) AS open FROM arb_lp_cycles WHERE id = $1`, [run.lp_cycle_id]);
+    if (!c?.open) return true;
+    if (!run.started_at) return false;
+    const best = Math.max(0, ...Object.values(run.results ?? {}).map((x) => x.probBest ?? 0));
+    return days >= d.minDays && best >= d.minConfidence;
+  }
   if (run.cycle === 1) {
     // 0.18.83 · ciclo 1 dura lpAbDays (padrão 10) do início do experimento, mesmo com a LP já aprovada; LP descartada,
     // expirada ou cancelada encerra antes; experimento que não saiu do preparo desiste quando o teste da LP acaba
@@ -603,6 +650,7 @@ export async function syncSiteAbRuns(site: Site): Promise<string> {
   const notes: string[] = [];
   const d = await testDefaults();
   const budget = { left: NEW_RUNS_PER_PASS };
+  await cycleLpsSetup(site, budget).catch((e) => console.error('[agency.content] A/B do ciclo de LPs', errText(e)));
   await lpTestsSetup(site, budget).catch((e) => console.error('[agency.content] A/B das LPs', errText(e)));
   if (d.publenoAb === 'auto') await triggerTestsSetup(site, budget, notes).catch((e) => console.error('[agency.content] testes de gatilho', errText(e)));
 
@@ -627,7 +675,7 @@ export async function syncSiteAbRuns(site: Site): Promise<string> {
         }
         continue;
       }
-      if (!test && run.status === 'preparing' && await lpRunDue(run, d) && run.cycle === 1) {   // a semana acabou antes de o A/B sair
+      if (!test && run.status === 'preparing' && (run.cycle === 1 || run.lp_cycle_id) && await lpRunDue(run, d)) {   // a semana (ou o ciclo de LPs) acabou antes de o A/B sair
         await q(`UPDATE arb_rewarded_test_runs SET status = 'stopped', ended_at = now(), updated_at = now() WHERE id = $1`, [run.id]);
         continue;
       }

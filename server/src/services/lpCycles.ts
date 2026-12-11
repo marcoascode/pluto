@@ -172,11 +172,17 @@ async function openCycleCampaigns(site: AgentSite, c: CycleRow, ctx: CycleCtx): 
            EXISTS (SELECT 1 FROM arb_tasks k WHERE k.site_id = t.site_id AND k.kind = 'new_test' AND k.payload->>'cycleId' = $2::text AND k.payload->>'lpTestId' = t.id::text
                      AND k.payload->>'pairRole' = 'cbo') AS has_tasks,
            v.id::text AS variant_id,
-           (b.status = 'active' AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.lp_test_id = t.id AND r.status = 'preparing')) AS ready
+           -- 0.18.91 · a LP só abre campanhas com o A/B do rewarded do ciclo já criado e fora do preparo (ou 24 h depois
+           -- de o bloco ligar, para não travar o ciclo quando a Publeno não aceita o experimento)
+           (b.status = 'active'
+            AND NOT EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.site_id = t.site_id AND r.lp_path = t.lp_path AND r.status = 'preparing')
+            AND (EXISTS (SELECT 1 FROM arb_rewarded_test_runs r WHERE r.site_id = t.site_id AND r.lp_path = t.lp_path
+                          AND (r.lp_cycle_id = $2::bigint OR r.created_at >= $3::timestamptz))
+                 OR b.activated_at < now() - interval '24 hours')) AS ready
       FROM arb_lp_tests t
       LEFT JOIN LATERAL (SELECT v.id, v.block_id FROM arb_lp_variants v WHERE v.test_id = t.id AND v.seq = 1 AND v.retired_at IS NULL AND NOT ${LEGACY_VARIANT_SQL} LIMIT 1) v ON true
       LEFT JOIN arb_rewarded_blocks b ON b.id = v.block_id
-     WHERE t.id = ANY($1::bigint[])`, [c.lp_test_ids, c.id]);
+     WHERE t.id = ANY($1::bigint[])`, [c.lp_test_ids, c.id, c.created_at]);
   const order = new Map(c.lp_test_ids.map((id, i) => [id, i]));
   tests.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
   const start = { date: c.starts_on > addDays(day, 1) ? c.starts_on : addDays(day, 1), time: site.campaign_start_time };
@@ -202,7 +208,7 @@ async function openCycleCampaigns(site: AgentSite, c: CycleRow, ctx: CycleCtx): 
       { data: { taskIds: r.ids, ...common } });
   }
   if (waiting.length) {
-    await agentEvent(site.id, 'orchestrator', 'warn', `Ciclo de LPs ${c.seq}: ${waiting.length} LP(s) esperando o bloco rewarded ativo na Publeno (ou o A/B sair do preparo) para abrir as campanhas: ${waiting.slice(0, 5).map((x) => `"${x}"`).join(', ')}.`,
+    await agentEvent(site.id, 'orchestrator', 'warn', `Ciclo de LPs ${c.seq}: ${waiting.length} LP(s) esperando o bloco rewarded ativo na Publeno e o A/B do rewarded do ciclo no ar (ou 24 h de bloco ligado) para abrir as campanhas: ${waiting.slice(0, 5).map((x) => `"${x}"`).join(', ')}.`,
       { dedupeKey: `cycle-wait:${c.id}`, everyHours: 12 });
   }
   return [opened && `${opened} campanha(s) aberta(s)`, waiting.length && `${waiting.length} LP(s) esperando bloco`].filter(Boolean).join(', ');
