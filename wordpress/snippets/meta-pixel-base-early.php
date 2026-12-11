@@ -14,6 +14,9 @@
  * - Respeita a mesma exceção do snippet de delay: nos posts da categoria 'united-states'
  *   (vagas importadas) não carrega nada.
  *
+ * Alternativa sem PHP: colar só o <script> no HEADER do WP Headers and Footers, ACIMA do bloco do GTM
+ * (nesse caso vale em todas as páginas, como o GTM e o gpt.js que já estão lá).
+ *
  * Instalação: Code Snippets → novo snippet PHP, "Executar apenas no front-end", colar sem a
  * linha "<?php". Ajuste $pixel_id para o pixel de cada site.
  */

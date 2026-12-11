@@ -10,6 +10,7 @@
  * - Funciona mesmo se o otimizador (SG Speed Optimizer) executar este script depois do
  *   DOMContentLoaded (antes, nesse caso, os anúncios e o push nunca carregavam).
  * - Interações que antecipam o carregamento: também clique, rolagem e toque com caneta/mouse.
+ * - Sem o gpt.js: o WP Headers and Footers já o carrega sem atraso no <head> (carregar de novo aqui era duplicado).
  */
 add_action( 'wp_head', 'nb_insert_meta_description' );
 
@@ -66,10 +67,7 @@ function nb_delay_third_party_scripts() {
                 window.removeEventListener(event, loadDelayedScripts, { passive: true });
             });
 
-            // 1. Google Ad Manager / GPT
-            addScript('https://securepubads.g.doubleclick.net/tag/js/gpt.js');
-
-            // 2. SendWebPush
+            // SendWebPush (o gpt.js e o GTM-WGD5KDNJ já carregam sem atraso pelo WP Headers and Footers)
             addScript('https://cdn.sendwebpush.com/v25.0.3/traffic-check-mimify.js');
         }
 
