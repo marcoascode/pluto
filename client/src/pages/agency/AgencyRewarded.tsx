@@ -150,6 +150,8 @@ function BlockList({ siteId, data }: { siteId: string; data: ArbRewardedList }) 
                   <TableCell sx={{ maxWidth: 300, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.lpPath}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{TRIGGER_SHORT[x.trigger]}</TableCell>
                   <TableCell><Stack direction="row" spacing={0.75}><Tag tone={statusOf(x.status, auto).tone}>{statusOf(x.status, auto).label}</Tag>
+                    {auto && x.status === 'active' && (!x.publeno.configId || x.publeno.state !== 'on') && <Tooltip title="Ativo no Pluto, mas sem o vínculo com o bloco da Publeno (id e estado ligado). O A/B da LP refaz o vínculo pelo nome do bloco ao ser gerado.">
+                      <span><Tag tone="warn">sem vínculo</Tag></span></Tooltip>}
                     {x.check.errors.length > 0 && <Tag tone="neg">{x.check.errors.length} problema{x.check.errors.length > 1 ? 's' : ''}</Tag>}
                     {x.status !== 'archived' && x.publeno.error && <Tag tone="neg">envio falhou</Tag>}
                     {x.abTest && <Tag tone="accent">em teste A/B</Tag>}</Stack></TableCell>

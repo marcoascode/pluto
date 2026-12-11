@@ -69,6 +69,31 @@ async function findRemote(pid: number, known: number | null, name: string): Prom
   return { hit, truncated: all.truncated };
 }
 
+/**
+ * 0.18.94 · Refaz o vínculo do bloco do Pluto com o da Publeno sem enviar nada: acha o bloco lá pelo id guardado ou pelo
+ * nome (config_name) e grava o id e o estado (ligado/desligado). Serve para bloco ativo no Pluto que ficou sem vínculo
+ * (confirmado à mão, ou vínculo perdido numa sincronização). Não toma o vínculo de outro bloco que não esteja arquivado.
+ */
+export async function relinkBlock(blockId: string): Promise<{ idConfig: number; on: boolean } | { idConfig: null; reason: string }> {
+  const b = await one<{ id: string; site_id: string; config: unknown; publeno_config_id: string | null; hostname: string; publeno_domain_id: string | null }>(`
+    SELECT r.id::text, r.site_id::text, r.config, r.publeno_config_id::text, d.hostname, d.publeno_domain_id::text
+      FROM arb_rewarded_blocks r JOIN arb_sites s ON s.id = r.site_id JOIN domains d ON d.id = s.domain_id WHERE r.id = $1`, [blockId]);
+  if (!b) return { idConfig: null, reason: 'bloco não encontrado' };
+  const name = parseConfig(b.config).config_name;
+  const pid = await publenoDomainId({ hostname: b.hostname, publeno_domain_id: b.publeno_domain_id });
+  if (pid == null) return { idConfig: null, reason: `o domínio ${b.hostname} não aparece na conta da Publeno` };
+  const { hit } = await findRemote(pid, b.publeno_config_id ? Number(b.publeno_config_id) : null, name);
+  if (!hit) return { idConfig: null, reason: `nenhum bloco rewarded chamado "${name}" na Publeno` };
+  const owner = await one<{ id: string; status: string }>(`SELECT id::text, status FROM arb_rewarded_blocks WHERE site_id = $1 AND publeno_config_id = $2 AND id <> $3 LIMIT 1`, [b.site_id, hit.id_config, b.id]);
+  if (owner && owner.status !== 'archived') return { idConfig: null, reason: `o bloco ${hit.id_config} da Publeno está vinculado a outro bloco do Pluto (#${owner.id})` };
+  if (owner) await q(`UPDATE arb_rewarded_blocks SET publeno_config_id = NULL, publeno_state = NULL WHERE id = $1`, [owner.id]);
+  const on = String(hit.values?.status ?? '') === '1';
+  // sem hash: o próximo envio (ex.: no início do A/B) confere e alinha os campos
+  await q(`UPDATE arb_rewarded_blocks SET publeno_config_id = $2, publeno_state = $3, publeno_synced_at = now(), publeno_sync_hash = NULL, publeno_sync_error = NULL WHERE id = $1`,
+    [b.id, hit.id_config, on ? 'on' : 'off']);
+  return { idConfig: hit.id_config, on };
+}
+
 export interface PushResult { idConfig: number | null; action: 'create' | 'update' | 'unchanged' | 'none'; warnings: string[] }
 
 /**

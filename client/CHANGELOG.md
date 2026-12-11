@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.94
+- **Agência · A/B do rewarded refaz o vínculo do bloco com a Publeno.** O selo "Ativo na Publeno" vem da situação do bloco no Pluto, mas o A/B exige também o vínculo com o bloco da Publeno (id e estado ligado). Bloco confirmado à mão ou que perdeu o vínculo numa sincronização ficava de fora: "a LP não tem bloco rewarded ativo e ligado na Publeno", mesmo ligado lá.
+  - O A/B da LP (agente e botão "Gerar teste A/B na Publeno") procura na Publeno, pelo nome, o bloco ativo da LP sem vínculo e grava o id e o estado. Evento na Atividade quando o vínculo é refeito; sem bloco com o nome, ou com ele desligado na Publeno, o motivo vai na mensagem.
+  - O A/B do ciclo de LPs passa a considerar toda LP com bloco ativo no Pluto (o vínculo é refeito na preparação).
+  - Tabela dos blocos: marca **sem vínculo** ao lado de "Ativo na Publeno" quando falta o vínculo.
+  - No início do A/B o bloco de controle é reenviado à Publeno com a configuração do Pluto (como antes): o que tiver sido mudado à mão no painel nesse bloco volta ao que está no Pluto.
+
 ## 0.18.93
 - **Agência · "Gerar teste A/B na Publeno" com tempo para terminar e o motivo à vista.**
   - A tela desistia de esperar em 20 s (e o servidor web em 60 s), antes de a IA preparar as versões e o experimento ser criado: o resultado, ou o motivo da falha, se perdia. Agora a espera vai até 10 min, com aviso de "gerando" ao clicar, e um segundo clique na mesma LP durante a geração é recusado.
