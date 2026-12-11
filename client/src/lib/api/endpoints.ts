@@ -314,7 +314,7 @@ export const agencyApi = {
   publishLp: (id: string) => api.post<{ url: string; wpPageId: number; lpTestId: string | null; variants: number; testError: string | null }>(`/agency/tasks/${id}/publish-lp`, {}, { timeoutMs: 120_000 }),
   lpTestAction: (a: { id: string; action: 'restart' | 'cancel' }) => api.post<{ ok: true }>(`/agency/lp-tests/${a.id}/${a.action}`, {}),
   /** 0.18.92 · gera e inicia o A/B do rewarded da LP na Publeno */
-  lpRewardedAb: (id: string) => api.post<{ experimentId: number | null; arms: string[]; warning: string | null }>(`/agency/lp-tests/${id}/rewarded-ab`, {}),
+  lpRewardedAb: (id: string) => api.post<{ experimentId: number | null; arms: string[]; warning: string | null }>(`/agency/lp-tests/${id}/rewarded-ab`, {}, { timeoutMs: 600_000 }),
   rewriteLp: (a: { id: string; notes?: string }) => api.post<{ ok: true }>(`/agency/tasks/${a.id}/rewrite`, { notes: a.notes }),
   regenerateTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/regenerate`, {}),
   /** 0.18.58 · devolve à fila uma tarefa encerrada sem resultado */

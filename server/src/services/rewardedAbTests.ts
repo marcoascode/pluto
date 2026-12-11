@@ -653,7 +653,14 @@ async function abControlFor(site: Site, lp: { lp_path: string; lp_url: string; t
  * não o criou. Vale para LP de ciclo de LPs aberto (fica ligado ao ciclo) ou fora dele (termina como o ciclo 2: vencedora
  * confiante após minDays, ou maxDays).
  */
+const abNowBusy = new Set<string>();
 export async function createLpAbNow(lpTestId: string): Promise<{ experimentId: number | null; arms: string[]; warning: string | null }> {
+  // 0.18.93 · um por LP por vez (clique duplo, ou o clique repetido depois de a tela desistir de esperar)
+  if (abNowBusy.has(lpTestId)) throw new HttpError(409, 'ab_busy', 'O A/B desta LP já está sendo gerado: aguarde alguns minutos e atualize a página.');
+  abNowBusy.add(lpTestId);
+  try { return await createLpAbNowInner(lpTestId); } finally { abNowBusy.delete(lpTestId); }
+}
+async function createLpAbNowInner(lpTestId: string): Promise<{ experimentId: number | null; arms: string[]; warning: string | null }> {
   if ((await publenoSyncMode()) !== 'auto') throw new HttpError(409, 'publeno_sync_manual', 'O envio dos blocos à Publeno está em "manual" (parâmetro publenoSync da Skill do rewarded): o A/B só é criado com o envio automático.');
   const t = await one<{ id: string; title: string; lp_path: string; lp_url: string; status: string; site_id: string }>(
     `SELECT id::text, title, lp_path, lp_url, status, site_id::text FROM arb_lp_tests WHERE id = $1`, [lpTestId]);
@@ -669,6 +676,8 @@ export async function createLpAbNow(lpTestId: string): Promise<{ experimentId: n
   try {
     prepared = await prepareCycleLp(site, { lp_test_id: t.id, title: t.title, lp_path: t.lp_path, lp_url: t.lp_url, cycle_id: cyc?.id ?? null, cycle_seq: cyc?.seq ?? null });
   } catch (e) {
+    // 0.18.93 · o motivo fica também na Atividade (a tela pode ter desistido de esperar)
+    await agentEvent(site.id, 'content', 'warn', `${cyc ? `Ciclo de LPs ${cyc.seq}, ` : ''}LP "${t.title}": "Gerar teste A/B na Publeno" falhou: ${errText(e)}.`).catch(() => {});
     if (e instanceof HttpError) throw e;
     throw new HttpError(409, 'ab_prepare_failed', `Não consegui preparar o A/B: ${errText(e)}.`);
   }

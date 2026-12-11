@@ -1175,4 +1175,6 @@ export interface ArbLpTest {
   ab?: ArbLpAbRun[];
   /** 0.18.92 · LP do ciclo de LPs aberto */
   inCycle?: boolean;
+  /** 0.18.93 · último aviso de A/B do rewarded que não saiu (48 h) */
+  abError?: { message: string; at: string } | null;
 }

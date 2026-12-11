@@ -574,6 +574,11 @@ agencyRouter.get('/sites/:id/activity', async (req, res) => {
     SELECT t.id::text, t.keyword, t.title, t.lp_url AS "lpUrl", t.status, t.test_days AS "testDays", t.started_on::text AS "startedOn", t.ends_on::text AS "endsOn",
            t.result, t.decided_at AS "decidedAt", t.created_at AS "createdAt",
            EXISTS (SELECT 1 FROM arb_lp_cycles c WHERE c.site_id = t.site_id AND c.status IN ('generating', 'running', 'awaiting_decision') AND t.id = ANY(c.lp_test_ids)) AS "inCycle",
+           -- 0.18.93 · último aviso de A/B do rewarded que não saiu (agente ou botão), nas últimas 48 h
+           (SELECT json_build_object('message', e.message, 'at', e.created_at) FROM arb_agent_events e
+             WHERE e.site_id = t.site_id AND e.agent = 'content' AND e.level IN ('warn', 'error') AND e.created_at > now() - interval '48 hours'
+               AND strpos(e.message, '"' || t.title || '"') > 0 AND e.message LIKE '%A/B%'
+             ORDER BY e.created_at DESC LIMIT 1) AS "abError",
            COALESCE((SELECT json_agg(json_build_object('id', v.id::text, 'seq', v.seq, 'trigger', v.trigger, 'quizQuestions', v.quiz_questions, 'lpUrl', v.lp_url,
                     'status', v.status, 'error', v.error, 'blockId', v.block_id::text, 'blockStatus', b.status, 'taskId', v.task_id::text, 'taskStatus', k.status,
                     'metaCampaignId', k.result->>'metaCampaignId', 'launchedOn', v.launched_on::text, 'campaigns', v.campaigns,
