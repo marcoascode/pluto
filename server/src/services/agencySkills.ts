@@ -14,7 +14,11 @@ import { one, q, tx } from '../db.js';
 export interface SkillSeed {
   key: string; name: string; description: string; base: string; params?: Record<string, unknown>; previousBases?: string[];
   previousParams?: Record<string, unknown[]>;
+  /** 0.18.88 · estratégias de fábrica além da padrão (criadas uma vez; depois são editadas como qualquer outra) */
+  strategies?: StrategySeed[];
 }
+/** 0.18.88 · Estratégia de fábrica: nasce com as diretrizes e os parâmetros da estratégia padrão, sobrepostos por params. */
+export interface StrategySeed { seedKey: string; name: string; description: string; base: string; params: Record<string, unknown> }
 
 /** JSON com as chaves em ordem (o jsonb do Postgres reordena as chaves). */
 const canon = (v: unknown): string => (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
@@ -112,6 +116,72 @@ const REWARDED_BASE = REWARDED_BASE_V2
   A campanha da LP só é criada com o bloco do gatilho padrão (ou as versões do teste em andamento) ativo.`, `- Os blocos vão para a Publeno pela API (envio automático); o roteiro de cópia fica para quando a Publeno recusar.
   A campanha da LP só é criada com o bloco ativo na Publeno e o A/B da LP no ar.`);
 
+/* ───────────── 0.18.88 · estratégias novas (conjuntos de dados selecionáveis na tela das Skills) ───────────── */
+
+const ORCHESTRATOR_CYCLE_BASE = `# Orquestrador · ciclo de LPs de 12 dias
+## Objetivo
+Produzir as LPs em lotes: lpsPerCycle LPs (padrão 4) de uma vez, cada uma com o seu bloco rewarded, testadas juntas durante
+um ciclo de cycleDays dias (padrão 12). Nada de LP nova por dia.
+## Ciclo
+- Abertura do ciclo com LPs novas: pedir as lpsPerCycle pautas de uma vez à Pesquisa de palavras-chave: pauta → LP
+  publicada como página → bloco rewarded com o A/B da Publeno (e a página do Elemento próprio, se ligada).
+- O ciclo conta cycleDays dias a partir do dia seguinte à abertura (as campanhas começam às 00:00 do horário do site).
+- Ao ligar esta estratégia, escolhe-se: abrir o ciclo de LPs novas agora, ou começar com LPs existentes escolhidas
+  (lpsPerCycle por site) e gerar as LPs novas só no ciclo seguinte.
+- Campanhas: cada LP do ciclo recebe as campanhas da estratégia ativa do Gestor de mídia (ex.: 2 por LP, CBO e ABO),
+  uma vez por ciclo, só com o bloco rewarded da LP ativo na Publeno.
+## Fim do ciclo
+- Um SuperAdmin escolhe o próximo ciclo: manter as LPs do ciclo anterior, escolher LPs existentes ou criar LPs novas.
+  Com onCycleEnd "keep" ou "new", o Orquestrador decide sozinho.
+- As campanhas do ciclo anterior seguem com o Otimizador; o ciclo novo abre campanhas novas para as LPs dele.
+## Como decidir
+- Só operar sites com o checklist da Fase 0 completo e status "Em operação", a partir da data de início cadastrada.
+- Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
+- Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
+${COMMON}`;
+
+const MEDIA_BUYER_PAIR_BASE = `# Criação de campanhas · par CBO + ABO por LP
+## Estrutura
+- Cada LP nova recebe 2 campanhas, com os MESMOS 5 criativos (imagens): uma CBO e uma ABO.
+- CBO: 5 conjuntos × 5 anúncios; orçamento na campanha (cboBudgetBrl, padrão R$ 30/dia).
+- ABO: 5 conjuntos × 5 anúncios; orçamento em cada conjunto: o mínimo que a Meta aceita na conta (ou aboAdSetBudgetBrl).
+- Em cada conjunto, os 5 anúncios são os 5 criativos. O que varia de um anúncio para outro é a copy: título, descrição
+  e CTA. Nenhuma combinação criativo × copy se repete na campanha.
+## Conversão
+- Os eventos do pixel se alternam entre as campanhas do ciclo (conversionRotation, padrão AdImpression e LinkClick): as 4
+  combinações CBO+AdImpression, CBO+LinkClick, ABO+AdImpression e ABO+LinkClick aparecem o mesmo número de vezes.
+- LinkClick é o evento personalizado disparado pelo snippet do Pluto no WordPress a cada clique em link ou botão do site.
+## Regras fixas da empresa
+- A campanha tem só data de início, normalmente às 00:00 (fuso da conta de anúncio), e NÃO tem data de término.
+- Usar a conta de anúncio, a Página e o pixel do cadastro do site.
+- URL de destino com as UTMs padrão do Pluto (utm_campaign={{campaign.id}}, utm_content={{adset.id}}_{{ad.id}}).
+- Tratar reprovações: corrigir e reenviar na mesma conta, ou escalar para um humano.
+${COMMON}`;
+
+const OPTIMIZER_ROI_BASE = `# Otimização por ROI
+## Dado de decisão
+- A evolução do ROI% de cada CONJUNTO DE ANÚNCIOS nos últimos 4 dias: ROI D-3, ROI D-2, ROI D-1 e ROI Hoje (os mesmos
+  números da tela Meta Ads). Tendência de crescimento = a reta dos dias com gasto sobe.
+## Regras do conjunto
+- Tendência de crescimento e ROI ainda negativo: manter o conjunto como está.
+- Tendência de crescimento e ROI já positivo (acima de 0%): iniciar a escala.
+## Escala
+- Aumentar 20% (roiTrend.scalePct) o orçamento: no conjunto (ABO) ou na campanha (CBO). No máximo um aumento por dia.
+- No dia seguinte, ROI no mesmo patamar ou subindo: mais 20% sobre o orçamento atual. ROI caiu: não aumenta, mantém.
+- Conjunto que vai escalar com mais de 1 criativo ativo (campanha original): em vez do aumento,
+  - o criativo de melhor desempenho (maior ROI) vai para uma cópia da campanha só com ele;
+  - os demais criativos vão para outra cópia da campanha, só com eles.
+  As cópias seguem as regras de escala; cópias não geram cópias.
+## Campanha acima de 40% de ROI
+- ROI da campanha nos 4 dias acima de 40% (roiTrend.duplicateRoiPct): duplicar a campanha exatamente como está e trocar a
+  URL de destino da cópia pela melhor URL do site: maior eCPM no GAM entre as URLs com mais de 500 impressões.
+## Sempre
+- Em toda duplicação de campanha, a campanha original é mantida.
+## Métricas
+- ROI = (receita líquida − custo) / custo, com receita líquida = receita bruta do GAM × (1 − revShare da Publeno).
+- A receita do GAM chega com atraso de horas: o ROI de hoje é parcial.
+${COMMON}`;
+
 export const SKILL_SEEDS: SkillSeed[] = [
   {
     key: 'orchestrator', name: 'Orquestrador', description: 'Mantém o portfólio de testes por site, nicho e GEO e dispara os demais agentes.',
@@ -176,6 +246,8 @@ pauta → LP publicada → criativos e copies → revisão → campanha em teste
 - Priorizar pautas com maior valor estimado (CPC no leilão do Google × eCPM histórico do nicho/GEO).
 - Respeitar o teto mensal de IA do site: ao atingir o teto, parar de gerar conteúdo e criativos e notificar.
 ${COMMON}`],
+    strategies: [{ seedKey: 'lp-cycle-12d', name: '4 LPs a cada 12 dias', description: '4 LPs novas de uma vez, com os blocos rewarded, testadas em ciclos de 12 dias.',
+      base: ORCHESTRATOR_CYCLE_BASE, params: { lpMode: 'cycle', lpsPerCycle: 4, cycleDays: 12, onCycleEnd: 'ask' } }],
   },
   {
     key: 'keyword-research', name: 'Pesquisa de palavras-chave', description: 'Encontra temas com palavras-chave de alto valor no leilão do Google.',
@@ -509,6 +581,9 @@ ${COMMON}`,
 - Tratar reprovações: corrigir e reenviar na mesma conta, ou escalar para um humano.
 ${COMMON}`,
     params: { campaignStartTime: '00:00', endDate: null },
+    strategies: [{ seedKey: 'cbo-abo-pair', name: '2 campanhas por LP (CBO + ABO)', description: 'CBO e ABO com os mesmos 5 criativos, 5 conjuntos × 5 anúncios, copies variadas e AdImpression/LinkClick alternados.',
+      base: MEDIA_BUYER_PAIR_BASE,
+      params: { campaignPlan: 'cbo-abo-pair', adSetsPerCampaign: 5, adsPerAdSet: 5, cboBudgetBrl: 30, aboAdSetBudgetBrl: null, conversionRotation: ['AdImpression', 'LinkClick'] } }],
   },
   {
     key: 'optimizer', name: 'Analista / Otimizador', description: 'Acompanha o lucro e desativa o que não dá retorno.',
@@ -620,6 +695,9 @@ ${COMMON}`, `# Otimização
 - A receita do GAM chega com atraso de horas: usar a estimativa do rastreador e exigir amostra mínima antes de cortar.
 - Escalar orçamento aos poucos, respeitando a capacidade da conta e o intervalo entre edições.
 ${COMMON}`],
+    strategies: [{ seedKey: 'roi-trend', name: 'ROI dos últimos 4 dias', description: 'Decide pela evolução do ROI% de cada conjunto (D-3 a hoje): mantém, escala 20% ao dia, divide os criativos e duplica com a melhor URL.',
+      base: OPTIMIZER_ROI_BASE,
+      params: { strategy: 'roi-trend', roiTrend: { minDays: 3, scalePct: 20, tolerancePts: 0, duplicateRoiPct: 40, bestUrlMinImpressions: 500, bestUrlDays: 7 } } }],
   },
   {
     key: 'risk-guardian', name: 'Guardião de risco', description: 'Aplica tetos, kill switch e acompanha a saúde das contas.',
@@ -648,33 +726,66 @@ ${COMMON}`,
 ];
 
 /**
- * Garante que todas as Skills existam com a versão 1 (base). Nas que já existem, só atualiza a base quando a versão vigente
- * ainda é uma base padrão antiga do Pluto (previousBases): grava uma versão nova com a base atual, as mesmas diretrizes e os
- * mesmos parâmetros, acrescidos dos parâmetros novos que faltarem. Base editada por alguém nunca é trocada.
+ * Garante que todas as Skills existam com a estratégia padrão (versão 1 = base) ativa. Nas que já existem, só atualiza a
+ * base da estratégia PADRÃO quando a versão vigente dela ainda é uma base padrão antiga do Pluto (previousBases): grava
+ * uma versão nova com a base atual, as mesmas diretrizes e os mesmos parâmetros, acrescidos dos parâmetros novos que
+ * faltarem. Base editada por alguém nunca é trocada. 0.18.88: cria também as estratégias de fábrica que faltarem
+ * (uma vez; se alguém apagar o nome ou editar, ficam como estão).
  */
 let upgraded = false;
+let seededStrategies = false;
 export async function ensureSkills(): Promise<void> {
   const have = new Set((await q<{ key: string }>('SELECT key FROM arb_skills')).map((r) => r.key));
   if (!upgraded) { upgraded = true; await upgradeBases(have); }
   const missing = SKILL_SEEDS.filter((s) => !have.has(s.key));
-  if (!missing.length) return;
-  await tx(async (c) => {
-    for (const s of missing) {
-      const sort = SKILL_SEEDS.indexOf(s);
-      const ins = await one<{ key: string }>(`INSERT INTO arb_skills (key, name, description, sort) VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING RETURNING key`,
-        [s.key, s.name, s.description, sort], c);
-      if (!ins) continue;
-      await q(`INSERT INTO arb_skill_versions (skill_key, version, base, guidelines, params, note) VALUES ($1, 1, $2, '', $3, 'Base padrão inicial')`,
-        [s.key, s.base.trim(), JSON.stringify(s.params ?? {})], c);
+  if (missing.length) {
+    await tx(async (c) => {
+      for (const s of missing) {
+        const sort = SKILL_SEEDS.indexOf(s);
+        const ins = await one<{ key: string }>(`INSERT INTO arb_skills (key, name, description, sort) VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING RETURNING key`,
+          [s.key, s.name, s.description, sort], c);
+        if (!ins) continue;
+        const st = await one<{ id: string }>(`INSERT INTO arb_skill_strategies (skill_key, name, description, seed_key) VALUES ($1, $2, $3, 'default') RETURNING id::text`,
+          [s.key, DEFAULT_STRATEGY_NAME[s.key] ?? 'Padrão', s.description], c);
+        await q(`INSERT INTO arb_skill_versions (skill_key, strategy_id, version, base, guidelines, params, note) VALUES ($1, $2, 1, $3, '', $4, 'Base padrão inicial')`,
+          [s.key, st!.id, s.base.trim(), JSON.stringify(s.params ?? {})], c);
+        await q(`UPDATE arb_skills SET active_strategy_id = $2 WHERE key = $1`, [s.key, st!.id], c);
+      }
+    });
+  }
+  if (!seededStrategies) { seededStrategies = true; await seedStrategies(); }
+}
+
+/** Nome da estratégia padrão (a que já existia antes das estratégias) de cada agente. */
+const DEFAULT_STRATEGY_NAME: Record<string, string> = { orchestrator: '1 LP nova por dia', 'media-buyer': '1 campanha por LP', optimizer: 'Impressões e CPC' };
+
+/** 0.18.88 · Cria as estratégias de fábrica que faltam, com as diretrizes e os parâmetros da padrão por baixo dos da semente. */
+async function seedStrategies() {
+  for (const seed of SKILL_SEEDS) {
+    for (const st of seed.strategies ?? []) {
+      await tx(async (c) => {
+        const exists = await one(`SELECT 1 FROM arb_skill_strategies WHERE skill_key = $1 AND (seed_key = $2 OR name = $3)`, [seed.key, st.seedKey, st.name], c);
+        if (exists) return;
+        const def = await one<{ guidelines: string; params: Record<string, unknown> }>(`
+          SELECT v.guidelines, v.params FROM arb_skill_versions v JOIN arb_skill_strategies s ON s.id = v.strategy_id
+           WHERE s.skill_key = $1 AND s.seed_key = 'default' ORDER BY v.version DESC LIMIT 1`, [seed.key], c);
+        const ins = await one<{ id: string }>(`INSERT INTO arb_skill_strategies (skill_key, name, description, seed_key) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING id::text`,
+          [seed.key, st.name, st.description, st.seedKey], c);
+        if (!ins) return;
+        await q(`INSERT INTO arb_skill_versions (skill_key, strategy_id, version, base, guidelines, params, note) VALUES ($1, $2, 1, $3, $4, $5, $6)`,
+          [seed.key, ins.id, st.base.trim(), def?.guidelines ?? '', JSON.stringify({ ...(def?.params ?? {}), ...st.params }),
+            'Estratégia de fábrica do Pluto (diretrizes e parâmetros da estratégia padrão, com os parâmetros da estratégia)'], c);
+      });
     }
-  });
+  }
 }
 
 async function upgradeBases(have: Set<string>) {
   for (const seed of SKILL_SEEDS.filter((x) => (x.previousBases?.length || x.previousParams) && have.has(x.key))) {
     await tx(async (c) => {
-      const cur = await one<{ version: number; base: string; guidelines: string; params: Record<string, unknown> }>(
-        `SELECT version, base, guidelines, params FROM arb_skill_versions WHERE skill_key = $1 ORDER BY version DESC LIMIT 1 FOR UPDATE`, [seed.key], c);
+      const cur = await one<{ version: number; strategy_id: string; base: string; guidelines: string; params: Record<string, unknown> }>(`
+        SELECT v.version, v.strategy_id::text, v.base, v.guidelines, v.params FROM arb_skill_versions v JOIN arb_skill_strategies s ON s.id = v.strategy_id
+         WHERE s.skill_key = $1 AND s.seed_key = 'default' ORDER BY v.version DESC LIMIT 1 FOR UPDATE OF v`, [seed.key], c);
       if (!cur) return;
       const newBase = !!seed.previousBases?.some((b) => b.trim() === cur.base.trim());
       const stale = Object.entries(seed.previousParams ?? {})
@@ -684,8 +795,29 @@ async function upgradeBases(have: Set<string>) {
       const params = { ...(newBase ? seed.params ?? {} : {}), ...(cur.params ?? {}) };
       for (const k of stale) params[k] = seed.params?.[k];
       const note = newBase ? 'Base padrão atualizada pelo Pluto (diretrizes e parâmetros mantidos)' : `Parâmetros padrão atualizados pelo Pluto: ${stale.join(', ')}`;
-      await q(`INSERT INTO arb_skill_versions (skill_key, version, base, guidelines, params, note) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [seed.key, cur.version + 1, newBase ? seed.base.trim() : cur.base, cur.guidelines, JSON.stringify(params), newBase && stale.length ? `${note}; padrão novo em ${stale.join(', ')}` : note], c);
+      await q(`INSERT INTO arb_skill_versions (skill_key, strategy_id, version, base, guidelines, params, note) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [seed.key, cur.strategy_id, cur.version + 1, newBase ? seed.base.trim() : cur.base, cur.guidelines, JSON.stringify(params), newBase && stale.length ? `${note}; padrão novo em ${stale.join(', ')}` : note], c);
     });
   }
+}
+
+export interface ActiveSkillVersion { strategyId: string; strategyName: string; version: number; base: string; guidelines: string; params: Record<string, unknown> }
+
+/**
+ * 0.18.88 · Versão vigente da estratégia ATIVA de um agente: é o que os agentes leem (base, diretrizes e parâmetros).
+ * Sem estratégia ativa (não deveria acontecer), cai na padrão.
+ */
+export async function activeSkillVersion(key: string): Promise<ActiveSkillVersion | null> {
+  return one<ActiveSkillVersion>(`
+    SELECT s.id::text AS "strategyId", s.name AS "strategyName", v.version, v.base, v.guidelines, v.params
+      FROM arb_skill_strategies s JOIN arb_skill_versions v ON v.strategy_id = s.id LEFT JOIN arb_skills k ON k.key = s.skill_key
+     WHERE s.skill_key = $1
+     ORDER BY COALESCE(s.id = k.active_strategy_id, false) DESC, COALESCE(s.seed_key = 'default', false) DESC, v.version DESC LIMIT 1`, [key]);
+}
+
+/** Base + diretrizes da estratégia ativa, no formato do prompt dos agentes de IA. */
+export async function skillText(key: string): Promise<string> {
+  const s = await activeSkillVersion(key);
+  if (!s) return '';
+  return s.base + (s.guidelines?.trim() ? `\n## Diretrizes da empresa (prevalecem sobre a base)\n${s.guidelines.trim()}` : '');
 }

@@ -56,9 +56,9 @@ import { config } from '../config.js';
 import { one, q } from '../db.js';
 import { decrypt } from '../lib/crypto.js';
 import { addDays, today } from '../lib/dates.js';
-import { aggregate } from './metrics.js';
+import { aggregate, roiDays } from './metrics.js';
 import { graphGet, graphList, graphPost, toHttpError } from './metaGraph.js';
-import { activeSites, agentEvent, brl, ddmm, holdText, notify, pct, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
+import { activeSites, agentEvent, brl, COPY_ACTIONS_SQL, ddmm, holdText, notify, pct, skillParams, syncedMetaAccount, type AgentSite } from './agencyAgents.js';
 import { normPath } from './rewardedBlock.js';
 import { journeyArticles, publenoDomainId } from './sync/publenoMcp.js';
 import { HttpError } from '../lib/http.js';
@@ -78,7 +78,13 @@ export interface OptimizerParams {
   countryRules: Record<string, CountryRule>;
   /** 0.18.76 · orçamento diário da cópia do criativo vencedor (ausente = o mesmo orçamento da original) */
   winnerBudgetBrl?: number;
+  /** 0.18.88 · regra de decisão: impressões e CPC (padrão) ou evolução do ROI dos conjuntos (optimizeCampaignRoi) */
+  strategy?: 'cost-cpc' | 'roi-trend';
+  roiTrend?: Partial<RoiTrendParams>;
 }
+/** 0.18.88 · estratégia "roi-trend" */
+export interface RoiTrendParams { minDays: number; scalePct: number; tolerancePts: number; duplicateRoiPct: number | null; bestUrlMinImpressions: number; bestUrlDays: number; maxBudgetBrl?: number }
+export const ROI_TREND_DEFAULT: RoiTrendParams = { minDays: 3, scalePct: 20, tolerancePts: 0, duplicateRoiPct: 40, bestUrlMinImpressions: 500, bestUrlDays: 7 };
 /** 0.18.65 · Proteção do CPC barato: ativo por minDays dias desde o 1º CPC < maxCpcBrl, se o drop-off ≤ maxDropOffPct. */
 export interface CpcProtect { maxCpcBrl: number; minDays: number; maxDropOffPct: number }
 /** 0.18.76 · Criativo vencedor: ≥ minImpressions impressões acumuladas, CPC < maxCpcBrl e ROI acima do mínimo do site. */
@@ -123,7 +129,7 @@ const STALE_HOURS = 3;
 const TZ = config.appTz.replace(/[^A-Za-z0-9_/+-]/g, '');
 const HOUR = 3_600_000;
 
-type Action = 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause' | 'scale_duplicate' | 'scale_winner';
+type Action = 'pause_ad' | 'end_campaign' | 'scale_up' | 'scale_revert' | 'scale_pause' | 'scale_duplicate' | 'scale_winner' | 'roi_scale' | 'roi_split' | 'roi_best_url';
 type Outcome = 'waiting' | 'ok' | 'acted' | 'suggested' | 'failed';
 interface Account { id: string; name: string; currency: string }
 
@@ -188,6 +194,7 @@ async function optimizeSite(site: AgentSite, p: OptimizerParams): Promise<string
 
 async function optimizeCampaign(site: AgentSite, p: OptimizerParams, account: Account, token: string, c: Camp): Promise<Outcome> {
   if (!c.first_date) return 'waiting';
+  if (p.strategy === 'roi-trend') return optimizeCampaignRoi(site, p, account, token, c);   // 0.18.88
   const ctx = await campaignContext(site, p, c);
   const live = await activeAds(c);
   if (!live.length) return 'waiting';
@@ -441,7 +448,7 @@ async function adLifetime(site: AgentSite, c: Camp, ads: Ad[]): Promise<Map<stri
 interface CampCtx { rules: Rules; lpPath: string | null; /** ID Meta da original, quando a campanha é cópia de escala (0.18.76) */ copyOf: string | null }
 async function campaignContext(site: AgentSite, p: OptimizerParams, c: Camp): Promise<CampCtx> {
   const origin = await one<{ ext: string }>(`
-    SELECT meta_campaign_id AS ext FROM arb_optimizer_actions WHERE action IN ('scale_duplicate', 'scale_winner') AND status = 'ok' AND budget_object_id = $1 ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
+    SELECT meta_campaign_id AS ext FROM arb_optimizer_actions WHERE action IN ${COPY_ACTIONS_SQL} AND status = 'ok' AND budget_object_id = $1 ORDER BY created_at DESC LIMIT 1`, [c.external_id]);
   const t = await one<{ rc: unknown; pc: unknown; lp_path: string | null; lp_url: string | null }>(`
     SELECT result->'countries' AS rc, payload->'countries' AS pc, payload->>'lpPath' AS lp_path, payload->>'lpUrl' AS lp_url
       FROM arb_tasks WHERE site_id = $1 AND result->>'metaCampaignId' = ANY($2::text[])
@@ -643,6 +650,9 @@ const ACTION_TEXT: Record<Action, [done: string, verb: string]> = {
   scale_pause: ['Escala pausada', 'pausar o que foi escalado'],
   scale_duplicate: ['Campanha duplicada para escala', 'duplicar a campanha'],
   scale_winner: ['Criativo vencedor duplicado para escala', 'duplicar a campanha com o criativo vencedor'],
+  roi_scale: ['Orçamento aumentado pelo ROI', 'aumentar o orçamento'],
+  roi_split: ['Criativos do conjunto duplicados para escala', 'duplicar a campanha com os criativos do conjunto'],
+  roi_best_url: ['Campanha duplicada com a melhor URL do site', 'duplicar a campanha com a melhor URL'],
 };
 
 async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInput): Promise<'acted' | 'suggested' | 'failed'> {
@@ -677,7 +687,234 @@ async function act(site: AgentSite, p: OptimizerParams, token: string, x: ActInp
   }
   await record('ok', null);
   if (x.action !== 'pause_ad') await notify(site.id, 'optimizer', 'info', `${done}: ${site.hostname}`, x.reason).catch(() => {});
-  const extra = (x.action === 'scale_duplicate' || x.action === 'scale_winner') && x.budget?.objectId ? ` Cópia criada: campanha ${x.budget.objectId}.` : '';
+  const extra = ['scale_duplicate', 'scale_winner', 'roi_split', 'roi_best_url'].includes(x.action) && x.budget?.objectId ? ` Cópia criada: campanha ${x.budget.objectId}.` : '';
   await agentEvent(site.id, 'optimizer', 'action', `${done}: ${x.reason}${extra}`, { data: x.metrics });
   return 'acted';
+}
+
+/* ───────────────────────── 0.18.88 · estratégia "roi-trend": evolução do ROI dos conjuntos ───────────────────────── */
+
+/** Tendência do ROI (D-3 → hoje): inclinação da reta (mínimos quadrados) dos dias com ROI, o último valor e o anterior. */
+export function roiTrend(series: (number | null)[], minDays: number): { points: number; slope: number | null; latest: number | null; prev: number | null } {
+  const pts = series.map((v, i) => [i, v] as const).filter((x): x is readonly [number, number] => x[1] != null);
+  const latest = pts.at(-1)?.[1] ?? null, prev = pts.at(-2)?.[1] ?? null;
+  if (pts.length < Math.max(2, minDays)) return { points: pts.length, slope: null, latest, prev };
+  const mx = pts.reduce((a, [x]) => a + x, 0) / pts.length, my = pts.reduce((a, [, y]) => a + y, 0) / pts.length;
+  const den = pts.reduce((a, [x]) => a + (x - mx) ** 2, 0);
+  return { points: pts.length, slope: den ? pts.reduce((a, [x, y]) => a + (x - mx) * (y - my), 0) / den : 0, latest, prev };
+}
+
+/** URL do site com o maior eCPM no GAM entre as com mais de minImpressions impressões nos últimos `days` dias. */
+export async function bestSiteUrl(site: AgentSite, days: number, minImpressions: number): Promise<{ url: string; path: string; ecpm: number; impressions: number } | null> {
+  const to = today(), from = addDays(to, -(days - 1));
+  const by = await aggregate({ from, to, domainIds: [site.domain_id], filter: null, groupBy: `COALESCE(u.path, '')`, joins: 'LEFT JOIN urls u ON u.id = m.url_id' });
+  const best = [...by].filter(([path, m]) => path && path.startsWith('/') && m.impressions > minImpressions && m.ecpm != null)
+    .sort((a, b) => b[1].ecpm! - a[1].ecpm!)[0];
+  return best ? { url: `https://${site.hostname}${best[0]}`, path: best[0], ecpm: best[1].ecpm!, impressions: best[1].impressions } : null;
+}
+
+const fmtRoi = (s: (number | null)[]) => s.map((v) => pct(v)).join(' → ');
+/** ação feita, sugerida ou com a cópia criada (mesmo que incompleta): não repete */
+const ROI_DONE_SQL = `(status IN ('ok', 'suggested') OR (status = 'failed' AND error LIKE 'cópia % criada%'))`;
+
+/**
+ * Estratégia "roi-trend" (Skill Otimizador): decide pela evolução do ROI% de cada conjunto em D-3, D-2, D-1 e hoje
+ * (os números da tela Meta Ads), sem os cortes por custo/CPC.
+ *  1. Campanha original com ROI dos 4 dias acima de duplicateRoiPct (padrão 40%): cópia exatamente como está, com a URL
+ *     de destino trocada pela melhor URL do site (bestSiteUrl). Uma vez por campanha.
+ *  2. Conjunto com tendência de crescimento e ROI ainda negativo: mantido.
+ *  3. Conjunto com tendência de crescimento e ROI positivo: começa a escala. Com mais de 1 criativo ativo (campanha
+ *     original), o melhor criativo vai para uma cópia da campanha só com ele e os demais para outra cópia; senão,
+ *     +scalePct% no orçamento (conjunto no ABO, campanha no CBO).
+ *  4. Conjunto em escala: no dia seguinte, ROI de hoje ≥ ROI anterior − tolerancePts (e positivo) → mais scalePct% sobre o
+ *     orçamento atual; ROI caiu → mantém. No máximo um aumento por dia em cada orçamento.
+ * A original é sempre mantida; cópias não geram cópias (só escalam pelo orçamento).
+ */
+async function optimizeCampaignRoi(site: AgentSite, p: OptimizerParams, account: Account, token: string, c: Camp): Promise<Outcome> {
+  const cfg: RoiTrendParams = { ...ROI_TREND_DEFAULT, ...p.roiTrend };
+  const ctx = await campaignContext(site, p, c);
+  const day = today(), d3 = addDays(day, -3);
+  const groups = await q<{ id: string; external_id: string; name: string }>(`
+    SELECT DISTINCT g.id::text, g.external_id, g.name FROM ad_groups g JOIN ads a ON a.ad_group_id = g.id
+     WHERE g.campaign_id = $1 AND a.status = 'ACTIVE' ORDER BY g.id::text`, [c.id]);
+  if (!groups.length) return 'waiting';
+  const base = { domainIds: [site.domain_id], filter: null, where: 'm.campaign_id = $5::bigint', params: [c.id] };
+  const rd = await roiDays({ ...base, key: 'm.ad_group_id', today: day, d3 });
+  const camp4 = (await aggregate({ ...base, from: d3, to: day })).get('');
+  const held = !!holdText(site.risk_holds);
+  if (account.currency !== 'BRL') {
+    await agentEvent(site.id, 'optimizer', 'warn', `Otimização por ROI parada: a conta ${account.name} está em ${account.currency} e os orçamentos da Skill são em R$.`, { dedupeKey: 'roi-currency', everyHours: 24 });
+    return 'ok';
+  }
+
+  // 1 · ROI da campanha acima de duplicateRoiPct: cópia com a melhor URL do site (só originais, uma vez)
+  if (cfg.duplicateRoiPct != null && !ctx.copyOf && !held && camp4?.roi != null && camp4.roi > cfg.duplicateRoiPct) {
+    const done = await one(`SELECT 1 FROM arb_optimizer_actions WHERE meta_campaign_id = $1 AND action = 'roi_best_url' AND ${ROI_DONE_SQL} LIMIT 1`, [c.external_id]);
+    if (!done) {
+      const best = await bestSiteUrl(site, cfg.bestUrlDays, cfg.bestUrlMinImpressions);
+      if (!best) {
+        await agentEvent(site.id, 'optimizer', 'warn', `Campanha "${c.name}" com ROI ${pct(camp4.roi)} nos 4 dias (acima de ${pct(cfg.duplicateRoiPct)}), mas nenhuma URL de ${site.hostname} passou de ${cfg.bestUrlMinImpressions} impressões no GAM nos últimos ${cfg.bestUrlDays} dias: a cópia com a melhor URL espera.`,
+          { dedupeKey: `roi-best-url:${c.external_id}`, everyHours: 24 });
+      } else {
+        return act(site, p, token, { campaign: c, ad: null, action: 'roi_best_url', objectId: c.external_id, body: {},
+          budget: { level: 'campaign', objectId: '', beforeMinor: 0, afterMinor: 0 },
+          exec: () => copyCampaignWithUrl(token, c.external_id, best.url),
+          reason: `ROI da campanha "${c.name}" em ${pct(camp4.roi)} de ${ddmm(d3)} a ${ddmm(day)} (acima de ${pct(cfg.duplicateRoiPct)}): duplicar a campanha exatamente como está, com a URL de destino trocada pela melhor URL do site, ${best.url} (eCPM US$ ${best.ecpm.toFixed(2)} com ${best.impressions.toLocaleString('pt-BR')} impressões no GAM em ${cfg.bestUrlDays} dias). A original segue como está.`,
+          metrics: { from: d3, to: day, campaignRoiPct: camp4.roi, spendBrl: camp4.spend, bestUrl: best } });
+      }
+    }
+  }
+
+  // 2–4 · conjuntos
+  let cbo: { minor: number } | null = null;
+  try {
+    const cg = await graphGet<{ daily_budget?: string }>(token, c.external_id, { fields: 'daily_budget' });
+    if (Number(cg.daily_budget ?? 0) > 0) cbo = { minor: Number(cg.daily_budget) };
+  } catch (e) {
+    await agentEvent(site.id, 'optimizer', 'warn', `Campanha "${c.name}": não consegui ler o orçamento na Meta (${errText(e)}).`, { dedupeKey: `roi-budget:${c.external_id}`, everyHours: 24 });
+    return 'failed';
+  }
+  const notes: string[] = [];
+  const toScale: { g: (typeof groups)[number]; why: string; series: (number | null)[] }[] = [];
+  for (const g of groups) {
+    const r = rd(g.id);
+    const series = [r.d3, r.d2, r.d1, r.today];
+    const t = roiTrend(series, cfg.minDays);
+    if (t.slope == null) { notes.push(`"${g.name}": ${t.points} dia(s) com ROI, esperando ${cfg.minDays}`); continue; }
+    const started = await one<{ split: boolean }>(`
+      SELECT bool_or(action = 'roi_split') AS split FROM arb_optimizer_actions
+       WHERE meta_campaign_id = $1 AND action IN ('roi_scale', 'roi_split') AND ${ROI_DONE_SQL} AND metrics->'adsetIds' ? $2 HAVING count(*) > 0`, [c.external_id, g.external_id]);
+    if (started?.split) continue;   // criativos já divididos em cópias: a original fica como está
+    if (started) {
+      if (t.latest! > 0 && t.prev != null && t.latest! >= t.prev - cfg.tolerancePts) toScale.push({ g, series, why: `ROI ${t.latest! >= t.prev ? 'subindo' : 'no mesmo patamar'} (${fmtRoi(series)})` });
+      else notes.push(`"${g.name}": ROI caiu (${fmtRoi(series)}), orçamento mantido`);
+      continue;
+    }
+    if (t.slope <= 0) continue;
+    if (t.latest! <= 0) { notes.push(`"${g.name}": ROI crescendo e ainda negativo (${fmtRoi(series)}), mantido como está`); continue; }
+    // começa a escala: com mais de 1 criativo ativo na campanha original, divide os criativos em cópias
+    const ads = await q<{ id: string; external_id: string; name: string }>(`SELECT a.id::text, a.external_id, a.name FROM ads a WHERE a.ad_group_id = $1 AND a.status = 'ACTIVE' ORDER BY a.id`, [g.id]);
+    if (ads.length > 1 && !ctx.copyOf) {
+      if (held) { notes.push(`"${g.name}": pronto para escalar, mas o site está travado pelo Guardião de risco`); continue; }
+      const perAd = await aggregate({ ...base, from: d3, to: day, groupBy: 'm.ad_id', where: 'm.campaign_id = $5::bigint AND m.ad_id = ANY($6::bigint[])', params: [c.id, ads.map((a) => a.id)] });
+      const ranked = ads.map((a) => ({ a, roi: perAd.get(a.id)?.roi ?? null, spend: perAd.get(a.id)?.spend ?? 0 }))
+        .sort((x, y) => (y.roi ?? -Infinity) - (x.roi ?? -Infinity) || y.spend - x.spend);
+      const best = ranked[0], rest = ranked.slice(1);
+      const metrics = { from: d3, to: day, adsetId: g.external_id, adsetIds: [g.external_id], series, adRoi: ranked.map((x) => ({ ad: x.a.external_id, roi: x.roi, spend: x.spend })) };
+      const o1 = await act(site, p, token, { campaign: c, ad: best.a, action: 'roi_split', objectId: c.external_id, body: {},
+        budget: { level: cbo ? 'campaign' : 'adset', objectId: '', beforeMinor: 0, afterMinor: 0 },
+        exec: () => copyCampaignAds(token, c.external_id, g.external_id, [best.a.external_id], ' · Escala melhor criativo'),
+        reason: `Conjunto "${g.name}" (campanha "${c.name}") com ROI crescendo e positivo (${fmtRoi(series)}) e ${ads.length} criativos ativos: o de melhor desempenho, "${best.a.name}" (ROI ${pct(best.roi)} nos 4 dias), vai para uma cópia da campanha só com ele. A original segue como está.`,
+        metrics: { ...metrics, adIds: [best.a.external_id] } });
+      const o2 = await act(site, p, token, { campaign: c, ad: null, action: 'roi_split', objectId: c.external_id, body: {},
+        budget: { level: cbo ? 'campaign' : 'adset', objectId: '', beforeMinor: 0, afterMinor: 0 },
+        exec: () => copyCampaignAds(token, c.external_id, g.external_id, rest.map((x) => x.a.external_id), ' · Escala demais criativos'),
+        reason: `Conjunto "${g.name}" (campanha "${c.name}") com ROI crescendo e positivo (${fmtRoi(series)}): os outros ${rest.length} criativo(s) (${rest.map((x) => `"${x.a.name}"`).join(', ')}) vão para outra cópia da campanha só com eles. A original segue como está.`,
+        metrics: { ...metrics, adIds: rest.map((x) => x.a.external_id) } });
+      return [o1, o2].includes('failed') ? 'failed' : [o1, o2].includes('acted') ? 'acted' : 'suggested';
+    }
+    toScale.push({ g, series, why: `ROI crescendo e positivo (${fmtRoi(series)})` });
+  }
+
+  if (notes.length) await dailyNote(site, `roi-hold:${c.external_id}`, `Campanha "${c.name}" (otimização por ROI): ${notes.join('; ')}.`);
+  if (!toScale.length) return 'ok';
+  if (held) { await dailyNote(site, `roi-held:${c.external_id}`, `Campanha "${c.name}": ${toScale.length} conjunto(s) prontos para escalar, mas o site está travado pelo Guardião de risco.`); return 'ok'; }
+
+  // +scalePct% no orçamento: a campanha (CBO, um aumento por dia mesmo com vários conjuntos) ou cada conjunto (ABO)
+  const maxMinor = Math.round((cfg.maxBudgetBrl ?? site.test_budget_brl * 10) * 100);
+  const targets = cbo ? [{ level: 'campaign' as const, objectId: c.external_id, name: `a campanha "${c.name}" (CBO)`, minor: cbo.minor, items: toScale }]
+    : await Promise.all(toScale.map(async (x) => {
+      const set = await graphGet<{ daily_budget?: string }>(token, x.g.external_id, { fields: 'daily_budget' }).catch(() => ({ daily_budget: undefined }));
+      return { level: 'adset' as const, objectId: x.g.external_id, name: `o conjunto "${x.g.name}"`, minor: Number(set.daily_budget ?? 0), items: [x] };
+    }));
+  const out: Outcome[] = [];
+  for (const tg of targets) {
+    if (!(tg.minor > 0)) { await dailyNote(site, `roi-nobudget:${tg.objectId}`, `Escala por ROI: não achei orçamento diário em ${tg.name}.`); continue; }
+    const today0 = await one(`SELECT 1 FROM arb_optimizer_actions WHERE action = 'roi_scale' AND budget_object_id = $1 AND status IN ('ok', 'suggested')
+        AND (created_at AT TIME ZONE '${TZ}')::date = $2::date LIMIT 1`, [tg.objectId, day]);
+    if (today0) continue;   // um aumento por dia
+    if (tg.minor >= maxMinor) { await dailyNote(site, `roi-cap:${tg.objectId}`, `Escala por ROI: ${tg.name} já está no teto (${brl(maxMinor / 100)}/dia).`); continue; }
+    const next = Math.min(Math.round(tg.minor * (1 + cfg.scalePct / 100)), maxMinor);
+    out.push(await act(site, p, token, { campaign: c, ad: null, action: 'roi_scale', objectId: tg.objectId, body: { daily_budget: next },
+      budget: { level: tg.level, objectId: tg.objectId, beforeMinor: tg.minor, afterMinor: next },
+      reason: `${tg.items.map((x) => `"${x.g.name}": ${x.why}`).join('; ')}: orçamento d${tg.name.slice(1)} sobe ${cfg.scalePct}%, de ${brl(tg.minor / 100)} para ${brl(next / 100)}/dia.`,
+      metrics: { from: d3, to: day, adsetIds: tg.items.map((x) => x.g.external_id), series: Object.fromEntries(tg.items.map((x) => [x.g.external_id, x.series])), scalePct: cfg.scalePct } }));
+  }
+  if (!out.length) return 'ok';
+  return out.includes('failed') ? 'failed' : out.includes('acted') ? 'acted' : 'suggested';
+}
+
+/** Aviso informativo no máximo uma vez a cada 20 h por chave (os números mudam a cada hora). */
+async function dailyNote(site: AgentSite, key: string, message: string) {
+  const seen = await one(`SELECT 1 FROM arb_agent_events WHERE site_id = $1 AND dedupe_key = $2 AND created_at > now() - interval '20 hours' LIMIT 1`, [site.id, key]);
+  if (!seen) await agentEvent(site.id, 'optimizer', 'info', message, { dedupeKey: key });
+}
+
+/**
+ * 0.18.88 · Cópia da campanha só com os anúncios escolhidos de um conjunto (ativos), com o orçamento da original; devolve
+ * o ID da cópia. Monta nível a nível (a Meta recusa cópia síncrona com 3 objetos ou mais) e só ativa no fim, se a
+ * original estiver ativa. Falha no caminho: a cópia fica pausada e o erro sobe com o ID dela.
+ */
+export async function copyCampaignAds(token: string, campaignId: string, adsetId: string, adIds: string[], suffix: string): Promise<string> {
+  const orig = await graphGet<{ status?: string }>(token, campaignId, { fields: 'status' });
+  const r = await graphPost<{ copied_campaign_id?: string }>(token, `${campaignId}/copies`, {
+    deep_copy: false, status_option: 'PAUSED', rename_options: { rename_strategy: 'ONLY_TOP_LEVEL_RENAME', rename_suffix: suffix },
+  });
+  const copyId = r.copied_campaign_id;
+  if (!copyId) throw new Error('a Meta não devolveu o ID da campanha copiada');
+  const active = { status_option: 'ACTIVE', rename_options: { rename_strategy: 'NO_RENAME' } };
+  try {
+    const s = await graphPost<{ copied_adset_id?: string }>(token, `${adsetId}/copies`, { campaign_id: copyId, deep_copy: false, ...active });
+    if (!s.copied_adset_id) throw new Error(`a Meta não devolveu o ID da cópia do conjunto ${adsetId}`);
+    for (const ad of adIds) await graphPost(token, `${ad}/copies`, { adset_id: s.copied_adset_id, ...active });
+    if (orig.status === 'ACTIVE') await graphPost(token, copyId, { status: 'ACTIVE' });
+  } catch (e) {
+    await graphPost(token, copyId, { status: 'PAUSED' }).catch(() => {});
+    throw new Error(`cópia ${copyId} criada, mas não foi concluída (${errText(e)}); a cópia foi pausada e conta como feita`);
+  }
+  return copyId;
+}
+
+/**
+ * 0.18.88 · Cópia da campanha exatamente como está (conjuntos e anúncios ativos e pausados, com o mesmo status), com a
+ * URL de destino dos anúncios trocada por `url`: cada anúncio copiado ganha um criativo novo igual ao dele, com o link
+ * novo (a Meta não edita criativo). Devolve o ID da cópia; falha no caminho deixa a cópia pausada.
+ */
+export async function copyCampaignWithUrl(token: string, campaignId: string, url: string): Promise<string> {
+  const orig = await graphGet<{ status?: string; account_id?: string }>(token, campaignId, { fields: 'status,account_id' });
+  if (!orig.account_id) throw new Error('a Meta não devolveu a conta de anúncio da campanha');
+  const r = await graphPost<{ copied_campaign_id?: string }>(token, `${campaignId}/copies`, {
+    deep_copy: false, status_option: 'PAUSED', rename_options: { rename_strategy: 'ONLY_TOP_LEVEL_RENAME', rename_suffix: ' · Melhor URL' },
+  });
+  const copyId = r.copied_campaign_id;
+  if (!copyId) throw new Error('a Meta não devolveu o ID da campanha copiada');
+  const same = { status_option: 'INHERITED_FROM_SOURCE', rename_options: { rename_strategy: 'NO_RENAME' } };
+  type Spec = { page_id?: string; link_data?: Record<string, unknown> & { call_to_action?: { type?: string; value?: Record<string, unknown> } } };
+  try {
+    const sets = (await graphList<{ id: string; status?: string }>(token, `${campaignId}/adsets`, { fields: 'id,status' })).filter((x) => x.status === 'ACTIVE' || x.status === 'PAUSED');
+    if (!sets.length) throw new Error('a original não tem conjunto para copiar');
+    for (const set of sets) {
+      const s = await graphPost<{ copied_adset_id?: string }>(token, `${set.id}/copies`, { campaign_id: copyId, deep_copy: false, ...same });
+      if (!s.copied_adset_id) throw new Error(`a Meta não devolveu o ID da cópia do conjunto ${set.id}`);
+      const ads = (await graphList<{ id: string; status?: string }>(token, `${set.id}/ads`, { fields: 'id,status' })).filter((x) => x.status === 'ACTIVE' || x.status === 'PAUSED');
+      for (const ad of ads) {
+        const cp = await graphPost<{ copied_ad_id?: string }>(token, `${ad.id}/copies`, { adset_id: s.copied_adset_id, ...same });
+        if (!cp.copied_ad_id) throw new Error(`a Meta não devolveu o ID da cópia do anúncio ${ad.id}`);
+        const cr = await graphGet<{ creative?: { name?: string; object_story_spec?: Spec; url_tags?: string } }>(token, ad.id, { fields: 'creative{name,object_story_spec,url_tags}' });
+        const spec = cr.creative?.object_story_spec;
+        if (!spec?.link_data) throw new Error(`o criativo do anúncio ${ad.id} não é de link (object_story_spec.link_data): troque a URL à mão`);
+        const cta = spec.link_data.call_to_action;
+        const linkData = { ...spec.link_data, link: url, ...(cta ? { call_to_action: { ...cta, value: { ...(cta.value ?? {}), link: url } } } : {}) };
+        const nc = await graphPost<{ id: string }>(token, `act_${orig.account_id}/adcreatives`, {
+          name: `${cr.creative?.name ?? ad.id} · Melhor URL`.slice(0, 100), object_story_spec: { ...spec, link_data: linkData }, ...(cr.creative?.url_tags ? { url_tags: cr.creative.url_tags } : {}),
+        });
+        await graphPost(token, cp.copied_ad_id, { creative: { creative_id: nc.id } });
+      }
+    }
+    if (orig.status === 'ACTIVE') await graphPost(token, copyId, { status: 'ACTIVE' });
+  } catch (e) {
+    await graphPost(token, copyId, { status: 'PAUSED' }).catch(() => {});
+    throw new Error(`cópia ${copyId} criada, mas não foi concluída (${errText(e)}); a cópia foi pausada e conta como feita`);
+  }
+  return copyId;
 }

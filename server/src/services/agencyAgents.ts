@@ -7,6 +7,7 @@
 import { one, q } from '../db.js';
 import type { SiteRow } from './agencyChecks.js';
 import { validateSkillParams } from './agencySkillParams.js';
+import { activeSkillVersion } from './agencySkills.js';
 
 export type AgentSite = SiteRow & {
   status: 'setup' | 'active' | 'paused';
@@ -47,13 +48,19 @@ export function activeSites(): Promise<AgentSite[]> {
  * versão nova do Pluto), os parâmetros são ignorados e o agente usa os padrões: melhor parar num padrão seguro do que
  * agir com um valor inválido.
  */
-export async function skillParams<T extends object>(key: string): Promise<{ params: Partial<T>; version: number | null; invalid: string[] }> {
-  const v = await one<{ version: number; params: Record<string, unknown> }>(
-    `SELECT version, params FROM arb_skill_versions WHERE skill_key = $1 ORDER BY version DESC LIMIT 1`, [key]);
-  if (!v) return { params: {}, version: null, invalid: [] };
+export async function skillParams<T extends object>(key: string): Promise<{ params: Partial<T>; version: number | null; invalid: string[]; strategy: string | null }> {
+  // 0.18.88: a versão vigente da estratégia ATIVA do agente
+  const v = await activeSkillVersion(key);
+  if (!v) return { params: {}, version: null, invalid: [], strategy: null };
   const invalid = validateSkillParams(key, v.params ?? {});
-  return { params: invalid.length ? {} : (v.params as Partial<T>), version: v.version, invalid };
+  return { params: invalid.length ? {} : (v.params as Partial<T>), version: v.version, invalid, strategy: v.strategyName };
 }
+
+/**
+ * 0.18.88 · Ações do Otimizador que criam uma CÓPIA da campanha (o ID da cópia fica em budget_object_id): as cópias
+ * contam no ROI da LP e não geram novas cópias.
+ */
+export const COPY_ACTIONS_SQL = `('scale_duplicate', 'scale_winner', 'roi_split', 'roi_best_url')`;
 
 export type AgentName = 'orchestrator' | 'optimizer' | 'media-buyer' | 'risk-guardian' | 'content';
 export type EventLevel = 'info' | 'action' | 'warn' | 'error';

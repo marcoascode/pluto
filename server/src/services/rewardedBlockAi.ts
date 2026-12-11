@@ -14,7 +14,7 @@ import { one } from '../db.js';
 import { logClaudeCall } from './apiCallLog.js';
 import { decrypt } from '../lib/crypto.js';
 import { HttpError } from '../lib/http.js';
-import { ensureSkills } from './agencySkills.js';
+import { activeSkillVersion, ensureSkills } from './agencySkills.js';
 import { blockConfigSchema, blockName, checkBlock, linearQuestions, lpOf, OWN_PLACEMENTS, POLICY_TEXT, QUIZ_LIMITS, TRIGGER_LABEL, type BlockConfig, type Trigger } from './rewardedBlock.js';
 
 type Hex = string;
@@ -152,10 +152,10 @@ export const MINIMAL_TEXT_RULES = [
 /** Versão vigente da Skill do rewarded (base, diretrizes e parâmetros). */
 export async function rewardedSkill() {
   await ensureSkills();
-  const skill = await one<{ version: number; base: string; guidelines: string; params: RewardedSkillParams }>(
-    `SELECT version, base, guidelines, params FROM arb_skill_versions WHERE skill_key = 'rewarded-quiz' ORDER BY version DESC LIMIT 1`);
+  // 0.18.88: a estratégia ativa do Configurador do rewarded
+  const skill = await activeSkillVersion('rewarded-quiz');
   if (!skill) throw new HttpError(500, 'skill_missing', 'Skill do Configurador do rewarded não encontrada.');
-  return { ...skill, params: skill.params ?? {} };
+  return { version: skill.version, base: skill.base, guidelines: skill.guidelines, params: (skill.params ?? {}) as RewardedSkillParams };
 }
 
 /**

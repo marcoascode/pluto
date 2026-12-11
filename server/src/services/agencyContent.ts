@@ -26,7 +26,8 @@ import { decrypt } from '../lib/crypto.js';
 import { HttpError } from '../lib/http.js';
 import { logClaudeCall } from './apiCallLog.js';
 import { GEO, LANG_ID, wpBase } from './agencyChecks.js';
-import { activeSites, agentEvent, aiSpendThisMonth, holdText, notify, skillParams, type AgentSite } from './agencyAgents.js';
+import { activeSites, agentEvent, aiSpendThisMonth, COPY_ACTIONS_SQL, holdText, notify, skillParams, type AgentSite } from './agencyAgents.js';
+import { skillText } from './agencySkills.js';
 import { generateImage } from './agencyMediaBuyer.js';
 import { checkBlock, lpOf, type OwnConfig } from './rewardedBlock.js';
 import { generateBlock } from './rewardedBlockAi.js';
@@ -189,11 +190,6 @@ async function runNextTask(site: AgentSite): Promise<string | null> {
 
 /* ───────────────────────── Claude ───────────────────────── */
 
-async function skillText(key: string): Promise<string> {
-  const s = await one<{ base: string; guidelines: string }>(`SELECT base, guidelines FROM arb_skill_versions WHERE skill_key = $1 ORDER BY version DESC LIMIT 1`, [key]);
-  if (!s) return '';
-  return s.base + (s.guidelines?.trim() ? `\n## Diretrizes da empresa (prevalecem sobre a base)\n${s.guidelines.trim()}` : '');
-}
 
 async function claudeJson<T>(site: AgentSite, agent: string, task: string, system: string, user: string, schema: Record<string, unknown>, maxTokens = 8000): Promise<T> {
   const ai = new Anthropic({ apiKey: decrypt(site.anthropic_api_key_enc!), timeout: Math.max(config.anthropic.timeoutMs, 180_000), maxRetries: 2 });
@@ -741,7 +737,7 @@ async function variantsHousekeeping(site: AgentSite): Promise<string> {
          WITH orig AS (SELECT tk.result->>'metaCampaignId' AS ext FROM arb_tasks tk WHERE tk.kind = 'new_test' AND tk.payload->>'variantId' = v.id::text AND tk.result ? 'metaCampaignId')
          SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.status = 'ENABLED'
             AND c.external_id IN (SELECT ext FROM orig UNION SELECT x.budget_object_id FROM arb_optimizer_actions x
-                                   WHERE x.action IN ('scale_duplicate', 'scale_winner') AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig)))
+                                   WHERE x.action IN ${COPY_ACTIONS_SQL} AND x.status = 'ok' AND x.meta_campaign_id IN (SELECT ext FROM orig)))
        -- campanha publicada e ainda não sincronizada também conta como ativa
        AND NOT EXISTS (SELECT 1 FROM arb_tasks tk WHERE tk.kind = 'new_test' AND tk.payload->>'variantId' = v.id::text AND tk.result ? 'metaCampaignId'
                           AND NOT EXISTS (SELECT 1 FROM campaigns c WHERE c.platform = 'meta' AND c.external_id = tk.result->>'metaCampaignId'))

@@ -1017,7 +1017,21 @@ export interface ArbApiCalls { total: number; inputTokens: number; outputTokens:
 export interface ArbSkillVersion { version: number; base: string; guidelines: string; params: Record<string, unknown>; note: string | null; createdAt: string; createdBy: string | null }
 /** 0.18.33: paramsDoc = parâmetros aceitos pela Skill (null = qualquer objeto JSON) */
 export interface ArbSkillParamDoc { key: string; type: string; description: string }
-export interface ArbSkill { key: string; name: string; description: string; versionCount: number; current: ArbSkillVersion; paramsDoc: ArbSkillParamDoc[] | null }
+/** 0.18.88 · estratégia (conjunto de dados) de um agente: base, diretrizes e parâmetros, com histórico próprio */
+export interface ArbSkillStrategy { id: string; name: string; description: string; seedKey: string | null; createdAt: string; versionCount: number; current: ArbSkillVersion }
+export interface ArbSkill {
+  key: string; name: string; description: string; paramsDoc: ArbSkillParamDoc[] | null;
+  /** 0.18.88 · estratégias do agente; activeStrategyId = a que os agentes usam */
+  strategies: ArbSkillStrategy[]; activeStrategyId: string | null; activatedAt: string | null; activatedBy: string | null;
+}
+export interface ArbActivateOptions {
+  lpCycle?: { start: 'now' | 'later'; sites?: { siteId: string; lpTestIds: string[]; openCampaigns: boolean }[] };
+  campaigns?: 'keep' | 'pause';
+}
+export type ArbCycleStatus = 'generating' | 'running' | 'awaiting_decision' | 'closed' | 'cancelled';
+export interface ArbCycle { id: string; seq: number; source: 'new' | 'keep' | 'existing'; status: ArbCycleStatus; lpsTarget: number; cycleDays: number; lpTestIds: string[]; openCampaigns: boolean; startsOn: string; endsOn: string }
+export interface ArbCycleLp { id: string; title: string; url: string; status: string; createdAt: string; blockActive: boolean }
+export interface ArbCycleSite { siteId: string; hostname: string; current: ArbCycle | null; last: ArbCycle | null; lps: ArbCycleLp[] }
 
 /* ----- 0.18.35 · 0.18.36 · Rewarded por LP (campos com os nomes do painel da Publeno) e testes de gatilho por nicho ----- */
 export type ArbTrigger = 'quiz' | 'element_custom' | 'element_custom_user';
@@ -1111,7 +1125,9 @@ export interface ArbNotification { id: string; siteId: string | null; hostname: 
 export interface ArbNotifications { items: ArbNotification[]; unread: number; unreadCritical: number }
 export type ArbTaskStatus = 'pending' | 'in_progress' | 'review' | 'done' | 'failed' | 'cancelled';
 /** 0.18.43 · anúncio gerado pelo Gestor de mídia (texto + imagem já na biblioteca da conta) */
-export interface ArbAdDraft { id: string; taskId: string; seq: number; angle: string; headline: string; primaryText: string; description: string; cta: string; imageUrl: string | null; status: 'draft' | 'approved' | 'rejected'; metaAdIds: string[] | null }
+export interface ArbAdDraft { id: string; taskId: string; seq: number; angle: string; headline: string; primaryText: string; description: string; cta: string; imageUrl: string | null; status: 'draft' | 'approved' | 'rejected'; metaAdIds: string[] | null;
+  /** 0.18.88 · par CBO + ABO: uma copy por conjunto (o anúncio deste criativo no conjunto j usa a copy j) */
+  copyVariants?: { headline: string; description: string; cta: string }[] | null }
 export interface ArbTask {
   id: string; agent: string; kind: 'new_test' | 'new_topic' | 'new_lp'; status: ArbTaskStatus; title: string; payload: Record<string, any>; error: string | null;
   createdBy: string; updatedByName: string | null; createdAt: string; updatedAt: string; finishedAt: string | null; drafts: ArbAdDraft[];

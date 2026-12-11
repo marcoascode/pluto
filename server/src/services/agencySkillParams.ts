@@ -48,6 +48,12 @@ const mediaBuyer = z.object({
   requireReview: z.boolean(),
   /** 0.18.55 · estilo das imagens: text = criativo de texto desenhado pelo Pluto (padrão); photo = foto do provedor; mixed = os dois */
   creativeStyle: z.enum(['text', 'photo', 'mixed']),
+  /** 0.18.88 · plano de campanhas por LP: uma campanha (padrão) ou o par CBO + ABO com os mesmos criativos */
+  campaignPlan: z.enum(['single', 'cbo-abo-pair'], { error: 'use "single" ou "cbo-abo-pair"' }),
+  cboBudgetBrl: z.number().positive('use um valor maior que zero').max(100_000, 'máximo 100000'),
+  aboAdSetBudgetBrl: z.number().positive('use um valor maior que zero').max(100_000, 'máximo 100000').nullable(),
+  conversionRotation: z.array(pixelEvent).min(1, 'informe pelo menos um evento').max(4, 'máximo 4 eventos')
+    .refine((a) => new Set(a).size === a.length, 'evento repetido'),
 }).partial().strict().superRefine((p, ctx) => {
   const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
   if (p.ageMin != null && p.ageMax != null && p.ageMin > p.ageMax) add('ageMin', `idade mínima (${p.ageMin}) maior que a máxima (${p.ageMax})`);
@@ -56,6 +62,7 @@ const mediaBuyer = z.object({
   if (p.bidStrategy === 'LOWEST_COST_WITHOUT_CAP' && p.bidTarget != null) add('bidTarget', '"Maior volume" (LOWEST_COST_WITHOUT_CAP) não usa valor-alvo: tire o bidTarget');
   if (p.advantageAudience && p.interests?.length) add('interests', 'com o Público Advantage+ ligado, os interesses viram só sugestão: deixe [] ou desligue advantageAudience');
   if (p.optimizationEvent && p.alternativeEvent && p.optimizationEvent === p.alternativeEvent) add('alternativeEvent', 'é igual ao optimizationEvent');
+  if (p.campaignPlan === 'cbo-abo-pair' && p.adsPerAdSet != null && p.adsPerAdSet > 10) add('adsPerAdSet', 'no par CBO + ABO, no máximo 10 criativos por conjunto');
 });
 
 const costCutsSchema = z.array(z.object({
@@ -99,6 +106,17 @@ const optimizer = z.object({
   }).strict()),
   /** 0.18.76 · orçamento diário da cópia do criativo vencedor (ausente = o da original) */
   winnerBudgetBrl: z.number().positive('use um valor maior que zero').max(1_000_000, 'máximo 1000000'),
+  /** 0.18.88 · regra de decisão: impressões e CPC (padrão) ou evolução do ROI dos conjuntos nos últimos 4 dias */
+  strategy: z.enum(['cost-cpc', 'roi-trend'], { error: 'use "cost-cpc" ou "roi-trend"' }),
+  roiTrend: z.object({
+    minDays: int(2, 4),
+    scalePct: z.number().min(1, 'mínimo 1').max(100, 'máximo 100'),
+    tolerancePts: z.number().min(0, 'mínimo 0').max(100, 'máximo 100'),
+    duplicateRoiPct: z.number().min(0, 'mínimo 0').max(10_000, 'máximo 10000').nullable(),
+    bestUrlMinImpressions: int(1, 10_000_000),
+    bestUrlDays: int(1, 60),
+    maxBudgetBrl: z.number().positive('use um valor maior que zero').max(1_000_000, 'máximo 1000000'),
+  }).partial().strict(),
 }).partial().strict().superRefine((p, ctx) => {
   const add = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
   if ((p.scaleMinRoiPct == null) !== (p.scaleStepBrl == null)) add(p.scaleMinRoiPct == null ? 'scaleMinRoiPct' : 'scaleStepBrl', 'a escala precisa dos dois: scaleMinRoiPct (ROI que libera o aumento) e scaleStepBrl (quanto aumentar, em R$)');
@@ -113,6 +131,11 @@ const orchestrator = z.object({
   maxNewTestsPerDay: int(0, 50),
   /** até a 0.18.62 (portfólio fixo); aceito para versões salvas antes, mas ignorado */
   targetActiveTests: int(1, 50),
+  /** 0.18.88 · produção de LPs: uma por dia de trabalho (padrão) ou em ciclos (lpsPerCycle LPs a cada cycleDays dias) */
+  lpMode: z.enum(['daily', 'cycle'], { error: 'use "daily" ou "cycle"' }),
+  lpsPerCycle: int(1, 10),
+  cycleDays: int(3, 60),
+  onCycleEnd: z.enum(['ask', 'keep', 'new'], { error: 'use "ask", "keep" ou "new"' }),
 }).partial().strict();
 
 /** 0.18.35 · 0.18.36 · Configurador do rewarded: três gatilhos e travas do teste por nicho (limites do painel da Publeno). */
@@ -206,6 +229,10 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'optimizationEvent', type: 'evento ou ID', description: 'Evento do pixel (ex.: "LinkClick") ou ID da conversão personalizada usado na otimização. Vazio: o Gestor de mídia usa a conversão personalizada do pixel do site para o domínio (de preferência a de AdImpression).' },
     { key: 'alternativeEvent', type: 'evento, ID ou null', description: 'Evento alternativo para testes (ex.: "AdImpression").' },
     { key: 'requireReview', type: 'true | false', description: 'Padrão true: os anúncios gerados (texto e imagem) esperam a aprovação de um SuperAdmin na Atividade dos agentes antes de ir para a Meta. false: o Gestor de mídia publica sozinho.' },
+    { key: 'campaignPlan', type: '"single" | "cbo-abo-pair"', description: 'Campanhas por LP. "single" (padrão): uma campanha com a estrutura dos parâmetros acima. "cbo-abo-pair": duas campanhas por LP com os mesmos criativos, uma CBO (orçamento cboBudgetBrl na campanha) e uma ABO (aboAdSetBudgetBrl em cada conjunto), cada uma com adSetsPerCampaign conjuntos de adsPerAdSet anúncios; em cada conjunto os anúncios são os mesmos criativos, e a copy (título, descrição e CTA) muda de anúncio para anúncio. A ABO usa os criativos e as copies aprovados da CBO (a revisão é feita só na CBO) e é publicada logo depois dela.' },
+    { key: 'cboBudgetBrl', type: 'número (R$)', description: 'Par CBO + ABO: orçamento diário da campanha CBO. Padrão 30.' },
+    { key: 'aboAdSetBudgetBrl', type: 'R$ ou null', description: 'Par CBO + ABO: orçamento diário de cada conjunto da campanha ABO. null (padrão) = o mínimo que a Meta aceita por conjunto na conta de anúncio.' },
+    { key: 'conversionRotation', type: '["AdImpression", "LinkClick"]', description: 'Par CBO + ABO: eventos do pixel que se alternam entre as campanhas do ciclo. Com 2 eventos e 4 LPs, as 4 combinações (CBO+AdImpression, CBO+LinkClick, ABO+AdImpression, ABO+LinkClick) saem 2 vezes cada nas 8 campanhas. Evento sem conversão personalizada do domínio vai como evento personalizado do pixel.' },
     { key: 'creativeStyle', type: '"text" | "photo" | "mixed"', description: 'Padrão "text": criativo de texto (fundo de cor sólida, chamada e botão, 4:5) desenhado pelo Pluto, sem gerador de imagem. "photo": foto do provedor de imagem, sem texto, na proporção de imageFormats.feed. "mixed": o último anúncio de cada teste é foto e os demais são de texto.' },
   ],
   'keyword-research': [
@@ -258,6 +285,8 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'countryRules', type: '{ "US": { "costCuts": [{ "minImpressions", "maxBrl", "metric": "cpc"|"spend", "maxClicks" }], "cpcProtect": { "maxCpcBrl", "minDays", "maxDropOffPct" }, "winnerScale": { "minImpressions", "maxCpcBrl" } }, "BR": {…} }', description: 'Regras de custo por país da campanha (código ISO de 2 letras; o país vem da segmentação da campanha, ou dos países-alvo do site). A lógica é a mesma em todos os países; só os valores mudam. costCuts = corte por custo, antes da análise de ROI e sem esperar amostra, regra a regra na ordem: pausa na hora o anúncio com pelo menos minImpressions impressões e CPC (gasto na Meta ÷ cliques no link; só com pelo menos 1 clique) acima de maxBrl; com "metric": "spend" compara o gasto total; com "maxClicks" só vale para anúncio com até tantos cliques (0 = nenhum); sem anúncio ativo sobrando, encerra a campanha; [] desliga. cpcProtect = proteção do CPC barato: o anúncio com CPC abaixo de maxCpcBrl fica ativo por pelo menos minDays dias contados do primeiro registro do CPC abaixo do valor, mesmo com o ROI abaixo do mínimo, desde que o drop-off da URL (100% − conclusão do rewarded no Journey 360) não passe de maxDropOffPct; null desliga. winnerScale = criativo vencedor: o anúncio com pelo menos minImpressions impressões acumuladas, CPC abaixo de maxCpcBrl e ROI acima do ROI mínimo do site é escalado numa cópia da campanha só com ele ativo (uma cópia por criativo; cada criativo da campanha que atingir a regra ganha a sua; cópias não geram cópias); null desliga. Padrão US: costCuts [{10 impressões, 0 cliques, gasto > 10}, {20, CPC > 6}, {100, CPC > 4}], cpcProtect { 1.8, 2 dias, 50% } e winnerScale { 100 impressões, CPC < 3 }. País sem regra aqui: sem corte por custo, sem proteção e sem cópia do criativo vencedor (só a análise de ROI), com aviso na Atividade.' },
     { key: 'winnerBudgetBrl', type: 'número (R$)', description: 'Criativo vencedor: orçamento diário da cópia (na campanha, em CBO, ou no conjunto, em ABO). Em branco = o mesmo orçamento diário da original.' },
     { key: 'costCuts', type: '(antigo)', description: 'Formato anterior à 0.18.65: se preenchido, vale como countryRules.US.costCuts. Prefira countryRules.' },
+    { key: 'strategy', type: '"cost-cpc" | "roi-trend"', description: 'Regra de decisão. "cost-cpc" (padrão): corte por custo, ROI da janela, proteção do CPC barato e criativo vencedor (os parâmetros acima). "roi-trend": evolução do ROI% de cada conjunto em D-3, D-2, D-1 e hoje (roiTrend); os parâmetros de custo e de escala acima não valem.' },
+    { key: 'roiTrend', type: '{ "minDays": 2-4, "scalePct", "tolerancePts", "duplicateRoiPct", "bestUrlMinImpressions", "bestUrlDays", "maxBudgetBrl" }', description: 'Estratégia "roi-trend". Tendência de crescimento = a reta dos dias com gasto (pelo menos minDays, padrão 3) sobe. Crescendo e negativo: mantém. Crescendo e positivo: escala scalePct (padrão 20%) do orçamento (conjunto no ABO, campanha no CBO), no máximo uma vez por dia; nos dias seguintes, ROI de hoje ≥ ROI de ontem − tolerancePts (padrão 0) escala de novo, ROI caiu mantém. Conjunto que vai escalar com mais de 1 criativo ativo (campanha original): o melhor criativo (maior ROI) vai para uma cópia da campanha só com ele e os demais para outra cópia, em vez do aumento. ROI da campanha nos 4 dias acima de duplicateRoiPct (padrão 40; null desliga): cópia da campanha com a URL trocada pela de maior eCPM no GAM nos últimos bestUrlDays dias (padrão 7) entre as com mais de bestUrlMinImpressions impressões (padrão 500). maxBudgetBrl = teto do orçamento diário (padrão 10 × orçamento de teste do site). A original é sempre mantida.' },
     { key: 'maxDuplicatesPerCampaign', type: '1 a 10', description: 'Duplicação: quantas cópias uma campanha original pode gerar (padrão 1). Cópias não geram novas cópias.' },
   ],
   orchestrator: [
@@ -265,6 +294,10 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
     { key: 'testDays', type: '3 a 30', description: 'Janela do teste de cada LP, contada do dia em que a primeira campanha começa (padrão 7). Em cada dia de campanha (workDays) da janela a LP ganha uma campanha nova, numa variante (gatilho rewarded) diferente. No fim, ROI da LP ≥ ROI mínimo do site → aprovada; abaixo → descartada, sem campanhas novas.' },
     { key: 'workDays', type: '[0-6, …]', description: 'Dias em que as campanhas de teste COMEÇAM, às 00:00 (horário de início do site) (0 = domingo … 6 = sábado). O Orquestrador trabalha na véspera: publica a LP do dia e cria as campanhas para começarem no dia seguinte. Padrão [1, 2, 3, 4, 5]: trabalha de domingo a quinta, campanhas de segunda a sexta.' },
     { key: 'maxNewTestsPerDay', type: '0 a 50', description: 'Teto de campanhas de teste novas por dia no site, somando todas as LPs em teste (padrão 10; 0 = não abre campanhas).' },
+    { key: 'lpMode', type: '"daily" | "cycle"', description: 'Produção de LPs. "daily" (padrão): lpsPerWorkday LP(s) por dia de trabalho, com o teste de LP de testDays dias. "cycle": lpsPerCycle LPs de uma vez a cada cycleDays dias, cada uma com as campanhas da estratégia ativa do Gestor de mídia, abertas uma vez por ciclo.' },
+    { key: 'lpsPerCycle', type: '1 a 10', description: 'Ciclo: LPs por ciclo (padrão 4).' },
+    { key: 'cycleDays', type: '3 a 60', description: 'Ciclo: duração em dias, a partir do dia seguinte à abertura (padrão 12).' },
+    { key: 'onCycleEnd', type: '"ask" | "keep" | "new"', description: 'Ciclo: o que fazer no fim. "ask" (padrão): um SuperAdmin escolhe na tela das Skills (manter as LPs, escolher LPs existentes ou criar LPs novas) e nada novo abre até lá; "keep": mantém as LPs; "new": cria LPs novas.' },
     { key: 'targetActiveTests', type: '1 a 50', description: 'Obsoleto desde a 0.18.63 (o portfólio fixo deu lugar ao teste de LP de uma semana): aceito, mas ignorado.' },
   ],
 };
