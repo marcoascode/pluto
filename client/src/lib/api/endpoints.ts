@@ -321,6 +321,14 @@ export const agencyApi = {
   rerunTask: (id: string) => api.post<{ ok: true }>(`/agency/tasks/${id}/rerun`, {}),
   runAgent: (job: T.ArbAgentJob['id']) => api.post<{ status: 'started' | 'queued' }>('/agency/agents/run', { job }),
   /* 0.18.86 · Fluxo de boas-vindas e Opt-in personalizado do web push (publicação manual na Publeno) */
+  /* 0.18.96 · Site do zero */
+  newSites: () => api.get<{ projects: (T.ArbNewSite & { chosenNiche: string | null; candidates: number })[]; options: T.ArbNewSiteOptions }>('/agency/new-sites'),
+  newSite: (id: string) => api.get<T.ArbNewSite & { candidates: T.ArbNicheCandidate[] }>(`/agency/new-sites/${id}`),
+  createNewSite: (b: { name: string }) => api.post<T.ArbNewSite>('/agency/new-sites', b),
+  updateNewSite: (a: { id: string; body: T.ArbNewSiteInput }) => api.put<T.ArbNewSite>(`/agency/new-sites/${a.id}`, a.body),
+  startNicheResearch: (id: string) => api.post<T.ArbNewSite>(`/agency/new-sites/${id}/niche-research`, {}),
+  chooseNiche: (a: { id: string; candidateId: string }) => api.post<T.ArbNewSite>(`/agency/new-sites/${a.id}/choose-niche`, { candidateId: a.candidateId }),
+  deleteNewSite: (id: string) => api.del<void>(`/agency/new-sites/${id}`),
   pushAssets: (siteId: string) => api.get<{ assets: T.ArbPushAsset[]; linkExclusions: string[] }>(`/agency/sites/${siteId}/push`),
   savePushSettings: (a: { siteId: string; linkExclusions: string[] }) => api.put<{ linkExclusions: string[] }>(`/agency/sites/${a.siteId}/push/settings`, { linkExclusions: a.linkExclusions }),
   createPushAsset: (a: { siteId: string; kind: T.ArbPushKind }) => api.post<T.ArbPushAsset>(`/agency/sites/${a.siteId}/push`, { kind: a.kind }),

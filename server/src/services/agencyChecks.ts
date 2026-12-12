@@ -124,7 +124,8 @@ async function checkMeta(site: SiteRow): Promise<{ result: CheckResult; systemUs
 }
 
 /* ---------------- Google Ads (Keyword Planner) ---------------- */
-export const GEO: Record<string, number> = { US: 2840, CA: 2124, GB: 2826, IE: 2372, ES: 2724, MX: 2484, DE: 2276, FR: 2250, IT: 2380, PT: 2620, AU: 2036, AR: 2032, CO: 2170, CL: 2152 };
+export const GEO: Record<string, number> = { US: 2840, CA: 2124, GB: 2826, IE: 2372, ES: 2724, MX: 2484, DE: 2276, FR: 2250, IT: 2380, PT: 2620, AU: 2036, AR: 2032, CO: 2170, CL: 2152,
+  /* 0.18.96 · países do modelo de site do zero */ BR: 2076, NZ: 2554, PE: 2604, ZA: 2710, IN: 2356, PH: 2608 };
 export const LANG_ID: Record<string, number> = { en: 1000, es: 1003, pt: 1014, fr: 1002, de: 1001, it: 1004 };
 const SEED: Record<string, Record<string, string>> = {
   jobs: { en: 'remote jobs', es: 'ofertas de empleo' }, courses: { en: 'online courses', es: 'cursos online' },

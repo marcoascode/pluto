@@ -1178,3 +1178,32 @@ export interface ArbLpTest {
   /** 0.18.93 · último aviso de A/B do rewarded que não saiu (48 h) */
   abError?: { message: string; at: string } | null;
 }
+
+/* 0.18.96 · Agência → Site do zero: decisões do projeto e relatório da escolha do nicho */
+export type ArbNewSiteStatus = 'draft' | 'niche_research' | 'niche_report' | 'niche_chosen';
+export interface ArbBlockLimits {
+  displayPerPage: number; paragraphsBetween: number; displayAboveFold: boolean;
+  interstitialEveryPages: number; interstitialPerSession: number; interstitialMinSeconds: number;
+}
+export interface ArbCriterion { milestone: string; metric: string; op: '>=' | '<='; target: number; onFail: string; approver: 'manual' | 'agent' }
+export interface ArbNewSite {
+  id: string; name: string; countries: string[]; languages: string[]; pilotDomain: string | null; validationDomain: string | null;
+  credSiteId: string | null; credHostname: string | null;
+  validationDailyBrl: number | null; validationTotalBrl: number | null; pilotDailyBrl: number | null; pilotTotalBrl: number | null;
+  blockLimits: ArbBlockLimits; criteria: ArbCriterion[]; extraExcluded: string[]; legalReview: string;
+  status: ArbNewSiteStatus; researchError: string | null; researchStartedAt: string | null; researchFinishedAt: string | null;
+  chosenNicheId: string | null; createdByName: string | null; createdAt: string; updatedAt: string; missing: string[];
+  chosenNiche?: string | null; candidates?: number | ArbNicheCandidate[];
+}
+export interface ArbNicheCandidate {
+  id: string; country: string; language: string; niche: string; description: string | null; seeds: string[]; searches: number | null; bidHigh: number | null;
+  currency: string | null; trendPct: number | null; seasonality: number | null; fbInterest: string | null; fbAudience: number | null;
+  fbAudienceScope: 'country' | 'global' | null; specialCategory: string | null; flags: string[]; score: number | null; excluded: boolean; rank: number | null;
+}
+export interface ArbNewSiteOptions {
+  countries: { code: string; name: string; langs: string[] }[]; languages: { code: string; name: string }[];
+  excluded: { key: string; label: string; why: string }[]; metrics: { key: string; label: string }[];
+  defaultCriteria: ArbCriterion[]; defaultLimits: ArbBlockLimits;
+}
+export type ArbNewSiteInput = Partial<Pick<ArbNewSite, 'name' | 'countries' | 'languages' | 'pilotDomain' | 'validationDomain' | 'credSiteId' | 'validationDailyBrl'
+  | 'validationTotalBrl' | 'pilotDailyBrl' | 'pilotTotalBrl' | 'blockLimits' | 'criteria' | 'extraExcluded'>>;
