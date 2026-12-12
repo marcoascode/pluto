@@ -214,7 +214,9 @@ const riskGuardian = z.object({
 }).partial().strict();
 
 /** 0.18.45 · cadeia de conteúdo */
-const keywordResearch = z.object({ minMonthlySearches: int(10, 1_000_000), seedsPerRequest: int(1, 20) }).partial().strict();
+const keywordResearch = z.object({ minMonthlySearches: int(10, 1_000_000), seedsPerRequest: int(1, 20),
+  /** 0.18.95 · histórico das LPs e público na Meta na nota da pauta */
+  useHistory: z.boolean(), facebookAudience: z.boolean(), minFbAudience: int(0, 1_000_000_000) }).partial().strict();
 const writer = z.object({ minWords: int(300, 5000), maxWords: int(400, 8000), requireReview: z.boolean(), publishFrom: hhmm, publishTo: hhmm }).partial().strict()
   .superRefine((p, ctx) => {
     if (p.minWords != null && p.maxWords != null && p.minWords > p.maxWords) ctx.addIssue({ code: 'custom', path: ['minWords'], message: 'maior que maxWords' });
@@ -256,6 +258,9 @@ export const PARAM_DOCS: Record<string, ParamDoc[]> = {
   'keyword-research': [
     { key: 'minMonthlySearches', type: 'número', description: 'Buscas mensais mínimas (Keyword Planner) para uma palavra-chave virar pauta. Padrão 500.' },
     { key: 'seedsPerRequest', type: '1 a 20', description: 'Quantos temas-semente a IA propõe ao Keyword Planner a cada pesquisa. Padrão 8.' },
+    { key: 'useHistory', type: 'true | false', description: 'Padrão true. O ROI das LPs já testadas no nicho (todos os sites da Agência, ponderado pelo gasto) entra na nota das palavras-chave parecidas e guia os temas-semente da IA. Fator de 0,25 a 2, com peso cheio a partir de R$ 150 de gasto nas LPs parecidas.' },
+    { key: 'facebookAudience', type: 'true | false', description: 'Padrão true. O público do interesse da Meta mais parecido com a palavra-chave (busca de interesses da API de anúncios, com o token da Meta do site) entra na nota: fator de 0,5 a 1,25 (cerca de 10 milhões de pessoas = 1); sem interesse parecido, 0,6. É um sinal de quanta gente no Facebook se interessa pelo tema (número mundial), não a segmentação da campanha.' },
+    { key: 'minFbAudience', type: 'número', description: 'Público mínimo na Meta para a palavra-chave virar pauta (0 = sem mínimo, padrão). Palavras-chave sem número da Meta (erro ou sem token) não são cortadas.' },
   ],
   writer: [
     { key: 'minWords / maxWords', type: 'número', description: 'Tamanho da LP em palavras. Padrão 900 a 1600.' },

@@ -16,6 +16,9 @@ export const qk = {
   agencyLpCycles: ['agency', 'lpCycles'] as const,
   agencyRewarded: (siteId: string) => ['agency', 'rewarded', siteId] as const,
   agencyPush: (siteId: string) => ['agency', 'push', siteId] as const,
+  /** 0.18.96 · Site do zero */
+  agencyNewSites: ['agency', 'newSites'] as const,
+  agencyNewSite: (id: string) => ['agency', 'newSite', id] as const,
   agencyRewardedTests: ['agency', 'rewardedTests'] as const,
   /** 0.18.39 · Atividade dos agentes do site */
   agencyActivity: (siteId: string) => ['agency', 'activity', siteId] as const,

@@ -28,6 +28,7 @@ import CreditCardOutlinedIcon from '@mui/icons-material/CreditCardOutlined';
 import UploadFileOutlinedIcon from '@mui/icons-material/UploadFileOutlined';
 import AssessmentOutlinedIcon from '@mui/icons-material/AssessmentOutlined';
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded';
+import AddBusinessOutlinedIcon from '@mui/icons-material/AddBusinessOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 import RequestQuoteOutlinedIcon from '@mui/icons-material/RequestQuoteOutlined';
@@ -63,6 +64,7 @@ export const NAV_MAIN: NavGroup[] = [
   { title: 'Agência Autônoma', items: [
     { to: '/agencia/avisos', label: 'Central de avisos', icon: <NotificationsNoneOutlinedIcon />, agency: true, badge: 'agencyNotifications' },
     { to: '/agencia/sites', label: 'Sites da Agência', icon: <SmartToyOutlinedIcon />, agency: true },
+    { to: '/agencia/site-do-zero', label: 'Site do zero', icon: <AddBusinessOutlinedIcon />, agency: true },
     { to: '/agencia/skills', label: 'Skills dos agentes', icon: <PsychologyOutlinedIcon />, agency: true },
     { to: '/agencia/testes-rewarded', label: 'Testes de gatilho', icon: <ScienceOutlinedIcon />, agency: true },
     { to: '/agencia/despesas', label: 'Despesas de API', icon: <RequestQuoteOutlinedIcon />, agency: true },

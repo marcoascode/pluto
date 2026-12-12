@@ -42,6 +42,8 @@ const AgencyCosts = lazy(() => import('@/pages/agency/AgencyCosts'));
 const AgencyNotifications = lazy(() => import('@/pages/agency/AgencyNotifications'));
 const AgencyRewarded = lazy(() => import('@/pages/agency/AgencyRewarded'));
 const AgencyRewardedTests = lazy(() => import('@/pages/agency/AgencyRewardedTests'));
+const AgencyNewSites = lazy(() => import('@/pages/agency/AgencyNewSites'));
+const AgencyNewSite = lazy(() => import('@/pages/agency/AgencyNewSite'));
 const FinanceCash = lazy(() => import('@/pages/finance/Cash'));
 const FinanceCosts = lazy(() => import('@/pages/finance/Costs'));
 const FinanceCommissions = lazy(() => import('@/pages/finance/Commissions'));
@@ -118,6 +120,8 @@ export default function App() {
           <Route path="sites" element={AG(<AgencySites />)} />
           <Route path="sites/:id" element={AG(<AgencySite />)} />
           <Route path="sites/:id/rewarded" element={AG(<AgencyRewarded />)} />
+          <Route path="site-do-zero" element={AG(<AgencyNewSites />)} />
+          <Route path="site-do-zero/:id" element={AG(<AgencyNewSite />)} />
           <Route path="skills" element={AG(<AgencySkills />)} />
           <Route path="testes-rewarded" element={AG(<AgencyRewardedTests />)} />
           <Route path="despesas" element={AG(<AgencyCosts />)} />
