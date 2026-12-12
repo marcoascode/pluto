@@ -337,6 +337,7 @@ function TaskDetail({ t }: { t: ArbTask }) {
       </Typography>
     );
   }
-  if (t.kind === 'new_lp') return <Typography variant="caption" component="div" color="text.secondary">Palavra-chave "{p.keyword}" · {p.searches ?? '?'} buscas/mês · lance de topo até {p.bidHigh ?? '?'} {p.currency ?? ''} · {p.country}</Typography>;
+  if (t.kind === 'new_lp') return <Typography variant="caption" component="div" color="text.secondary">Palavra-chave "{p.keyword}" · {p.searches ?? '?'} buscas/mês · lance de topo até {p.bidHigh ?? '?'} {p.currency ?? ''} · {p.country}
+    {p.fbAudience ? ` · público na Meta ~${Number(p.fbAudience).toLocaleString('pt-BR')} (${p.fbInterest})` : ''}{p.histRoiPct != null ? ` · ROI de ${p.histLps} LP(s) parecida(s): ${p.histRoiPct}%` : ''}</Typography>;
   return <Typography variant="caption" component="div" color="text.secondary">Pautas necessárias: {p.needed ?? 1} · países {(p.countries ?? []).join(', ')}</Typography>;
 }

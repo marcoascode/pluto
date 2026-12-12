@@ -228,6 +228,32 @@ const OPTIMIZER_ROI_BASE = `# Otimização por ROI
 - A receita do GAM chega com atraso de horas: o ROI de hoje é parcial.
 ${COMMON}`;
 
+/** 0.18.95 · Pesquisa de palavras-chave: histórico das LPs e público na Meta na nota (V1 = base anterior, para a atualização). */
+const KEYWORD_RESEARCH_BASE = `# Pesquisa de palavras-chave
+## Fontes
+- Google Ads Keyword Planner (customer ID do site): volume médio mensal e lances de topo de página (mín./máx.).
+- Histórico das LPs do Pluto no nicho: ROI real com tráfego do Facebook, já com a receita do GAM (o dado mais valioso).
+- Busca de interesses da Meta: tamanho do público interessado no tema.
+## Pontuação de uma pauta (calculada pelo Pluto)
+valor = lance de topo de página (máx.) × log10(buscas + 10) × fator do ROI das LPs parecidas × fator do público na Meta.
+Ao propor temas-semente, partir das LPs de melhor ROI do histórico e fugir das parecidas com as de pior ROI.
+## Regras
+- Pesquisar no idioma e no país de cada site (EN/ES; EUA e Europa).
+- Descartar temas que exigem categoria especial sem necessidade, saúde sensível, finanças de alto risco ou marcas registradas.
+- Nicho vagas: preferir cargos com muitas vagas publicadas no site (a LP precisa levar a vagas reais).
+${COMMON}`;
+const KEYWORD_RESEARCH_BASE_V1 = `# Pesquisa de palavras-chave
+## Fontes
+- Google Ads Keyword Planner (customer ID do site): volume médio mensal e lances de topo de página (mín./máx.).
+- Histórico de eCPM do GAM por site, bloco e país (dado próprio, o mais valioso).
+## Pontuação de uma pauta
+valor = lance de topo de página (máx.) × volume relativo × eCPM histórico do nicho/GEO × facilidade de anunciar na Meta.
+## Regras
+- Pesquisar no idioma e no país de cada site (EN/ES; EUA e Europa).
+- Descartar temas que exigem categoria especial sem necessidade, saúde sensível, finanças de alto risco ou marcas registradas.
+- Nicho vagas: preferir cargos com muitas vagas publicadas no site (a LP precisa levar a vagas reais).
+${COMMON}`;
+
 export const SKILL_SEEDS: SkillSeed[] = [
   {
     key: 'orchestrator', name: 'Orquestrador', description: 'Mantém o portfólio de testes por site, nicho e GEO e dispara os demais agentes.',
@@ -297,17 +323,7 @@ ${COMMON}`],
   },
   {
     key: 'keyword-research', name: 'Pesquisa de palavras-chave', description: 'Encontra temas com palavras-chave de alto valor no leilão do Google.',
-    base: `# Pesquisa de palavras-chave
-## Fontes
-- Google Ads Keyword Planner (customer ID do site): volume médio mensal e lances de topo de página (mín./máx.).
-- Histórico de eCPM do GAM por site, bloco e país (dado próprio, o mais valioso).
-## Pontuação de uma pauta
-valor = lance de topo de página (máx.) × volume relativo × eCPM histórico do nicho/GEO × facilidade de anunciar na Meta.
-## Regras
-- Pesquisar no idioma e no país de cada site (EN/ES; EUA e Europa).
-- Descartar temas que exigem categoria especial sem necessidade, saúde sensível, finanças de alto risco ou marcas registradas.
-- Nicho vagas: preferir cargos com muitas vagas publicadas no site (a LP precisa levar a vagas reais).
-${COMMON}`,
+    base: KEYWORD_RESEARCH_BASE, previousBases: [KEYWORD_RESEARCH_BASE_V1],
   },
   {
     key: 'offer-strategy', name: 'Estrategista de oferta', description: 'Define a promessa da LP, o "algo a mais" e os ângulos de anúncio.',

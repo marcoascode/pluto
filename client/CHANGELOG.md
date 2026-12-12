@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.95
+- **Agência · Pesquisa de palavras-chave com o ROI das LPs já testadas e o público do tema no Facebook.** Antes a nota da pauta era só lance de topo do Google × volume de buscas, que mede o interesse no Google, não no Facebook, de onde vem o tráfego.
+  - **Histórico das LPs:** o ROI das LPs já testadas no nicho (todos os sites da Agência; resultado final ou, em teste, até ontem), ponderado pelo gasto, entra na nota das palavras-chave parecidas: fator de 0,25 a 2, com peso cheio a partir de R$ 150 de gasto. A lista com o ROI de cada LP também vai para a IA ao propor os temas-semente, para partir das de melhor ROI e fugir das de pior.
+  - **Público na Meta:** para as 40 melhores ideias, o público do interesse da Meta mais parecido com a palavra-chave (busca de interesses da API de anúncios, com o token da Meta do site): fator de 0,5 a 1,25 (cerca de 10 milhões de pessoas = 1); sem interesse parecido, 0,6; erro ou sem token, neutro. É um sinal de quanta gente no Facebook se interessa pelo tema (número mundial), não a segmentação da campanha.
+  - **Nota final** = lance × log10(buscas + 10) × fator do histórico × fator da Meta. A pauta escolhida, o evento da Atividade e a tarefa do Redator mostram o público na Meta e o ROI das LPs parecidas.
+  - **Parâmetros novos da Skill de Pesquisa de palavras-chave:** `useHistory` (padrão true), `facebookAudience` (padrão true) e `minFbAudience` (público mínimo na Meta; 0 = sem mínimo). A base padrão da Skill descreve a nova nota (atualizada sozinha onde ninguém editou a base).
+  - **Migration 068:** colunas da nota em `arb_topics` (nota antiga, interesse e público na Meta, ROI, gasto e número de LPs parecidas).
+
 ## 0.18.94
 - **Agência · A/B do rewarded refaz o vínculo do bloco com a Publeno.** O selo "Ativo na Publeno" vem da situação do bloco no Pluto, mas o A/B exige também o vínculo com o bloco da Publeno (id e estado ligado). Bloco confirmado à mão ou que perdeu o vínculo numa sincronização ficava de fora: "a LP não tem bloco rewarded ativo e ligado na Publeno", mesmo ligado lá.
   - O A/B da LP (agente e botão "Gerar teste A/B na Publeno") procura na Publeno, pelo nome, o bloco ativo da LP sem vínculo e grava o id e o estado. Evento na Atividade quando o vínculo é refeito; sem bloco com o nome, ou com ele desligado na Publeno, o motivo vai na mensagem.

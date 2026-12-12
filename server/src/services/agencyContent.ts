@@ -39,9 +39,10 @@ import { createLpTest, LEGACY_VARIANT_SQL, variantLabel, variantSlug } from './l
 import type { OrchestratorParams } from './agencyOrchestrator.js';
 import { ctx as googleAdsCtx, gaql } from './sync/googleAds.js';
 import { requestJson, SyncError } from './sync/http.js';
+import { historySignal, lpHistory, metaSignal, metaToken, pool, type KeywordSignalParams } from './keywordSignals.js';
 import type { JobResult } from './sync/index.js';
 
-export interface KeywordParams { minMonthlySearches?: number; seedsPerRequest?: number }
+export interface KeywordParams extends KeywordSignalParams { minMonthlySearches?: number; seedsPerRequest?: number }
 export interface WriterParams { minWords?: number; maxWords?: number; requireReview?: boolean; publishFrom?: string; publishTo?: string }
 
 /**
@@ -258,6 +259,8 @@ async function accountCurrency(c: { mcc: string; token: string }, cid: string): 
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
+const fmtAud = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)} mi` : n >= 1e3 ? `${Math.round(n / 1e3)} mil` : String(n));
+
 async function research(site: AgentSite, task: Task): Promise<string> {
   if (!site.google_ads_customer_id) throw new Error('cadastre o customer ID do Google Ads do site (Keyword Planner)');
   const { params } = await skillParams<KeywordParams>('keyword-research');
@@ -267,12 +270,18 @@ async function research(site: AgentSite, task: Task): Promise<string> {
   const needed = Math.max(1, Math.min(5, Number(task.payload.needed ?? 1)));
   const inv = await siteInventory(site);
   const old = await q<{ keyword: string }>(`SELECT keyword FROM arb_topics WHERE site_id = $1`, [site.id]);
+  // 0.18.95 · LPs já testadas do nicho, com ROI: guiam as sementes e entram na nota
+  const hist = params.useHistory === false ? [] : await lpHistory(site).catch((e) => { console.error('[agency.content] histórico das LPs', errText(e)); return []; });
+  const histText = [...hist].sort((a, b) => b.roiPct - a.roiPct)
+    .map((h) => `${h.keyword} · ROI ${h.roiPct.toFixed(0)}% · gasto R$ ${h.spendBrl.toFixed(0)}${h.sameSite ? '' : ' · outro site do nicho'}`).join('\n');
 
   const seeds = await claudeJson<{ seeds: string[] }>(site, 'Pesquisa de palavras-chave', `Temas-semente · tarefa #${task.id}`,
     [await skillText('keyword-research'), '\n# Tarefa',
       `Proponha até ${params.seedsPerRequest ?? 8} temas-semente para o Keyword Planner do Google, no idioma ${LANG_NAME[lang] ?? lang}, para o país ${country}.`,
-      'Cada tema vira uma LP nova (guia de uma página) do site; evite o que o site já cobre. Responda só com o JSON pedido.', DATA_NOTE].join('\n'),
-    `<site>${site.hostname} · nicho ${site.niche}</site>\n<pautas_existentes>\n${[...inv.titles, ...old.map((o) => o.keyword)].slice(0, 300).join('\n') || '(nenhuma)'}\n</pautas_existentes>\n<categorias>\n${inv.categories.map((c) => `${c.name} (${c.count})`).join('\n')}\n</categorias>`,
+      'Cada tema vira uma LP nova (guia de uma página) do site; evite o que o site já cobre. Responda só com o JSON pedido.',
+      hist.length ? 'Em <historico_lps> está o ROI das LPs já testadas com tráfego do Facebook no nicho (lucro real): prefira temas vizinhos das de ROI mais alto e evite os parecidos com as de ROI mais baixo.' : '',
+      DATA_NOTE].filter(Boolean).join('\n'),
+    `<site>${site.hostname} · nicho ${site.niche}</site>\n<pautas_existentes>\n${[...inv.titles, ...old.map((o) => o.keyword)].slice(0, 300).join('\n') || '(nenhuma)'}\n</pautas_existentes>\n<categorias>\n${inv.categories.map((c) => `${c.name} (${c.count})`).join('\n')}\n</categorias>${hist.length ? `\n<historico_lps>\n${histText}\n</historico_lps>` : ''}`,
     SEEDS_SCHEMA(params.seedsPerRequest ?? 8), 2000);
   seeds.seeds = (seeds.seeds ?? []).map((x) => String(x).trim()).filter(Boolean).slice(0, params.seedsPerRequest ?? 8);
   if (!seeds.seeds.length) throw new Error('a IA não propôs temas');
@@ -295,8 +304,20 @@ async function research(site: AgentSite, task: Task): Promise<string> {
     .map((r) => ({ keyword: String(r.text ?? '').trim(), searches: r.keywordIdeaMetrics?.avgMonthlySearches != null ? Number(r.keywordIdeaMetrics.avgMonthlySearches) : 0,
       low: micros(r.keywordIdeaMetrics?.lowTopOfPageBidMicros), high: micros(r.keywordIdeaMetrics?.highTopOfPageBidMicros) }))
     .filter((k) => k.keyword && k.searches >= minSearches && (k.high ?? 0) > 0 && !covered(k.keyword))
-    .map((k) => ({ ...k, score: (k.high ?? 0) * Math.log10(k.searches + 10) }))
-    .sort((a, b) => b.score - a.score);
+    .map((k) => ({ ...k, base: (k.high ?? 0) * Math.log10(k.searches + 10), score: 0, hist: historySignal(k.keyword, []), meta: null as Awaited<ReturnType<typeof metaSignal>> | null }))
+    .sort((a, b) => b.base - a.base);
+  // 0.18.95 · nota = lance × volume × ROI das LPs parecidas × público do tema na Meta (as 40 melhores pela nota antiga)
+  const token = params.facebookAudience === false ? null : metaToken(site);
+  const top = ideas.slice(0, 40);
+  await pool(top, 4, async (k) => {
+    k.hist = historySignal(k.keyword, hist);
+    if (token) k.meta = await metaSignal(token, k.keyword, lang);
+  });
+  for (const k of ideas) k.score = k.base * k.hist.factor * (k.meta?.factor ?? 1);
+  const metaErr = top.find((k) => k.meta?.error)?.meta?.error;
+  const minAud = params.minFbAudience ?? 0;
+  ideas.sort((a, b) => b.score - a.score);
+  if (minAud > 0) ideas.splice(0, ideas.length, ...ideas.filter((k) => !k.meta || k.meta.error || (k.meta.audience ?? 0) >= minAud));
   // uma pauta por "família": ideias que contêm outra já escolhida são variações da mesma LP
   const chosen: typeof ideas = [];
   for (const k of ideas) {
@@ -309,19 +330,22 @@ async function research(site: AgentSite, task: Task): Promise<string> {
   for (const k of ideas.slice(0, 30)) {
     const isChosen = chosen.includes(k);
     const t = await one<{ id: string }>(`
-      INSERT INTO arb_topics (site_id, task_id, keyword, language, country, searches, bid_low, bid_high, currency, score, status)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      INSERT INTO arb_topics (site_id, task_id, keyword, language, country, searches, bid_low, bid_high, currency, score, status,
+                              base_score, fb_interest, fb_audience, hist_roi_pct, hist_spend_brl, hist_lps)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
       ON CONFLICT (site_id, lower(keyword), country) DO NOTHING RETURNING id::text`,
-      [site.id, task.id, k.keyword, lang, country, k.searches, k.low, k.high, cur?.currency ?? null, k.score, isChosen ? 'chosen' : 'proposed']);
+      [site.id, task.id, k.keyword, lang, country, k.searches, k.low, k.high, cur?.currency ?? null, k.score, isChosen ? 'chosen' : 'proposed',
+        k.base, k.meta?.interest ?? null, k.meta?.audience ?? null, k.hist.roiPct, k.hist.lps ? k.hist.spendBrl : null, k.hist.lps || null]);
     if (isChosen && t) {
       await q(`INSERT INTO arb_tasks (site_id, agent, kind, title, payload, dedupe_key) VALUES ($1, 'writer', 'new_lp', $2, $3, $4)
                ON CONFLICT (site_id, dedupe_key) WHERE status IN ('pending', 'in_progress', 'review') DO NOTHING`,
-        [site.id, `Nova LP: ${k.keyword}`, JSON.stringify({ topicId: t.id, keyword: k.keyword, language: lang, country, searches: k.searches, bidHigh: k.high, currency: cur?.currency ?? null }), `kw:${norm(k.keyword)}`]);
+        [site.id, `Nova LP: ${k.keyword}`, JSON.stringify({ topicId: t.id, keyword: k.keyword, language: lang, country, searches: k.searches, bidHigh: k.high, currency: cur?.currency ?? null,
+          fbAudience: k.meta?.audience ?? null, fbInterest: k.meta?.interest ?? null, histRoiPct: k.hist.roiPct, histLps: k.hist.lps || null }), `kw:${norm(k.keyword)}`]);
     }
   }
-  const result = { seeds: seeds.seeds, ideas: ideas.length, chosen: chosen.map((k) => k.keyword) };
+  const result = { seeds: seeds.seeds, ideas: ideas.length, chosen: chosen.map((k) => k.keyword), historyLps: hist.length, meta: token ? (metaErr ? `erro: ${metaErr}` : 'ok') : 'sem token' };
   await q(`UPDATE arb_tasks SET status = 'done', result = $2, updated_at = now(), finished_at = now() WHERE id = $1`, [task.id, JSON.stringify(result)]);
-  await agentEvent(site.id, 'content', 'action', `Pesquisa de palavras-chave (tarefa #${task.id}, ${country}/${lang}): ${ideas.length} ideia(s) com ${minSearches}+ buscas; pauta(s) escolhida(s): ${chosen.map((k) => `"${k.keyword}" (${k.searches}/mês, lance até ${k.high})`).join('; ')}. LP na fila do Redator.`);
+  await agentEvent(site.id, 'content', 'action', `Pesquisa de palavras-chave (tarefa #${task.id}, ${country}/${lang}): ${ideas.length} ideia(s) com ${minSearches}+ buscas; pauta(s) escolhida(s): ${chosen.map((k) => `"${k.keyword}" (${k.searches}/mês, lance até ${k.high}${k.meta?.audience ? `, público Meta ~${fmtAud(k.meta.audience)}` : k.meta && !k.meta.error ? ', sem interesse parecido na Meta' : ''}${k.hist.lps ? `, ROI de ${k.hist.lps} LP(s) parecida(s) ${k.hist.roiPct}%` : ''})`).join('; ')}. LP na fila do Redator.${hist.length ? ` Histórico: ${hist.length} LP(s) do nicho com gasto.` : ''}${token ? (metaErr ? ` Público na Meta indisponível (${metaErr}): nota sem esse fator.` : '') : params.facebookAudience === false ? '' : ' Sem token da Meta no site: nota sem o público na Meta.'}`);
   return `${chosen.length} pauta(s) escolhida(s)`;
 }
 
